@@ -1,0 +1,339 @@
+package com.enterprise.platform.authentication;
+
+import com.enterprise.platform.audit.AuditService;
+import com.enterprise.platform.authentication.dto.AuthResponse;
+import com.enterprise.platform.authentication.dto.CandidateRegisterRequest;
+import com.enterprise.platform.authentication.dto.CurrentUserResponse;
+import com.enterprise.platform.authentication.dto.LoginRequest;
+import com.enterprise.platform.authentication.dto.LogoutRequest;
+import com.enterprise.platform.authentication.dto.MembershipSummaryDto;
+import com.enterprise.platform.authentication.dto.RefreshTokenRequest;
+import com.enterprise.platform.company.Company;
+import com.enterprise.platform.company.CompanyMembership;
+import com.enterprise.platform.company.CompanyMembershipRepository;
+import com.enterprise.platform.company.CompanyStatus;
+import com.enterprise.platform.company.MembershipStatus;
+import com.enterprise.platform.config.JwtProperties;
+import com.enterprise.platform.exception.ApiException;
+import com.enterprise.platform.exception.ErrorCode;
+import com.enterprise.platform.role.Role;
+import com.enterprise.platform.security.CustomUserDetailsService;
+import com.enterprise.platform.security.JwtTokenProvider;
+import com.enterprise.platform.security.UserPrincipal;
+import com.enterprise.platform.user.User;
+import com.enterprise.platform.user.UserRepository;
+import com.enterprise.platform.user.UserStatus;
+import com.enterprise.platform.user.UserType;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+@Service
+@RequiredArgsConstructor
+public class AuthService {
+
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+
+    private final UserRepository userRepository;
+    private final CompanyMembershipRepository membershipRepository;
+    private final RefreshTokenRepository refreshTokenRepository;
+    private final PasswordEncoder passwordEncoder;
+    private final JwtTokenProvider jwtTokenProvider;
+    private final JwtProperties jwtProperties;
+    private final CustomUserDetailsService userDetailsService;
+    private final AuditService auditService;
+
+    @Transactional
+    public AuthResponse registerCandidate(CandidateRegisterRequest request, String ipAddress) {
+        String normalizedEmail = request.getEmail().trim().toLowerCase();
+        if (userRepository.existsByEmailIgnoreCase(normalizedEmail)) {
+            throw ApiException.conflict("An account with this email already exists");
+        }
+
+        User candidate = User.builder()
+                .email(normalizedEmail)
+                .passwordHash(passwordEncoder.encode(request.getPassword()))
+                .fullName(request.getFullName().trim())
+                .phone(request.getPhone() != null ? request.getPhone().trim() : null)
+                .userType(UserType.CANDIDATE)
+                .status(UserStatus.ACTIVE)
+                .emailVerified(false)
+                .lastLoginAt(Instant.now())
+                .build();
+
+        User saved = userRepository.save(candidate);
+
+        auditService.log(
+                null,
+                saved.getId(),
+                saved.getEmail(),
+                "CANDIDATE_REGISTERED",
+                "USER",
+                saved.getId().toString(),
+                "Public candidate self-registration",
+                ipAddress
+        );
+
+        return issueTokensForUser(saved, null, UUID.randomUUID(), List.of(), false);
+    }
+
+    @Transactional
+    public AuthResponse login(LoginRequest request, String ipAddress) {
+        String normalizedEmail = request.getEmail().trim().toLowerCase();
+        User user = userRepository.findByEmailIgnoreCase(normalizedEmail)
+                .orElseThrow(() -> ApiException.invalidCredentials("Invalid email or password"));
+
+        if (!passwordEncoder.matches(request.getPassword(), user.getPasswordHash())) {
+            throw ApiException.invalidCredentials("Invalid email or password");
+        }
+
+        if (user.getStatus() != UserStatus.ACTIVE) {
+            throw new ApiException(ErrorCode.ACCOUNT_DISABLED, "Your account is " + user.getStatus().name().toLowerCase());
+        }
+
+        user.setLastLoginAt(Instant.now());
+        userRepository.save(user);
+
+        List<CompanyMembership> memberships = List.of();
+        UUID activeCompanyId = null;
+        boolean requiresCompanySelection = false;
+
+        if (user.getUserType() == UserType.COMPANY_USER) {
+            memberships = membershipRepository.findActiveMembershipsWithRoles(
+                    user.getId(), MembershipStatus.ACTIVE, CompanyStatus.ACTIVE
+            );
+
+            if (memberships.isEmpty()) {
+                throw ApiException.forbidden("No active company membership found for this account");
+            }
+
+            if (request.getCompanyId() != null) {
+                CompanyMembership selected = memberships.stream()
+                        .filter(m -> m.getCompany().getId().equals(request.getCompanyId()))
+                        .findFirst()
+                        .orElseThrow(() -> ApiException.tenantDenied("User does not have access to the selected company"));
+                activeCompanyId = selected.getCompany().getId();
+            } else if (memberships.size() == 1) {
+                activeCompanyId = memberships.get(0).getCompany().getId();
+            } else {
+                requiresCompanySelection = true;
+            }
+        }
+
+        auditService.log(
+                activeCompanyId,
+                user.getId(),
+                user.getEmail(),
+                "USER_LOGIN",
+                "USER",
+                user.getId().toString(),
+                "User authenticated successfully",
+                ipAddress
+        );
+
+        return issueTokensForUser(user, activeCompanyId, UUID.randomUUID(), memberships, requiresCompanySelection);
+    }
+
+    @Transactional(noRollbackFor = ApiException.class)
+    public AuthResponse refresh(RefreshTokenRequest request, String ipAddress) {
+        String tokenHash = sha256(request.getRefreshToken());
+        RefreshToken existing = refreshTokenRepository.findByTokenHashWithUser(tokenHash)
+                .orElseThrow(() -> ApiException.invalidToken("Invalid refresh token"));
+
+        if (existing.isRevoked()) {
+            // Reuse detection: revoke entire token family
+            refreshTokenRepository.revokeFamily(existing.getTokenFamily());
+            throw ApiException.invalidToken("Refresh token has been revoked. Please sign in again.");
+        }
+
+        if (existing.getExpiresAt().isBefore(Instant.now())) {
+            existing.setRevoked(true);
+            refreshTokenRepository.save(existing);
+            throw ApiException.invalidToken("Refresh token has expired. Please sign in again.");
+        }
+
+        User user = existing.getUser();
+        if (user.getStatus() != UserStatus.ACTIVE) {
+            throw new ApiException(ErrorCode.ACCOUNT_DISABLED, "User account is not active");
+        }
+
+        existing.setRevoked(true);
+        refreshTokenRepository.save(existing);
+
+        List<CompanyMembership> memberships = List.of();
+        UUID targetCompanyId = null;
+
+        if (user.getUserType() == UserType.COMPANY_USER) {
+            memberships = membershipRepository.findActiveMembershipsWithRoles(
+                    user.getId(), MembershipStatus.ACTIVE, CompanyStatus.ACTIVE
+            );
+            UUID requestedCompanyId = request.getCompanyId() != null
+                    ? request.getCompanyId()
+                    : (existing.getCompany() != null ? existing.getCompany().getId() : null);
+
+            if (requestedCompanyId != null) {
+                boolean validMembership = memberships.stream()
+                        .anyMatch(m -> m.getCompany().getId().equals(requestedCompanyId));
+                if (!validMembership) {
+                    throw ApiException.tenantDenied("User does not have active access to the requested company");
+                }
+                targetCompanyId = requestedCompanyId;
+            } else if (memberships.size() == 1) {
+                targetCompanyId = memberships.get(0).getCompany().getId();
+            }
+        }
+
+        return issueTokensForUser(user, targetCompanyId, existing.getTokenFamily(), memberships, false);
+    }
+
+    @Transactional
+    public void logout(LogoutRequest request, UserPrincipal principal, String ipAddress) {
+        String tokenHash = sha256(request.getRefreshToken());
+        refreshTokenRepository.findByTokenHashWithUser(tokenHash).ifPresent(token -> {
+            if (principal == null || token.getUser().getId().equals(principal.getId())) {
+                token.setRevoked(true);
+                refreshTokenRepository.save(token);
+            }
+        });
+
+        if (principal != null) {
+            auditService.log(
+                    principal.getActiveCompanyId(),
+                    principal.getId(),
+                    principal.getEmail(),
+                    "USER_LOGOUT",
+                    "USER",
+                    principal.getId().toString(),
+                    "User logged out and refresh token revoked",
+                    ipAddress
+            );
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public CurrentUserResponse getCurrentUser(UserPrincipal principal) {
+        User user = userRepository.findById(principal.getId())
+                .orElseThrow(() -> ApiException.notFound("User not found"));
+
+        List<MembershipSummaryDto> membershipSummaries = List.of();
+        if (user.getUserType() == UserType.COMPANY_USER) {
+            membershipSummaries = membershipRepository
+                    .findActiveMembershipsWithRoles(user.getId(), MembershipStatus.ACTIVE, CompanyStatus.ACTIVE)
+                    .stream()
+                    .map(this::toMembershipSummary)
+                    .toList();
+        }
+
+        return CurrentUserResponse.builder()
+                .id(user.getId())
+                .email(user.getEmail())
+                .fullName(user.getFullName())
+                .phone(user.getPhone())
+                .userType(user.getUserType())
+                .status(user.getStatus())
+                .activeCompanyId(principal.getActiveCompanyId())
+                .roles(principal.getRoleCodes())
+                .permissions(principal.getPermissionCodes())
+                .memberships(membershipSummaries)
+                .build();
+    }
+
+    private AuthResponse issueTokensForUser(
+            User user,
+            UUID activeCompanyId,
+            UUID tokenFamily,
+            List<CompanyMembership> memberships,
+            boolean requiresCompanySelection
+    ) {
+        UserPrincipal principal = userDetailsService.loadPrincipalById(user.getId(), activeCompanyId);
+        String accessToken = jwtTokenProvider.generateAccessToken(
+                user.getId(), user.getEmail(), user.getUserType(), activeCompanyId
+        );
+
+        String rawRefreshToken = generateOpaqueToken();
+        Company activeCompanyRef = activeCompanyId != null
+                ? memberships.stream()
+                        .map(CompanyMembership::getCompany)
+                        .filter(c -> c.getId().equals(activeCompanyId))
+                        .findFirst()
+                        .orElse(null)
+                : null;
+
+        RefreshToken refreshTokenEntity = RefreshToken.builder()
+                .user(user)
+                .company(activeCompanyRef)
+                .tokenHash(sha256(rawRefreshToken))
+                .tokenFamily(tokenFamily)
+                .revoked(false)
+                .expiresAt(Instant.now().plusMillis(jwtProperties.getRefreshTokenExpirationMs()))
+                .createdAt(Instant.now())
+                .build();
+        refreshTokenRepository.save(refreshTokenEntity);
+
+        List<MembershipSummaryDto> membershipDtos = memberships.stream()
+                .map(this::toMembershipSummary)
+                .toList();
+
+        CurrentUserResponse userDto = CurrentUserResponse.builder()
+                .id(user.getId())
+                .email(user.getEmail())
+                .fullName(user.getFullName())
+                .phone(user.getPhone())
+                .userType(user.getUserType())
+                .status(user.getStatus())
+                .activeCompanyId(activeCompanyId)
+                .roles(principal.getRoleCodes())
+                .permissions(principal.getPermissionCodes())
+                .memberships(membershipDtos)
+                .build();
+
+        return AuthResponse.builder()
+                .accessToken(accessToken)
+                .refreshToken(rawRefreshToken)
+                .tokenType("Bearer")
+                .expiresInSeconds(jwtProperties.getAccessTokenExpirationMs() / 1000)
+                .requiresCompanySelection(requiresCompanySelection)
+                .activeCompanyId(activeCompanyId)
+                .user(userDto)
+                .memberships(membershipDtos)
+                .build();
+    }
+
+    private MembershipSummaryDto toMembershipSummary(CompanyMembership membership) {
+        return MembershipSummaryDto.builder()
+                .companyId(membership.getCompany().getId())
+                .companyName(membership.getCompany().getName())
+                .companySlug(membership.getCompany().getSlug())
+                .defaultCompany(membership.isDefaultCompany())
+                .roles(membership.getRoles().stream().map(Role::getCode).collect(Collectors.toSet()))
+                .build();
+    }
+
+    private String generateOpaqueToken() {
+        byte[] bytes = new byte[48];
+        SECURE_RANDOM.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private String sha256(String value) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hashed = digest.digest(value.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hashed);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 algorithm unavailable", e);
+        }
+    }
+}

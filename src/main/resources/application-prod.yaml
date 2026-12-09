@@ -1,0 +1,13 @@
+spring:
+  jpa:
+    show-sql: false
+
+app:
+  bootstrap:
+    super-admin:
+      enabled: ${SUPER_ADMIN_BOOTSTRAP_ENABLED:true}
+
+logging:
+  level:
+    root: WARN
+    com.enterprise.platform: INFO

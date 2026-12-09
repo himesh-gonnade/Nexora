@@ -1,0 +1,150 @@
+package com.enterprise.platform.hiring;
+
+import com.enterprise.platform.common.ApiResponse;
+import com.enterprise.platform.hiring.dto.HiringDtos.*;
+import com.enterprise.platform.security.UserPrincipal;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.util.List;
+import java.util.UUID;
+
+@RestController
+@RequestMapping("/api/v1/candidate")
+@RequiredArgsConstructor
+@PreAuthorize("hasRole('CANDIDATE')")
+@Tag(name = "Candidate Portal", description = "Global candidate profile, job discovery, applications, interviews, and offers")
+public class CandidateController {
+
+    private final HiringService hiringService;
+
+    @GetMapping("/profile")
+    @Operation(summary = "Get personal candidate profile")
+    public ResponseEntity<ApiResponse<CandidateProfileResponse>> getProfile(
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(hiringService.getCandidateProfile(principal)));
+    }
+
+    @PutMapping("/profile")
+    @Operation(summary = "Update personal candidate profile and resume metadata")
+    public ResponseEntity<ApiResponse<CandidateProfileResponse>> updateProfile(
+            @Valid @RequestBody CandidateProfileRequest request,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Profile updated",
+                hiringService.updateCandidateProfile(request, principal)
+        ));
+    }
+
+    @PostMapping(value = "/profile/resume", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(summary = "Upload candidate resume file (PDF, DOC, DOCX, max 5MB)")
+    public ResponseEntity<ApiResponse<CandidateProfileResponse>> uploadResume(
+            @RequestParam("file") MultipartFile file,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Resume uploaded",
+                hiringService.uploadCandidateResume(file, principal)
+        ));
+    }
+
+    @GetMapping("/profile/resume")
+    @Operation(summary = "Download candidate's uploaded resume file")
+    public ResponseEntity<byte[]> downloadOwnResume(
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        HiringService.ResumeFilePayload payload = hiringService.getCandidateResumeFile(principal);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + payload.filename().replace("\"", "") + "\"")
+                .contentType(MediaType.parseMediaType(payload.contentType()))
+                .body(payload.data());
+    }
+
+    @DeleteMapping("/profile/resume")
+    @Operation(summary = "Remove candidate's uploaded resume file")
+    public ResponseEntity<ApiResponse<CandidateProfileResponse>> deleteResume(
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Resume removed",
+                hiringService.deleteCandidateResume(principal)
+        ));
+    }
+
+    @GetMapping("/jobs")
+    @Operation(summary = "Browse published jobs across all companies")
+    public ResponseEntity<ApiResponse<List<JobResponse>>> browseJobs() {
+        return ResponseEntity.ok(ApiResponse.ok(hiringService.listPublishedJobs()));
+    }
+
+    @PostMapping("/jobs/{jobId}/apply")
+    @Operation(summary = "Apply for a published job opening")
+    public ResponseEntity<ApiResponse<ApplicationResponse>> apply(
+            @PathVariable UUID jobId,
+            @RequestBody(required = false) ApplyJobRequest request,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Application submitted", hiringService.applyForJob(jobId, request, principal)));
+    }
+
+    @GetMapping("/applications")
+    @Operation(summary = "Track candidate's own job applications")
+    public ResponseEntity<ApiResponse<List<ApplicationResponse>>> myApplications(
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(hiringService.listCandidateApplications(principal)));
+    }
+
+    @GetMapping("/interviews")
+    @Operation(summary = "View candidate's scheduled interviews")
+    public ResponseEntity<ApiResponse<List<InterviewResponse>>> myInterviews(
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(hiringService.listCandidateInterviews(principal)));
+    }
+
+    @GetMapping("/offers")
+    @Operation(summary = "View candidate's offer letters")
+    public ResponseEntity<ApiResponse<List<OfferResponse>>> myOffers(
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(hiringService.listCandidateOffers(principal)));
+    }
+
+    @PostMapping("/offers/{offerId}/accept")
+    @Operation(summary = "Accept an offer letter (triggers employee onboarding)")
+    public ResponseEntity<ApiResponse<OfferResponse>> acceptOffer(
+            @PathVariable UUID offerId,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Offer accepted",
+                hiringService.respondToOffer(offerId, OfferStatus.ACCEPTED, principal)
+        ));
+    }
+
+    @PostMapping("/offers/{offerId}/decline")
+    @Operation(summary = "Decline an offer letter")
+    public ResponseEntity<ApiResponse<OfferResponse>> declineOffer(
+            @PathVariable UUID offerId,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Offer declined",
+                hiringService.respondToOffer(offerId, OfferStatus.DECLINED, principal)
+        ));
+    }
+}

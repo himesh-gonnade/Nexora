@@ -1,0 +1,79 @@
+import React from 'react';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { AuthProvider, resolveDashboardRoute, useAuth } from './context/AuthContext';
+import { ProtectedRoute } from './components/ProtectedRoute';
+import { LoginPage } from './pages/LoginPage';
+import { RegisterCandidatePage } from './pages/RegisterCandidatePage';
+import { CompanySelectPage } from './pages/CompanySelectPage';
+import { SuperAdminDashboard } from './pages/SuperAdminDashboard';
+import { CompanyAdminDashboard } from './pages/CompanyAdminDashboard';
+import { HrDashboard } from './pages/HrDashboard';
+import { CandidateDashboard } from './pages/CandidateDashboard';
+
+const DashboardRedirect: React.FC = () => {
+  const { user, requiresCompanySelection } = useAuth();
+  return <Navigate to={resolveDashboardRoute(user, requiresCompanySelection)} replace />;
+};
+
+export const App: React.FC = () => {
+  return (
+    <AuthProvider>
+      <BrowserRouter>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/register/candidate" element={<RegisterCandidatePage />} />
+          <Route path="/select-company" element={<CompanySelectPage />} />
+
+          <Route
+            path="/dashboard"
+            element={
+              <ProtectedRoute>
+                <DashboardRedirect />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/dashboard/super-admin"
+            element={
+              <ProtectedRoute allowedUserTypes={['SUPER_ADMIN']}>
+                <SuperAdminDashboard />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/dashboard/company-admin"
+            element={
+              <ProtectedRoute allowedUserTypes={['COMPANY_USER']}>
+                <CompanyAdminDashboard />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/dashboard/hr"
+            element={
+              <ProtectedRoute allowedUserTypes={['COMPANY_USER']}>
+                <HrDashboard />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/dashboard/candidate"
+            element={
+              <ProtectedRoute allowedUserTypes={['CANDIDATE']}>
+                <CandidateDashboard />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route path="*" element={<Navigate to="/login" replace />} />
+        </Routes>
+      </BrowserRouter>
+    </AuthProvider>
+  );
+};
+
+export default App;

@@ -1,0 +1,226 @@
+export type CompanyStatus = 'ACTIVE' | 'INACTIVE' | 'SUSPENDED';
+export type MembershipStatus = 'ACTIVE' | 'INACTIVE' | 'SUSPENDED' | 'INVITED';
+export type JobStatus = 'DRAFT' | 'PUBLISHED' | 'CLOSED';
+export type EmploymentType = 'FULL_TIME' | 'PART_TIME' | 'CONTRACT' | 'INTERNSHIP';
+export type ApplicationStage = 'APPLIED' | 'SCREENING' | 'INTERVIEW' | 'SELECTED' | 'OFFERED' | 'HIRED' | 'REJECTED';
+export type InterviewType = 'SCREENING' | 'TECHNICAL' | 'HR' | 'FINAL';
+export type InterviewStatus = 'SCHEDULED' | 'COMPLETED' | 'CANCELLED';
+export type OfferStatus = 'PENDING' | 'ACCEPTED' | 'DECLINED';
+export type OnboardingTaskStatus = 'PENDING' | 'IN_PROGRESS' | 'COMPLETED';
+
+export interface Company {
+  id: string;
+  name: string;
+  slug: string;
+  domain?: string;
+  status: CompanyStatus;
+  industry?: string;
+  size?: string;
+  createdAt: string;
+}
+
+export interface PlatformStats {
+  totalCompanies: number;
+  activeCompanies: number;
+  suspendedCompanies: number;
+  totalUsers: number;
+}
+
+export interface CompanyAdminInfo {
+  membershipId: string;
+  userId: string;
+  companyId: string;
+  companyName: string;
+  fullName: string;
+  email: string;
+  phone?: string;
+  status: MembershipStatus;
+  joinedAt?: string;
+}
+
+export interface PlatformModule {
+  id: string;
+  code: string;
+  name: string;
+  description?: string;
+  activeByDefault: boolean;
+}
+
+export interface CompanyModule {
+  id: string;
+  moduleId: string;
+  moduleCode: string;
+  moduleName: string;
+  description?: string;
+  enabled: boolean;
+  assignedAt: string;
+}
+
+export interface Permission {
+  id: string;
+  code: string;
+  name: string;
+  category: string;
+  description?: string;
+}
+
+export interface Role {
+  id: string;
+  name: string;
+  code: string;
+  system: boolean;
+  description?: string;
+  permissions: Permission[];
+}
+
+export interface Department {
+  id: string;
+  name: string;
+  code: string;
+  description?: string;
+  active: boolean;
+}
+
+export interface CompanyUser {
+  membershipId: string;
+  userId: string;
+  email: string;
+  fullName: string;
+  phone?: string;
+  status: MembershipStatus;
+  departmentId?: string;
+  departmentName?: string;
+  roles: string[];
+  roleIds: string[];
+  joinedAt?: string;
+}
+
+export interface AuditLog {
+  id: string;
+  companyId?: string;
+  actorEmail?: string;
+  action: string;
+  entityType: string;
+  entityId?: string;
+  metadata?: string;
+  createdAt: string;
+}
+
+export interface JobOpening {
+  id: string;
+  companyId: string;
+  companyName: string;
+  departmentId?: string;
+  departmentName?: string;
+  title: string;
+  description: string;
+  requirements?: string;
+  location?: string;
+  employmentType: EmploymentType;
+  salaryRange?: string;
+  status: JobStatus;
+  publishedAt?: string;
+  createdAt: string;
+  applicationCount?: number;
+  stageCounts?: Partial<Record<ApplicationStage, number>>;
+}
+
+export interface CandidateProfile {
+  userId: string;
+  fullName: string;
+  email: string;
+  phone?: string;
+  headline?: string;
+  summary?: string;
+  skills?: string;
+  experienceYears?: number;
+  location?: string;
+  resumeFilename?: string;
+  resumeUrl?: string;
+  resumeContentType?: string;
+  resumeSizeBytes?: number;
+  resumeUploadedAt?: string;
+  hasUploadedResume?: boolean;
+  linkedinUrl?: string;
+}
+
+export interface JobApplication {
+  id: string;
+  companyId: string;
+  companyName: string;
+  jobId: string;
+  jobTitle: string;
+  candidateId: string;
+  candidateName: string;
+  candidateEmail: string;
+  candidatePhone?: string;
+  candidateHeadline?: string;
+  candidateSummary?: string;
+  candidateSkills?: string;
+  candidateExperienceYears?: number;
+  candidateLocation?: string;
+  candidateLinkedinUrl?: string;
+  stage: ApplicationStage;
+  coverLetter?: string;
+  resumeSnapshotUrl?: string;
+  resumeFilename?: string;
+  resumeSizeBytes?: number;
+  hasUploadedResume?: boolean;
+  hrNotes?: string;
+  appliedAt: string;
+  interviews?: Interview[];
+  offerStatus?: OfferStatus;
+}
+
+export interface Interview {
+  id: string;
+  applicationId: string;
+  jobTitle: string;
+  companyName: string;
+  candidateName: string;
+  title: string;
+  interviewType: InterviewType;
+  scheduledAt: string;
+  durationMinutes: number;
+  meetingLink?: string;
+  interviewerName?: string;
+  status: InterviewStatus;
+  feedback?: string;
+  rating?: number;
+}
+
+export interface OfferLetter {
+  id: string;
+  applicationId: string;
+  companyName: string;
+  candidateName: string;
+  candidateEmail: string;
+  positionTitle: string;
+  salaryOffered: string;
+  startDate: string;
+  terms?: string;
+  status: OfferStatus;
+  sentAt: string;
+  respondedAt?: string;
+}
+
+export interface OnboardingTask {
+  id: string;
+  title: string;
+  description?: string;
+  status: OnboardingTaskStatus;
+  dueDate?: string;
+  completedAt?: string;
+}
+
+export interface OnboardingRecord {
+  id: string;
+  candidateUserId: string;
+  candidateName: string;
+  candidateEmail: string;
+  positionTitle: string;
+  startDate: string;
+  status: 'PENDING' | 'IN_PROGRESS' | 'COMPLETED';
+  tasks: OnboardingTask[];
+  createdAt: string;
+}
