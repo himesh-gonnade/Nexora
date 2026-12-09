@@ -36,6 +36,9 @@ public class JobApplication extends BaseEntity {
     @Column(name = "stage", nullable = false, length = 50)
     private ApplicationStage stage;
 
+    @Column(name = "current_stage_key", length = 100)
+    private String currentStageKey;
+
     @Column(name = "cover_letter", columnDefinition = "TEXT")
     private String coverLetter;
 
@@ -47,6 +50,9 @@ public class JobApplication extends BaseEntity {
 
     @Column(name = "hr_notes", columnDefinition = "TEXT")
     private String hrNotes;
+
+    @Column(name = "form_responses", columnDefinition = "TEXT")
+    private String formResponses;
 
     @Column(name = "applied_at", nullable = false)
     private Instant appliedAt;

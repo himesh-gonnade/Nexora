@@ -8,6 +8,10 @@ import { CompanySelectPage } from './pages/CompanySelectPage';
 import { SuperAdminDashboard } from './pages/SuperAdminDashboard';
 import { CompanyAdminDashboard } from './pages/CompanyAdminDashboard';
 import { HrDashboard } from './pages/HrDashboard';
+import { JobDetailsPage } from './pages/JobDetailsPage';
+import { CreateJobOpeningPage } from './pages/CreateJobOpeningPage';
+import { CandidateDetailsPage } from './pages/CandidateDetailsPage';
+import { InterviewDetailsPage } from './pages/InterviewDetailsPage';
 import { CandidateDashboard } from './pages/CandidateDashboard';
 
 const DashboardRedirect: React.FC = () => {
@@ -56,6 +60,51 @@ export const App: React.FC = () => {
             element={
               <ProtectedRoute allowedUserTypes={['COMPANY_USER']}>
                 <HrDashboard />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/dashboard/hr/jobs/new"
+            element={
+              <ProtectedRoute allowedUserTypes={['COMPANY_USER']}>
+                <CreateJobOpeningPage />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/dashboard/hr/jobs/:jobId"
+            element={
+              <ProtectedRoute allowedUserTypes={['COMPANY_USER']}>
+                <JobDetailsPage />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/dashboard/hr/jobs/:jobId/edit"
+            element={
+              <ProtectedRoute allowedUserTypes={['COMPANY_USER']}>
+                <CreateJobOpeningPage />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/dashboard/hr/applications/:applicationId"
+            element={
+              <ProtectedRoute allowedUserTypes={['COMPANY_USER']}>
+                <CandidateDetailsPage />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/dashboard/hr/interviews/:interviewId"
+            element={
+              <ProtectedRoute allowedUserTypes={['COMPANY_USER']}>
+                <InterviewDetailsPage />
               </ProtectedRoute>
             }
           />

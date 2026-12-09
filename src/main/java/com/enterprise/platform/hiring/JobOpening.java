@@ -8,6 +8,7 @@ import jakarta.persistence.*;
 import lombok.*;
 
 import java.time.Instant;
+import java.time.LocalDate;
 
 @Entity
 @Table(name = "job_openings")
@@ -39,6 +40,24 @@ public class JobOpening extends BaseEntity {
     @Column(name = "requirements", columnDefinition = "TEXT")
     private String requirements;
 
+    @Column(name = "responsibilities", columnDefinition = "TEXT")
+    private String responsibilities;
+
+    @Column(name = "required_skills", columnDefinition = "TEXT")
+    private String requiredSkills;
+
+    @Column(name = "educational_qualifications", length = 500)
+    private String educationalQualifications;
+
+    @Column(name = "experience_requirements", length = 255)
+    private String experienceRequirements;
+
+    @Column(name = "application_deadline")
+    private LocalDate applicationDeadline;
+
+    @Column(name = "vacancies")
+    private Integer vacancies;
+
     @Column(name = "location", length = 150)
     private String location;
 
@@ -58,4 +77,10 @@ public class JobOpening extends BaseEntity {
 
     @Column(name = "closed_at")
     private Instant closedAt;
+
+    @Column(name = "application_form_schema", columnDefinition = "TEXT")
+    private String applicationFormSchema;
+
+    @Column(name = "pipeline_stages", columnDefinition = "TEXT")
+    private String pipelineStages;
 }

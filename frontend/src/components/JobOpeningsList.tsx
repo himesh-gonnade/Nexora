@@ -1,0 +1,288 @@
+import React, { useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  Plus,
+  Search,
+  MapPin,
+  Briefcase,
+  DollarSign,
+  Eye,
+  AlertCircle,
+  RefreshCw,
+} from 'lucide-react';
+import type { JobOpening, JobStatus } from '../types/platform';
+import {
+  formatEmploymentType,
+  formatJobCode,
+  JOB_STATUS_STYLES,
+} from '../utils/jobFormatting';
+
+interface JobOpeningsListProps {
+  jobs: JobOpening[];
+  loading: boolean;
+  error: string | null;
+  canCreate: boolean;
+  onRetry: () => Promise<void>;
+}
+
+type StatusFilter = 'ALL' | JobStatus;
+
+export const JobOpeningsList: React.FC<JobOpeningsListProps> = ({
+  jobs,
+  loading,
+  error,
+  canCreate,
+  onRetry,
+}) => {
+  const navigate = useNavigate();
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const statusCounts = useMemo(() => {
+    return {
+      ALL: jobs.length,
+      PUBLISHED: jobs.filter((j) => j.status === 'PUBLISHED').length,
+      DRAFT: jobs.filter((j) => j.status === 'DRAFT').length,
+      CLOSED: jobs.filter((j) => j.status === 'CLOSED').length,
+    };
+  }, [jobs]);
+
+  const filteredJobs = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return jobs.filter((job) => {
+      if (statusFilter !== 'ALL' && job.status !== statusFilter) {
+        return false;
+      }
+      if (!q) return true;
+      const jobCode = formatJobCode(job.id).toLowerCase();
+      return (
+        jobCode.includes(q) ||
+        job.id.toLowerCase().includes(q) ||
+        job.title.toLowerCase().includes(q) ||
+        (job.location || '').toLowerCase().includes(q) ||
+        formatEmploymentType(job.employmentType).toLowerCase().includes(q)
+      );
+    });
+  }, [jobs, statusFilter, searchQuery]);
+
+  return (
+    <div className="space-y-4">
+      {/* Top Header with + Create Job Opening Button */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-4 sm:px-5 rounded-xl border border-slate-200">
+        <div>
+          <h2 className="text-base font-semibold text-slate-900">Job Openings</h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Manage active requisitions, review job details, and configure candidate application forms.
+          </p>
+        </div>
+        {canCreate && (
+          <button
+            type="button"
+            onClick={() => navigate('/dashboard/hr/jobs/new')}
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold px-4 py-2.5 shadow-sm transition shrink-0"
+          >
+            <Plus className="h-4 w-4" />
+            Create Job Opening
+          </button>
+        )}
+      </div>
+
+      {/* Filter & Search Bar */}
+      <div className="bg-white p-3.5 sm:px-5 rounded-xl border border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              { key: 'ALL', label: 'All' },
+              { key: 'PUBLISHED', label: 'Published' },
+              { key: 'DRAFT', label: 'Draft' },
+              { key: 'CLOSED', label: 'Closed' },
+            ] as { key: StatusFilter; label: string }[]
+          ).map((tab) => {
+            const active = statusFilter === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setStatusFilter(tab.key)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition ${
+                  active
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {tab.label} ({statusCounts[tab.key]})
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="relative w-full md:w-72">
+          <Search className="h-4 w-4 text-slate-400 absolute left-3 top-2.5" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search by Job ID, title, or location..."
+            className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
+          />
+        </div>
+      </div>
+
+      {/* Loading State */}
+      {loading && (
+        <div className="space-y-2.5">
+          {[1, 2, 3].map((n) => (
+            <div
+              key={n}
+              className="bg-white rounded-xl border border-slate-200 px-5 py-4 animate-pulse flex items-center justify-between gap-4"
+            >
+              <div className="flex items-center gap-4 flex-1">
+                <div className="h-5 w-24 bg-slate-200 rounded" />
+                <div className="h-5 w-48 bg-slate-200 rounded" />
+                <div className="h-4 w-28 bg-slate-100 rounded hidden sm:block" />
+                <div className="h-4 w-24 bg-slate-100 rounded hidden md:block" />
+              </div>
+              <div className="h-8 w-20 bg-slate-200 rounded-lg" />
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Error State */}
+      {!loading && error && (
+        <div className="bg-white rounded-xl border border-red-200 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3 text-red-700">
+            <AlertCircle className="h-5 w-5 shrink-0 mt-0.5" />
+            <div>
+              <div className="text-sm font-semibold">Unable to load job openings</div>
+              <div className="text-xs text-red-600 mt-0.5">{error}</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void onRetry()}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-xs font-semibold text-red-700 shrink-0"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Retry
+          </button>
+        </div>
+      )}
+
+      {/* Empty State */}
+      {!loading && !error && filteredJobs.length === 0 && (
+        <div className="bg-white rounded-xl border border-slate-200 p-10 text-center space-y-3">
+          <div className="mx-auto h-10 w-10 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center">
+            <Briefcase className="h-5 w-5" />
+          </div>
+          <div className="space-y-1">
+            <h3 className="text-sm font-semibold text-slate-900">
+              {jobs.length === 0 ? 'No job openings created yet' : 'No job openings match your filters'}
+            </h3>
+            <p className="text-xs text-slate-500 max-w-md mx-auto">
+              {jobs.length === 0
+                ? 'Create your first job opening to start collecting candidate applications.'
+                : 'Try adjusting your status filter or search query.'}
+            </p>
+          </div>
+          {jobs.length === 0 && canCreate && (
+            <button
+              type="button"
+              onClick={() => navigate('/dashboard/hr/jobs/new')}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold px-4 py-2 transition"
+            >
+              <Plus className="h-4 w-4" />
+              Create Job Opening
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Horizontal Job Rows */}
+      {!loading && !error && filteredJobs.length > 0 && (
+        <div className="space-y-2.5">
+          {/* Desktop Column Header */}
+          <div className="hidden lg:grid lg:grid-cols-12 gap-4 px-5 py-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            <div className="col-span-2">Job ID</div>
+            <div className="col-span-3">Job Title</div>
+            <div className="col-span-2">Location</div>
+            <div className="col-span-2">Employment Type</div>
+            <div className="col-span-2">Salary / Compensation</div>
+            <div className="col-span-1 text-right">Action</div>
+          </div>
+
+          {filteredJobs.map((job) => (
+            <div
+              key={job.id}
+              className="bg-white rounded-xl border border-slate-200 hover:border-slate-300 transition px-4 py-3.5 sm:px-5"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 lg:gap-4 items-center">
+                {/* Job ID */}
+                <div className="lg:col-span-2 flex items-center gap-2 min-w-0">
+                  <span
+                    title={job.id}
+                    className="font-mono text-xs font-semibold text-slate-700 bg-slate-100 px-2 py-1 rounded border border-slate-200/80 truncate"
+                  >
+                    {formatJobCode(job.id)}
+                  </span>
+                  <span
+                    className={`lg:hidden px-2 py-0.5 rounded-full text-[11px] font-semibold border ${JOB_STATUS_STYLES[job.status]}`}
+                  >
+                    {job.status}
+                  </span>
+                </div>
+
+                {/* Job Title */}
+                <div className="lg:col-span-3 min-w-0">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="font-semibold text-sm text-slate-900 truncate" title={job.title}>
+                      {job.title}
+                    </span>
+                    <span
+                      className={`hidden lg:inline-flex shrink-0 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${JOB_STATUS_STYLES[job.status]}`}
+                    >
+                      {job.status}
+                    </span>
+                  </div>
+                  {job.departmentName && (
+                    <div className="text-xs text-slate-500 truncate mt-0.5">{job.departmentName}</div>
+                  )}
+                </div>
+
+                {/* Location */}
+                <div className="lg:col-span-2 flex items-center gap-1.5 text-xs text-slate-600 min-w-0">
+                  <MapPin className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                  <span className="truncate">{job.location || 'Not specified'}</span>
+                </div>
+
+                {/* Employment Type */}
+                <div className="lg:col-span-2 flex items-center gap-1.5 text-xs text-slate-700 min-w-0">
+                  <Briefcase className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                  <span className="truncate font-medium">{formatEmploymentType(job.employmentType)}</span>
+                </div>
+
+                {/* Salary / Compensation */}
+                <div className="lg:col-span-2 flex items-center gap-1.5 text-xs text-slate-700 min-w-0">
+                  <DollarSign className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                  <span className="truncate">{job.salaryRange || 'Not specified'}</span>
+                </div>
+
+                {/* View Button aligned extreme right */}
+                <div className="lg:col-span-1 sm:col-span-2 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/dashboard/hr/jobs/${job.id}`)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-brand-50 hover:border-brand-300 hover:text-brand-700 text-xs font-semibold text-slate-700 transition"
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    View
+                  </button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};

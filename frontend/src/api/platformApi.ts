@@ -1,6 +1,7 @@
 import { apiClient } from './client';
 import type { ApiResponse } from '../types/auth';
 import type {
+  ApplicationFormField,
   ApplicationStage,
   AuditLog,
   CandidateProfile,
@@ -23,6 +24,7 @@ import type {
   OnboardingTask,
   OnboardingTaskStatus,
   Permission,
+  PipelineStageConfig,
   PlatformModule,
   PlatformStats,
   Role,
@@ -110,15 +112,48 @@ export const platformApi = {
   // HR Hiring
   listCompanyJobs: async () =>
     (await apiClient.get<ApiResponse<JobOpening[]>>('/api/v1/hiring/jobs')).data.data,
+  getCompanyJob: async (jobId: string) =>
+    (await apiClient.get<ApiResponse<JobOpening>>(`/api/v1/hiring/jobs/${jobId}`)).data.data,
   createJob: async (payload: {
     title: string;
     description: string;
     requirements?: string;
+    responsibilities?: string;
+    requiredSkills?: string;
+    educationalQualifications?: string;
+    experienceRequirements?: string;
+    applicationDeadline?: string;
+    vacancies?: number;
     location?: string;
     employmentType: EmploymentType;
     salaryRange?: string;
     departmentId?: string;
+    status?: JobStatus;
+    applicationFormFields?: ApplicationFormField[];
+    pipelineStages?: PipelineStageConfig[];
   }) => (await apiClient.post<ApiResponse<JobOpening>>('/api/v1/hiring/jobs', payload)).data.data,
+  updateJob: async (
+    jobId: string,
+    payload: {
+      title: string;
+      description: string;
+      requirements?: string;
+      responsibilities?: string;
+      requiredSkills?: string;
+      educationalQualifications?: string;
+      experienceRequirements?: string;
+      applicationDeadline?: string;
+      vacancies?: number;
+      location?: string;
+      employmentType: EmploymentType;
+      salaryRange?: string;
+      departmentId?: string;
+      applicationFormFields?: ApplicationFormField[];
+      pipelineStages?: PipelineStageConfig[];
+    }
+  ) => (await apiClient.put<ApiResponse<JobOpening>>(`/api/v1/hiring/jobs/${jobId}`, payload)).data.data,
+  updateJobPipeline: async (jobId: string, pipelineStages: PipelineStageConfig[]) =>
+    (await apiClient.put<ApiResponse<JobOpening>>(`/api/v1/hiring/jobs/${jobId}/pipeline`, { pipelineStages })).data.data,
   updateJobStatus: async (jobId: string, status: JobStatus) =>
     (await apiClient.put<ApiResponse<JobOpening>>(`/api/v1/hiring/jobs/${jobId}/status`, { status })).data.data,
   deleteJob: async (jobId: string) => {
@@ -126,22 +161,61 @@ export const platformApi = {
   },
   listCompanyApplications: async () =>
     (await apiClient.get<ApiResponse<JobApplication[]>>('/api/v1/hiring/applications')).data.data,
-  updateApplicationStage: async (appId: string, stage: ApplicationStage, hrNotes?: string) =>
-    (await apiClient.put<ApiResponse<JobApplication>>(`/api/v1/hiring/applications/${appId}/stage`, { stage, hrNotes }))
-      .data.data,
+  getCompanyApplication: async (appId: string) =>
+    (await apiClient.get<ApiResponse<JobApplication>>(`/api/v1/hiring/applications/${appId}`)).data.data,
+  updateApplicationStage: async (
+    appId: string,
+    stage: ApplicationStage,
+    hrNotes?: string,
+    stageKey?: string
+  ) =>
+    (
+      await apiClient.put<ApiResponse<JobApplication>>(`/api/v1/hiring/applications/${appId}/stage`, {
+        stage,
+        hrNotes,
+        stageKey,
+      })
+    ).data.data,
+  deleteApplication: async (appId: string) => {
+    await apiClient.delete(`/api/v1/hiring/applications/${appId}`);
+  },
   downloadApplicationResume: async (appId: string) =>
     (await apiClient.get<Blob>(`/api/v1/hiring/applications/${appId}/resume`, { responseType: 'blob' })).data,
   listCompanyInterviews: async () =>
     (await apiClient.get<ApiResponse<Interview[]>>('/api/v1/hiring/interviews')).data.data,
+  getCompanyInterview: async (id: string) =>
+    (await apiClient.get<ApiResponse<Interview>>(`/api/v1/hiring/interviews/${id}`)).data.data,
   scheduleInterview: async (payload: {
     applicationId: string;
     title: string;
     interviewType: InterviewType;
+    interviewMode?: 'ONLINE' | 'OFFLINE';
     scheduledAt: string;
     durationMinutes?: number;
     meetingLink?: string;
+    location?: string;
     interviewerName?: string;
+    interviewerEmail?: string;
+    instructions?: string;
   }) => (await apiClient.post<ApiResponse<Interview>>('/api/v1/hiring/interviews', payload)).data.data,
+  rescheduleInterview: async (
+    id: string,
+    payload: {
+      scheduledAt: string;
+      durationMinutes?: number;
+      interviewMode?: 'ONLINE' | 'OFFLINE';
+      meetingLink?: string;
+      location?: string;
+      interviewerName?: string;
+      interviewerEmail?: string;
+      instructions?: string;
+    }
+  ) => (await apiClient.put<ApiResponse<Interview>>(`/api/v1/hiring/interviews/${id}/reschedule`, payload)).data.data,
+  cancelInterview: async (id: string, reason?: string) =>
+    (await apiClient.put<ApiResponse<Interview>>(`/api/v1/hiring/interviews/${id}/cancel`, { reason })).data.data,
+  deleteInterview: async (id: string) => {
+    await apiClient.delete(`/api/v1/hiring/interviews/${id}`);
+  },
   recordInterviewFeedback: async (id: string, status: InterviewStatus, feedback: string, rating?: number) =>
     (await apiClient.put<ApiResponse<Interview>>(`/api/v1/hiring/interviews/${id}/feedback`, { status, feedback, rating }))
       .data.data,
@@ -182,9 +256,13 @@ export const platformApi = {
     (await apiClient.delete<ApiResponse<CandidateProfile>>('/api/v1/candidate/profile/resume')).data.data,
   browsePublishedJobs: async () =>
     (await apiClient.get<ApiResponse<JobOpening[]>>('/api/v1/candidate/jobs')).data.data,
-  applyForJob: async (jobId: string, coverLetter?: string) =>
-    (await apiClient.post<ApiResponse<JobApplication>>(`/api/v1/candidate/jobs/${jobId}/apply`, { coverLetter })).data
-      .data,
+  applyForJob: async (jobId: string, coverLetter?: string, formResponses?: Record<string, string>) =>
+    (
+      await apiClient.post<ApiResponse<JobApplication>>(`/api/v1/candidate/jobs/${jobId}/apply`, {
+        coverLetter,
+        formResponses,
+      })
+    ).data.data,
   listCandidateApplications: async () =>
     (await apiClient.get<ApiResponse<JobApplication[]>>('/api/v1/candidate/applications')).data.data,
   listCandidateInterviews: async () =>

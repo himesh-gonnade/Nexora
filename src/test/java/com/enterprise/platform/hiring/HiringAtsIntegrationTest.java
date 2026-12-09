@@ -24,6 +24,8 @@ import org.springframework.web.context.WebApplicationContext;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -75,6 +77,11 @@ class HiringAtsIntegrationTest {
         jobReq.setLocation("Remote");
         jobReq.setEmploymentType(EmploymentType.FULL_TIME);
         jobReq.setSalaryRange("$160k - $190k");
+        jobReq.setApplicationFormFields(List.of(
+                ApplicationFormField.builder().key("education").label("Education").type("textarea").required(true).build(),
+                ApplicationFormField.builder().key("internships").label("Internships").type("textarea").required(false).build(),
+                ApplicationFormField.builder().key("certificates").label("Certificates").type("textarea").required(false).build()
+        ));
 
         MvcResult jobRes = mockMvc.perform(post("/api/v1/hiring/jobs")
                         .header("Authorization", "Bearer " + hrToken)
@@ -131,12 +138,29 @@ class HiringAtsIntegrationTest {
                 .andReturn();
         assertThat(ownResumeRes.getResponse().getContentAsByteArray()).isEqualTo(resumeBytes);
 
-        // Candidate 1 applies for the job
+        // Candidate 1 tries applying without required 'education' field -> 400 Bad Request
+        ApplyJobRequest missingReqField = new ApplyJobRequest();
+        missingReqField.setCoverLetter("Missing education");
+        mockMvc.perform(post("/api/v1/candidate/jobs/" + jobId + "/apply")
+                        .header("Authorization", "Bearer " + cand1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(missingReqField)))
+                .andExpect(status().isBadRequest());
+
+        // Candidate 1 applies for the job with required formResponses
+        ApplyJobRequest validApply1 = new ApplyJobRequest();
+        validApply1.setCoverLetter("I have 6 years of Java and React experience.");
+        validApply1.setFormResponses(Map.of(
+                "education", "B.Tech Computer Science, 2019",
+                "internships", "Backend Intern at CloudTech",
+                "certificates", "AWS Solutions Architect"
+        ));
         MvcResult apply1Res = mockMvc.perform(post("/api/v1/candidate/jobs/" + jobId + "/apply")
                         .header("Authorization", "Bearer " + cand1Token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"coverLetter\":\"I have 6 years of Java and React experience.\"}"))
+                        .content(objectMapper.writeValueAsString(validApply1)))
                 .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.formResponses.education").value("B.Tech Computer Science, 2019"))
                 .andReturn();
         UUID app1Id = UUID.fromString(objectMapper.readTree(apply1Res.getResponse().getContentAsString())
                 .path("data").path("id").asText());
@@ -144,10 +168,13 @@ class HiringAtsIntegrationTest {
         // Candidate 2 registers and applies (will be rejected during screening)
         String cand2Email = "cand2." + UUID.randomUUID().toString().substring(0, 6) + "@mail.test";
         String cand2Token = registerCandidate("Sam Rejected", cand2Email, "CandPass@123!");
+        ApplyJobRequest validApply2 = new ApplyJobRequest();
+        validApply2.setCoverLetter("Applying for Staff Engineer");
+        validApply2.setFormResponses(Map.of("education", "B.Sc IT, 2023"));
         MvcResult apply2Res = mockMvc.perform(post("/api/v1/candidate/jobs/" + jobId + "/apply")
                         .header("Authorization", "Bearer " + cand2Token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"coverLetter\":\"Applying for Staff Engineer\"}"))
+                        .content(objectMapper.writeValueAsString(validApply2)))
                 .andExpect(status().isCreated())
                 .andReturn();
         UUID app2Id = UUID.fromString(objectMapper.readTree(apply2Res.getResponse().getContentAsString())

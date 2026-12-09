@@ -4,7 +4,8 @@ export type JobStatus = 'DRAFT' | 'PUBLISHED' | 'CLOSED';
 export type EmploymentType = 'FULL_TIME' | 'PART_TIME' | 'CONTRACT' | 'INTERNSHIP';
 export type ApplicationStage = 'APPLIED' | 'SCREENING' | 'INTERVIEW' | 'SELECTED' | 'OFFERED' | 'HIRED' | 'REJECTED';
 export type InterviewType = 'SCREENING' | 'TECHNICAL' | 'HR' | 'FINAL';
-export type InterviewStatus = 'SCHEDULED' | 'COMPLETED' | 'CANCELLED';
+export type InterviewMode = 'ONLINE' | 'OFFLINE';
+export type InterviewStatus = 'SCHEDULED' | 'RESCHEDULED' | 'COMPLETED' | 'CANCELLED';
 export type OfferStatus = 'PENDING' | 'ACCEPTED' | 'DECLINED';
 export type OnboardingTaskStatus = 'PENDING' | 'IN_PROGRESS' | 'COMPLETED';
 
@@ -106,6 +107,32 @@ export interface AuditLog {
   createdAt: string;
 }
 
+export type ApplicationFormFieldType =
+  | 'text'
+  | 'textarea'
+  | 'email'
+  | 'number'
+  | 'file'
+  | 'select'
+  | 'url'
+  | 'date';
+
+export interface ApplicationFormField {
+  key: string;
+  label: string;
+  type: ApplicationFormFieldType;
+  required: boolean;
+  placeholder?: string;
+  description?: string;
+  options?: string[];
+}
+
+export interface PipelineStageConfig {
+  key: string;
+  label: string;
+  mappedStage: ApplicationStage;
+}
+
 export interface JobOpening {
   id: string;
   companyId: string;
@@ -115,6 +142,12 @@ export interface JobOpening {
   title: string;
   description: string;
   requirements?: string;
+  responsibilities?: string;
+  requiredSkills?: string;
+  educationalQualifications?: string;
+  experienceRequirements?: string;
+  applicationDeadline?: string;
+  vacancies?: number;
   location?: string;
   employmentType: EmploymentType;
   salaryRange?: string;
@@ -123,6 +156,8 @@ export interface JobOpening {
   createdAt: string;
   applicationCount?: number;
   stageCounts?: Partial<Record<ApplicationStage, number>>;
+  applicationFormFields?: ApplicationFormField[];
+  pipelineStages?: PipelineStageConfig[];
 }
 
 export interface CandidateProfile {
@@ -161,6 +196,7 @@ export interface JobApplication {
   candidateLocation?: string;
   candidateLinkedinUrl?: string;
   stage: ApplicationStage;
+  currentStageKey?: string;
   coverLetter?: string;
   resumeSnapshotUrl?: string;
   resumeFilename?: string;
@@ -170,20 +206,30 @@ export interface JobApplication {
   appliedAt: string;
   interviews?: Interview[];
   offerStatus?: OfferStatus;
+  formResponses?: Record<string, string>;
+  applicationFormFields?: ApplicationFormField[];
+  pipelineStages?: PipelineStageConfig[];
 }
 
 export interface Interview {
   id: string;
   applicationId: string;
+  jobId?: string;
   jobTitle: string;
   companyName: string;
   candidateName: string;
+  candidateEmail?: string;
+  applicationStage?: ApplicationStage;
   title: string;
   interviewType: InterviewType;
+  interviewMode?: InterviewMode;
   scheduledAt: string;
   durationMinutes: number;
   meetingLink?: string;
+  location?: string;
   interviewerName?: string;
+  interviewerEmail?: string;
+  instructions?: string;
   status: InterviewStatus;
   feedback?: string;
   rating?: number;

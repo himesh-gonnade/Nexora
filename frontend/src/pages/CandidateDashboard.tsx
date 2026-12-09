@@ -56,6 +56,7 @@ export const CandidateDashboard: React.FC = () => {
   // Apply modal state
   const [applyingJob, setApplyingJob] = useState<JobOpening | null>(null);
   const [coverLetter, setCoverLetter] = useState('');
+  const [formResponses, setFormResponses] = useState<Record<string, string>>({});
   const [submittingApply, setSubmittingApply] = useState(false);
 
   // Resume upload state
@@ -100,18 +101,43 @@ export const CandidateDashboard: React.FC = () => {
     };
   }, [profile]);
 
+  const openApplyModal = (job: JobOpening) => {
+    const initial: Record<string, string> = {};
+    (job.applicationFormFields || []).forEach((f) => {
+      if (f.key === 'skills' && profile?.skills) {
+        initial[f.key] = profile.skills;
+      } else if (f.key === 'full_name' && profile?.fullName) {
+        initial[f.key] = profile.fullName;
+      } else if (f.key === 'email' && profile?.email) {
+        initial[f.key] = profile.email;
+      } else if (f.key === 'phone' && profile?.phone) {
+        initial[f.key] = profile.phone;
+      } else if (f.key === 'linkedin_url' && profile?.linkedinUrl) {
+        initial[f.key] = profile.linkedinUrl;
+      } else if (f.type === 'file' && profile?.resumeFilename) {
+        initial[f.key] = profile.resumeFilename;
+      } else {
+        initial[f.key] = '';
+      }
+    });
+    setFormResponses(initial);
+    setCoverLetter('');
+    setApplyingJob(job);
+  };
+
   const handleSubmitApplication = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!applyingJob) return;
     setSubmittingApply(true);
     try {
-      await platformApi.applyForJob(applyingJob.id, coverLetter.trim() || undefined);
+      await platformApi.applyForJob(applyingJob.id, coverLetter.trim() || undefined, formResponses);
       setToast({ type: 'success', text: `Application submitted for ${applyingJob.title}!` });
       setApplyingJob(null);
       setCoverLetter('');
+      setFormResponses({});
       await loadData();
     } catch {
-      setToast({ type: 'error', text: 'Already applied or unable to submit application' });
+      setToast({ type: 'error', text: 'Unable to submit application. Please check all required fields.' });
     } finally {
       setSubmittingApply(false);
     }
@@ -252,6 +278,19 @@ export const CandidateDashboard: React.FC = () => {
                         {j.salaryRange && <span>· {j.salaryRange}</span>}
                       </div>
                       <p className="text-sm text-slate-600 line-clamp-3">{j.description}</p>
+                      {j.applicationFormFields && j.applicationFormFields.length > 0 && (
+                        <div className="flex flex-wrap gap-1 pt-1">
+                          {j.applicationFormFields.map((f) => (
+                            <span
+                              key={f.key}
+                              className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[11px]"
+                            >
+                              {f.label}
+                              {f.required ? ' *' : ''}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                     <div>
                       {existingApp ? (
@@ -262,10 +301,7 @@ export const CandidateDashboard: React.FC = () => {
                       ) : (
                         <button
                           type="button"
-                          onClick={() => {
-                            setApplyingJob(j);
-                            setCoverLetter('');
-                          }}
+                          onClick={() => openApplyModal(j)}
                           className="rounded-lg px-4 py-2 text-xs font-semibold bg-brand-600 text-white hover:bg-brand-700"
                         >
                           Review & Apply
@@ -740,6 +776,82 @@ export const CandidateDashboard: React.FC = () => {
             )}
 
             <form onSubmit={handleSubmitApplication} className="space-y-4">
+              {applyingJob.applicationFormFields && applyingJob.applicationFormFields.length > 0 && (
+                <div className="space-y-3 border-t border-slate-100 pt-3">
+                  <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    Role Application Details (Required by HR)
+                  </div>
+                  {applyingJob.applicationFormFields.map((field) => (
+                    <div key={field.key}>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        {field.label} {field.required && <span className="text-red-500">*</span>}
+                      </label>
+                      {field.description && (
+                        <p className="text-[11px] text-slate-500 mb-1">{field.description}</p>
+                      )}
+                      {field.type === 'textarea' ? (
+                        <textarea
+                          rows={3}
+                          required={field.required}
+                          value={formResponses[field.key] || ''}
+                          onChange={(e) =>
+                            setFormResponses({ ...formResponses, [field.key]: e.target.value })
+                          }
+                          placeholder={field.placeholder || `Enter ${field.label.toLowerCase()}...`}
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                        />
+                      ) : field.type === 'select' ? (
+                        <select
+                          required={field.required}
+                          value={formResponses[field.key] || ''}
+                          onChange={(e) =>
+                            setFormResponses({ ...formResponses, [field.key]: e.target.value })
+                          }
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                        >
+                          <option value="">Select {field.label}...</option>
+                          {(field.options || []).map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                      ) : field.type === 'file' ? (
+                        <div className="space-y-1.5">
+                          <input
+                            type="file"
+                            required={field.required && !formResponses[field.key]}
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (file) {
+                                setFormResponses({ ...formResponses, [field.key]: file.name });
+                              }
+                            }}
+                            className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs bg-white"
+                          />
+                          {formResponses[field.key] && (
+                            <div className="text-[11px] text-emerald-700">
+                              Selected file: {formResponses[field.key]}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <input
+                          type={field.type}
+                          required={field.required}
+                          value={formResponses[field.key] || ''}
+                          onChange={(e) =>
+                            setFormResponses({ ...formResponses, [field.key]: e.target.value })
+                          }
+                          placeholder={field.placeholder || `Enter ${field.label.toLowerCase()}...`}
+                          className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                        />
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Cover Letter (optional)

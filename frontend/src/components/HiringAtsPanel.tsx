@@ -1,41 +1,35 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Briefcase,
-  CheckCircle2,
-  XCircle,
-  User,
   Mail,
-  Phone,
-  MapPin,
   FileText,
-  Download,
-  ExternalLink,
-  Calendar,
-  Star,
-  Clock,
   ArrowRight,
   Search,
-  Award,
-  MessageSquare,
+  Eye,
+  Users,
+  Trash2,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { platformApi } from '../api/platformApi';
 import type {
   ApplicationStage,
-  InterviewStatus,
-  InterviewType,
   JobApplication,
   JobOpening,
 } from '../types/platform';
+import { formatCandidateCode, formatJobCode } from '../utils/jobFormatting';
 
 interface HiringAtsPanelProps {
   jobs: JobOpening[];
   applications: JobApplication[];
-  canManageApplications: boolean;
-  canManageInterviews: boolean;
-  canSendOffers: boolean;
-  onRefresh: () => Promise<void>;
-  onNotify: (type: 'success' | 'error', text: string) => void;
-  onNavigateToOffer: (applicationId: string, jobTitle: string) => void;
+  canManageApplications?: boolean;
+  canManageInterviews?: boolean;
+  canSendOffers?: boolean;
+  onRefresh?: () => Promise<void>;
+  onNotify?: (type: 'success' | 'error', text: string) => void;
+  onNavigateToOffer?: (applicationId: string, jobTitle: string) => void;
 }
 
 const WORKFLOW_STAGES: { key: ApplicationStage; label: string }[] = [
@@ -47,7 +41,7 @@ const WORKFLOW_STAGES: { key: ApplicationStage; label: string }[] = [
   { key: 'HIRED', label: 'Hired' },
 ];
 
-const STAGE_BADGE_CLASSES: Record<ApplicationStage, string> = {
+export const STAGE_BADGE_CLASSES: Record<ApplicationStage, string> = {
   APPLIED: 'bg-slate-100 text-slate-700',
   SCREENING: 'bg-blue-50 text-blue-700 border border-blue-200',
   INTERVIEW: 'bg-indigo-50 text-indigo-700 border border-indigo-200',
@@ -57,45 +51,45 @@ const STAGE_BADGE_CLASSES: Record<ApplicationStage, string> = {
   REJECTED: 'bg-red-50 text-red-700 border border-red-200',
 };
 
-function formatFileSize(bytes?: number): string {
-  if (!bytes) return '';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 export const HiringAtsPanel: React.FC<HiringAtsPanelProps> = ({
   jobs,
   applications,
-  canManageApplications,
-  canManageInterviews,
-  canSendOffers,
+  canManageApplications = false,
   onRefresh,
   onNotify,
-  onNavigateToOffer,
 }) => {
+  const navigate = useNavigate();
+  const roleScrollRef = useRef<HTMLDivElement | null>(null);
   const [selectedJobId, setSelectedJobId] = useState<string>('ALL');
   const [stageFilter, setStageFilter] = useState<ApplicationStage | 'ALL'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
-  const [hrNotesDraft, setHrNotesDraft] = useState<string>('');
-  const [notesDirtyForId, setNotesDirtyForId] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<JobApplication | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
-  // Schedule interview inline form state
-  const [showInterviewForm, setShowInterviewForm] = useState(false);
-  const [intTitle, setIntTitle] = useState('Technical Interview Round 1');
-  const [intType, setIntType] = useState<InterviewType>('TECHNICAL');
-  const [intScheduledAt, setIntScheduledAt] = useState('');
-  const [intDuration, setIntDuration] = useState(45);
-  const [intInterviewer, setIntInterviewer] = useState('');
-  const [intMeetingLink, setIntMeetingLink] = useState('');
+  const scrollRoles = (direction: 'left' | 'right') => {
+    if (!roleScrollRef.current) return;
+    roleScrollRef.current.scrollBy({
+      left: direction === 'left' ? -300 : 300,
+      behavior: 'smooth',
+    });
+  };
 
-  // Interview feedback inline form state
-  const [feedbackInterviewId, setFeedbackInterviewId] = useState<string | null>(null);
-  const [fbStatus, setFbStatus] = useState<InterviewStatus>('COMPLETED');
-  const [fbRating, setFbRating] = useState<number>(4);
-  const [fbText, setFbText] = useState('');
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await platformApi.deleteApplication(deleteTarget.id);
+      onNotify?.('success', `Deleted application for ${deleteTarget.candidateName}`);
+      setDeleteTarget(null);
+      if (onRefresh) {
+        await onRefresh();
+      }
+    } catch {
+      onNotify?.('error', 'Failed to delete candidate application');
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const applicationsForRole = useMemo(() => {
     if (selectedJobId === 'ALL') return applications;
@@ -118,7 +112,12 @@ export const HiringAtsPanel: React.FC<HiringAtsPanelProps> = ({
     return applicationsForRole.filter((a) => {
       if (stageFilter !== 'ALL' && a.stage !== stageFilter) return false;
       if (!q) return true;
+      const candidateCode = formatCandidateCode(a.id).toLowerCase();
+      const jobCode = formatJobCode(a.jobId).toLowerCase();
       return (
+        candidateCode.includes(q) ||
+        a.id.toLowerCase().includes(q) ||
+        jobCode.includes(q) ||
         a.candidateName.toLowerCase().includes(q) ||
         a.candidateEmail.toLowerCase().includes(q) ||
         (a.candidateSkills || '').toLowerCase().includes(q) ||
@@ -128,129 +127,50 @@ export const HiringAtsPanel: React.FC<HiringAtsPanelProps> = ({
     });
   }, [applicationsForRole, stageFilter, searchQuery]);
 
-  const selectedApp = useMemo(() => {
-    if (filteredApplications.length === 0) return null;
-    return filteredApplications.find((a) => a.id === selectedAppId) || filteredApplications[0];
-  }, [filteredApplications, selectedAppId]);
-
-  const currentNotes =
-    selectedApp && notesDirtyForId === selectedApp.id ? hrNotesDraft : selectedApp?.hrNotes || '';
-
-  const selectApplication = (app: JobApplication) => {
-    setSelectedAppId(app.id);
-    setHrNotesDraft(app.hrNotes || '');
-    setNotesDirtyForId(null);
-    setShowInterviewForm(false);
-    setFeedbackInterviewId(null);
-  };
-
-  const handleStageTransition = async (app: JobApplication, nextStage: ApplicationStage) => {
-    setBusy(true);
-    try {
-      await platformApi.updateApplicationStage(app.id, nextStage, currentNotes);
-      setNotesDirtyForId(null);
-      onNotify('success', `${app.candidateName} moved to ${nextStage}`);
-      await onRefresh();
-    } catch {
-      onNotify('error', `Unable to move candidate to ${nextStage}`);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleSaveNotes = async (app: JobApplication) => {
-    setBusy(true);
-    try {
-      await platformApi.updateApplicationStage(app.id, app.stage, currentNotes);
-      setNotesDirtyForId(null);
-      onNotify('success', 'HR notes saved');
-      await onRefresh();
-    } catch {
-      onNotify('error', 'Failed to save HR notes');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleDownloadResume = async (app: JobApplication) => {
-    try {
-      const blob = await platformApi.downloadApplicationResume(app.id);
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = app.resumeFilename || `${app.candidateName.replace(/\s+/g, '_')}_resume.pdf`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(url);
-    } catch {
-      onNotify('error', 'Failed to download candidate resume');
-    }
-  };
-
-  const handleScheduleInterview = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedApp || !intScheduledAt) return;
-    setBusy(true);
-    try {
-      await platformApi.scheduleInterview({
-        applicationId: selectedApp.id,
-        title: intTitle,
-        interviewType: intType,
-        scheduledAt: new Date(intScheduledAt).toISOString(),
-        durationMinutes: intDuration,
-        interviewerName: intInterviewer || undefined,
-        meetingLink: intMeetingLink || undefined,
-      });
-      setShowInterviewForm(false);
-      setIntInterviewer('');
-      setIntMeetingLink('');
-      onNotify('success', `Interview scheduled for ${selectedApp.candidateName}`);
-      await onRefresh();
-    } catch {
-      onNotify('error', 'Failed to schedule interview. Ensure candidate is in INTERVIEW stage.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleRecordFeedback = async (e: React.FormEvent, interviewId: string) => {
-    e.preventDefault();
-    setBusy(true);
-    try {
-      await platformApi.recordInterviewFeedback(interviewId, fbStatus, fbText, fbRating);
-      setFeedbackInterviewId(null);
-      setFbText('');
-      onNotify('success', 'Interview feedback recorded');
-      await onRefresh();
-    } catch {
-      onNotify('error', 'Failed to record interview feedback');
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
-    <div className="space-y-5">
-      {/* 1. Applications Received Per Role */}
+    <div className="space-y-4">
+      {/* 1. Applications Received Per Role (Single-Row Horizontal Scroll) */}
       <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
             <Briefcase className="h-4 w-4 text-brand-600" /> Applications Received by Role
           </h2>
-          <span className="text-xs text-slate-500">
-            {jobs.length} roles · {applications.length} total applications
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-slate-500 hidden sm:inline">
+              {jobs.length} roles · {applications.length} total applications
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => scrollRoles('left')}
+                className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 transition"
+                title="Scroll left"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollRoles('right')}
+                className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 transition"
+                title="Scroll right"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div
+          ref={roleScrollRef}
+          className="flex flex-nowrap gap-3 overflow-x-auto pb-2"
+        >
           <button
             type="button"
             onClick={() => {
               setSelectedJobId('ALL');
               setStageFilter('ALL');
             }}
-            className={`text-left p-3.5 rounded-xl border transition ${
+            className={`min-w-[240px] max-w-[260px] shrink-0 text-left p-3.5 rounded-xl border transition ${
               selectedJobId === 'ALL'
                 ? 'border-brand-600 bg-brand-50/50 ring-1 ring-brand-600'
                 : 'border-slate-200 hover:border-slate-300 bg-white'
@@ -262,8 +182,8 @@ export const HiringAtsPanel: React.FC<HiringAtsPanelProps> = ({
                 {applications.length}
               </span>
             </div>
-            <div className="mt-1 font-semibold text-sm text-slate-900">All Open & Closed Roles</div>
-            <div className="mt-2 text-xs text-slate-500">
+            <div className="mt-1 font-semibold text-sm text-slate-900 truncate">All Open & Closed Roles</div>
+            <div className="mt-2 text-xs text-slate-500 truncate">
               {applications.filter((a) => a.stage === 'APPLIED' || a.stage === 'SCREENING').length} in screening ·{' '}
               {applications.filter((a) => a.stage === 'INTERVIEW').length} in interview
             </div>
@@ -282,15 +202,15 @@ export const HiringAtsPanel: React.FC<HiringAtsPanelProps> = ({
                   setSelectedJobId(job.id);
                   setStageFilter('ALL');
                 }}
-                className={`text-left p-3.5 rounded-xl border transition ${
+                className={`min-w-[240px] max-w-[260px] shrink-0 text-left p-3.5 rounded-xl border transition ${
                   selectedJobId === job.id
                     ? 'border-brand-600 bg-brand-50/50 ring-1 ring-brand-600'
                     : 'border-slate-200 hover:border-slate-300 bg-white'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-medium px-2 py-0.5 rounded bg-slate-100 text-slate-600">
-                    {job.status}
+                  <span className="font-mono text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-600">
+                    {formatJobCode(job.id)}
                   </span>
                   <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-slate-900 text-white">
                     {jobApps.length} {jobApps.length === 1 ? 'applicant' : 'applicants'}
@@ -354,566 +274,162 @@ export const HiringAtsPanel: React.FC<HiringAtsPanelProps> = ({
             </button>
           </div>
 
-          <div className="relative w-full md:w-64">
+          <div className="relative w-full md:w-72">
             <Search className="h-4 w-4 text-slate-400 absolute left-3 top-2.5" />
             <input
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search candidate or skills..."
-              className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-1.5 text-sm"
+              placeholder="Search Candidate ID, name, email, or job..."
+              className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
             />
           </div>
         </div>
       </div>
 
-      {/* 3. Candidate List + Candidate Details & Selection Workflow */}
+      {/* 3. Candidate Horizontal Rows */}
       {filteredApplications.length === 0 ? (
-        <div className="bg-white p-8 rounded-xl border border-slate-200 text-center text-sm text-slate-500">
-          No applications match the selected role and workflow stage.
+        <div className="bg-white p-10 rounded-xl border border-slate-200 text-center space-y-2">
+          <div className="mx-auto h-10 w-10 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center">
+            <Users className="h-5 w-5" />
+          </div>
+          <div className="text-sm font-semibold text-slate-900">No applications found</div>
+          <p className="text-xs text-slate-500">
+            No applications match the selected role, workflow stage, or search query.
+          </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          {/* Left: Candidate List */}
-          <div className="lg:col-span-5 space-y-2.5">
-            {filteredApplications.map((app) => {
-              const isSelected = selectedApp?.id === app.id;
-              return (
-                <button
-                  key={app.id}
-                  type="button"
-                  onClick={() => selectApplication(app)}
-                  className={`w-full text-left p-4 rounded-xl border transition space-y-2 ${
-                    isSelected
-                      ? 'border-brand-600 bg-brand-50/40 ring-1 ring-brand-600'
-                      : 'border-slate-200 bg-white hover:border-slate-300'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="font-semibold text-slate-900 truncate">{app.candidateName}</div>
-                      <div className="text-xs text-slate-500 truncate">
-                        {app.candidateHeadline || app.candidateEmail}
-                      </div>
-                    </div>
-                    <span className={`shrink-0 px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${STAGE_BADGE_CLASSES[app.stage]}`}>
-                      {app.stage}
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
-                    <span className="font-medium text-slate-700">{app.jobTitle}</span>
-                    {app.candidateExperienceYears !== undefined && app.candidateExperienceYears !== null && (
-                      <span>· {app.candidateExperienceYears} yrs exp</span>
-                    )}
-                    {(app.hasUploadedResume || app.resumeSnapshotUrl) && (
-                      <span className="inline-flex items-center gap-1 text-brand-600 font-medium">
-                        <FileText className="h-3 w-3" /> Resume
-                      </span>
-                    )}
-                  </div>
-                </button>
-              );
-            })}
+        <div className="space-y-2.5">
+          {/* Desktop Column Header */}
+          <div className="hidden lg:grid lg:grid-cols-12 gap-4 px-5 py-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            <div className="col-span-2">Candidate ID</div>
+            <div className="col-span-2">Candidate Name</div>
+            <div className="col-span-3">Email Address</div>
+            <div className="col-span-2">Applied Job</div>
+            <div className="col-span-2">Application Status</div>
+            <div className="col-span-1 text-right">Action</div>
           </div>
 
-          {/* Right: Candidate Details & Selection Workflow */}
-          {selectedApp && (
-            <div className="lg:col-span-7 bg-white rounded-xl border border-slate-200 p-6 space-y-6">
-              {/* Header */}
-              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-4">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2.5">
-                    <div className="h-10 w-10 rounded-full bg-brand-100 text-brand-700 flex items-center justify-center font-bold text-sm">
-                      {selectedApp.candidateName.charAt(0).toUpperCase()}
-                    </div>
-                    <div>
-                      <h3 className="text-lg font-bold text-slate-900">{selectedApp.candidateName}</h3>
-                      <p className="text-xs text-slate-500">
-                        Applied for <span className="font-semibold text-slate-700">{selectedApp.jobTitle}</span> on{' '}
-                        {new Date(selectedApp.appliedAt).toLocaleDateString()}
-                      </p>
-                    </div>
-                  </div>
-                  {selectedApp.candidateHeadline && (
-                    <p className="text-sm text-slate-700 pt-1">{selectedApp.candidateHeadline}</p>
-                  )}
-                </div>
-                <span className={`px-3 py-1 rounded-full text-xs font-semibold ${STAGE_BADGE_CLASSES[selectedApp.stage]}`}>
-                  {selectedApp.stage}
-                </span>
-              </div>
-
-              {/* Visual Selection Pipeline Stepper */}
-              <div className="space-y-2">
-                <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  Selection Process Pipeline
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {WORKFLOW_STAGES.map((st, idx) => {
-                    const currentIdx = WORKFLOW_STAGES.findIndex((x) => x.key === selectedApp.stage);
-                    const isRejected = selectedApp.stage === 'REJECTED';
-                    const isCompleted = !isRejected && currentIdx > idx;
-                    const isCurrent = !isRejected && currentIdx === idx;
-                    return (
-                      <React.Fragment key={st.key}>
-                        {idx > 0 && <ArrowRight className="h-3 w-3 text-slate-300" />}
-                        <span
-                          className={`px-2.5 py-1 rounded-md text-xs font-medium ${
-                            isCurrent
-                              ? 'bg-brand-600 text-white font-semibold'
-                              : isCompleted
-                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                                : 'bg-slate-100 text-slate-400'
-                          }`}
-                        >
-                          {st.label}
-                        </span>
-                      </React.Fragment>
-                    );
-                  })}
-                  {selectedApp.stage === 'REJECTED' && (
-                    <span className="ml-2 px-2.5 py-1 rounded-md text-xs font-semibold bg-red-100 text-red-700">
-                      Rejected
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {/* Candidate Contact & Profile Details */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm bg-slate-50 p-4 rounded-xl border border-slate-100">
-                <div className="flex items-center gap-2 text-slate-700">
-                  <Mail className="h-4 w-4 text-slate-400 shrink-0" />
-                  <span className="truncate">{selectedApp.candidateEmail}</span>
-                </div>
-                <div className="flex items-center gap-2 text-slate-700">
-                  <Phone className="h-4 w-4 text-slate-400 shrink-0" />
-                  <span>{selectedApp.candidatePhone || 'Not provided'}</span>
-                </div>
-                <div className="flex items-center gap-2 text-slate-700">
-                  <MapPin className="h-4 w-4 text-slate-400 shrink-0" />
-                  <span>{selectedApp.candidateLocation || 'Location not specified'}</span>
-                </div>
-                <div className="flex items-center gap-2 text-slate-700">
-                  <User className="h-4 w-4 text-slate-400 shrink-0" />
-                  <span>
-                    {selectedApp.candidateExperienceYears !== undefined && selectedApp.candidateExperienceYears !== null
-                      ? `${selectedApp.candidateExperienceYears} years experience`
-                      : 'Experience not specified'}
+          {filteredApplications.map((app) => (
+            <div
+              key={app.id}
+              role="button"
+              tabIndex={0}
+              onClick={() => navigate(`/dashboard/hr/applications/${app.id}`)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  navigate(`/dashboard/hr/applications/${app.id}`);
+                }
+              }}
+              className="bg-white rounded-xl border border-slate-200 hover:border-brand-300 hover:bg-slate-50/40 transition px-4 py-3.5 sm:px-5 cursor-pointer"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 lg:gap-4 items-center">
+                {/* Unique Candidate ID */}
+                <div className="lg:col-span-2 flex items-center gap-2 min-w-0">
+                  <span
+                    title={app.id}
+                    className="font-mono text-xs font-semibold text-slate-700 bg-slate-100 px-2 py-1 rounded border border-slate-200/80 truncate"
+                  >
+                    {formatCandidateCode(app.id)}
+                  </span>
+                  <span
+                    className={`lg:hidden px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${STAGE_BADGE_CLASSES[app.stage]}`}
+                  >
+                    {app.stage}
                   </span>
                 </div>
-                {selectedApp.candidateLinkedinUrl && (
-                  <div className="sm:col-span-2 flex items-center gap-2">
-                    <ExternalLink className="h-4 w-4 text-brand-600 shrink-0" />
-                    <a
-                      href={selectedApp.candidateLinkedinUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-brand-600 hover:underline truncate text-xs font-medium"
-                    >
-                      {selectedApp.candidateLinkedinUrl}
-                    </a>
-                  </div>
-                )}
-              </div>
 
-              {/* Skills & Summary */}
-              {(selectedApp.candidateSkills || selectedApp.candidateSummary) && (
-                <div className="space-y-3">
-                  {selectedApp.candidateSkills && (
-                    <div>
-                      <div className="text-xs font-semibold text-slate-500 uppercase mb-1.5">Skills</div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {selectedApp.candidateSkills
-                          .split(',')
-                          .map((s) => s.trim())
-                          .filter(Boolean)
-                          .map((skill, idx) => (
-                            <span
-                              key={`${skill}-${idx}`}
-                              className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 text-xs font-medium"
-                            >
-                              {skill}
-                            </span>
-                          ))}
-                      </div>
-                    </div>
-                  )}
-                  {selectedApp.candidateSummary && (
-                    <div>
-                      <div className="text-xs font-semibold text-slate-500 uppercase mb-1">Profile Summary</div>
-                      <p className="text-sm text-slate-700 whitespace-pre-line">{selectedApp.candidateSummary}</p>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Cover Letter */}
-              {selectedApp.coverLetter && (
-                <div>
-                  <div className="text-xs font-semibold text-slate-500 uppercase mb-1">Cover Letter</div>
-                  <div className="text-sm text-slate-700 bg-slate-50 p-3 rounded-lg border border-slate-100 whitespace-pre-line">
-                    {selectedApp.coverLetter}
-                  </div>
-                </div>
-              )}
-
-              {/* Resume */}
-              <div className="space-y-2">
-                <div className="text-xs font-semibold text-slate-500 uppercase">Resume / CV</div>
-                {selectedApp.hasUploadedResume || selectedApp.resumeSnapshotUrl ? (
-                  <div className="flex flex-wrap items-center gap-3 p-3 rounded-lg border border-slate-200 bg-slate-50">
-                    {selectedApp.hasUploadedResume && (
-                      <button
-                        type="button"
-                        onClick={() => void handleDownloadResume(selectedApp)}
-                        className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-brand-600 text-white text-xs font-semibold hover:bg-brand-700"
-                      >
-                        <Download className="h-3.5 w-3.5" />
-                        Download {selectedApp.resumeFilename || 'Resume'}
-                        {selectedApp.resumeSizeBytes ? ` (${formatFileSize(selectedApp.resumeSizeBytes)})` : ''}
-                      </button>
-                    )}
-                    {selectedApp.resumeSnapshotUrl && (
-                      <a
-                        href={selectedApp.resumeSnapshotUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" /> Open Resume Link
-                      </a>
+                {/* Candidate Name */}
+                <div className="lg:col-span-2 min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="font-semibold text-sm text-slate-900 truncate" title={app.candidateName}>
+                      {app.candidateName}
+                    </span>
+                    {(app.hasUploadedResume || app.resumeSnapshotUrl) && (
+                      <FileText
+                        className="h-3.5 w-3.5 text-brand-600 shrink-0"
+                        aria-label="Resume attached"
+                      />
                     )}
                   </div>
-                ) : (
-                  <div className="text-xs text-slate-500 italic">No resume uploaded or linked by candidate.</div>
-                )}
-              </div>
+                  {app.candidateHeadline && (
+                    <div className="text-xs text-slate-500 truncate mt-0.5">{app.candidateHeadline}</div>
+                  )}
+                </div>
 
-              {/* HR Screening / Interview Notes */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold text-slate-500 uppercase flex items-center gap-1.5">
-                    <MessageSquare className="h-3.5 w-3.5" /> HR Screening & Evaluation Notes
-                  </label>
+                {/* Email Address */}
+                <div className="lg:col-span-3 flex items-center gap-1.5 text-xs text-slate-600 min-w-0">
+                  <Mail className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                  <span className="truncate" title={app.candidateEmail}>
+                    {app.candidateEmail}
+                  </span>
+                </div>
+
+                {/* Applied Job Title + Job ID */}
+                <div className="lg:col-span-2 min-w-0">
+                  <div className="text-xs font-semibold text-slate-800 truncate" title={app.jobTitle}>
+                    {app.jobTitle}
+                  </div>
+                  <div className="font-mono text-[11px] text-slate-400 truncate">
+                    {formatJobCode(app.jobId)}
+                  </div>
+                </div>
+
+                {/* Application Status */}
+                <div className="lg:col-span-2 hidden lg:flex items-center">
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${STAGE_BADGE_CLASSES[app.stage]}`}
+                  >
+                    {app.stage}
+                  </span>
+                </div>
+
+                {/* View & Delete Buttons aligned to extreme right */}
+                <div className="lg:col-span-1 sm:col-span-2 flex justify-end gap-1.5">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      navigate(`/dashboard/hr/applications/${app.id}`);
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-brand-50 hover:border-brand-300 hover:text-brand-700 text-xs font-semibold text-slate-700 transition"
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    View
+                  </button>
                   {canManageApplications && (
                     <button
                       type="button"
-                      disabled={busy}
-                      onClick={() => void handleSaveNotes(selectedApp)}
-                      className="text-xs font-semibold text-brand-600 hover:text-brand-700"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDeleteTarget(app);
+                      }}
+                      title="Delete candidate application"
+                      className="inline-flex items-center justify-center p-1.5 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-600 transition"
                     >
-                      Save Notes
+                      <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   )}
                 </div>
-                <textarea
-                  rows={2}
-                  disabled={!canManageApplications}
-                  value={currentNotes}
-                  onChange={(e) => {
-                    setHrNotesDraft(e.target.value);
-                    setNotesDirtyForId(selectedApp.id);
-                  }}
-                  placeholder="Add screening observations, interview notes, or rejection reason..."
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:bg-slate-50"
-                />
               </div>
-
-              {/* Stage-Gated Selection Workflow Actions */}
-              {canManageApplications && (
-                <div className="border-t border-slate-100 pt-4 space-y-3">
-                  <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                    Next Step in Selection Workflow
-                  </div>
-
-                  <div className="flex flex-wrap gap-2">
-                    {selectedApp.stage === 'APPLIED' && (
-                      <>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleStageTransition(selectedApp, 'SCREENING')}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-700 disabled:opacity-50"
-                        >
-                          <ArrowRight className="h-3.5 w-3.5" /> Move to Screening
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleStageTransition(selectedApp, 'REJECTED')}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-50 text-red-700 border border-red-200 text-xs font-semibold hover:bg-red-100 disabled:opacity-50"
-                        >
-                          <XCircle className="h-3.5 w-3.5" /> Reject
-                        </button>
-                      </>
-                    )}
-
-                    {selectedApp.stage === 'SCREENING' && (
-                      <>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleStageTransition(selectedApp, 'INTERVIEW')}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 disabled:opacity-50"
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" /> Select for Interview
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleStageTransition(selectedApp, 'REJECTED')}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-50 text-red-700 border border-red-200 text-xs font-semibold hover:bg-red-100 disabled:opacity-50"
-                        >
-                          <XCircle className="h-3.5 w-3.5" /> Reject in Screening
-                        </button>
-                      </>
-                    )}
-
-                    {selectedApp.stage === 'INTERVIEW' && (
-                      <>
-                        {canManageInterviews && (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => setShowInterviewForm((v) => !v)}
-                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-semibold hover:bg-indigo-100"
-                          >
-                            <Calendar className="h-3.5 w-3.5" />{' '}
-                            {showInterviewForm ? 'Cancel Scheduling' : 'Schedule Interview Round'}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleStageTransition(selectedApp, 'SELECTED')}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 disabled:opacity-50"
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" /> Select Candidate (Pass Interview)
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleStageTransition(selectedApp, 'REJECTED')}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-50 text-red-700 border border-red-200 text-xs font-semibold hover:bg-red-100 disabled:opacity-50"
-                        >
-                          <XCircle className="h-3.5 w-3.5" /> Reject After Interview
-                        </button>
-                      </>
-                    )}
-
-                    {selectedApp.stage === 'SELECTED' && (
-                      <>
-                        {canSendOffers && (
-                          <button
-                            type="button"
-                            onClick={() => onNavigateToOffer(selectedApp.id, selectedApp.jobTitle)}
-                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-brand-600 text-white text-xs font-semibold hover:bg-brand-700"
-                          >
-                            <Award className="h-3.5 w-3.5" /> Prepare & Send Offer Letter
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleStageTransition(selectedApp, 'REJECTED')}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-red-50 text-red-700 border border-red-200 text-xs font-semibold hover:bg-red-100 disabled:opacity-50"
-                        >
-                          <XCircle className="h-3.5 w-3.5" /> Reject
-                        </button>
-                      </>
-                    )}
-
-                    {selectedApp.stage === 'OFFERED' && (
-                      <div className="text-xs text-amber-700 bg-amber-50 border border-amber-200 px-3 py-2 rounded-lg">
-                        Offer sent ({selectedApp.offerStatus || 'PENDING'}). Awaiting candidate response.
-                      </div>
-                    )}
-
-                    {selectedApp.stage === 'HIRED' && (
-                      <div className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-2 rounded-lg font-medium">
-                        Candidate accepted the offer and was hired. Onboarding has been initiated.
-                      </div>
-                    )}
-
-                    {selectedApp.stage === 'REJECTED' && (
-                      <div className="text-xs text-red-700 bg-red-50 border border-red-200 px-3 py-2 rounded-lg">
-                        Application rejected.
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* Inline Schedule Interview Form (Only when in INTERVIEW stage) */}
-              {showInterviewForm && selectedApp.stage === 'INTERVIEW' && (
-                <form
-                  onSubmit={handleScheduleInterview}
-                  className="p-4 rounded-xl border border-indigo-200 bg-indigo-50/40 space-y-3"
-                >
-                  <div className="text-sm font-semibold text-indigo-950">Schedule Interview Round</div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <input
-                      required
-                      value={intTitle}
-                      onChange={(e) => setIntTitle(e.target.value)}
-                      placeholder="Interview Title (e.g. Technical Round 1)"
-                      className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-                    />
-                    <select
-                      value={intType}
-                      onChange={(e) => setIntType(e.target.value as InterviewType)}
-                      className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-                    >
-                      <option value="SCREENING">Screening</option>
-                      <option value="TECHNICAL">Technical</option>
-                      <option value="HR">HR</option>
-                      <option value="FINAL">Final</option>
-                    </select>
-                    <input
-                      required
-                      type="datetime-local"
-                      value={intScheduledAt}
-                      onChange={(e) => setIntScheduledAt(e.target.value)}
-                      className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-                    />
-                    <input
-                      type="number"
-                      min={15}
-                      max={240}
-                      value={intDuration}
-                      onChange={(e) => setIntDuration(Number(e.target.value))}
-                      placeholder="Duration (minutes)"
-                      className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-                    />
-                    <input
-                      value={intInterviewer}
-                      onChange={(e) => setIntInterviewer(e.target.value)}
-                      placeholder="Interviewer Name"
-                      className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-                    />
-                    <input
-                      value={intMeetingLink}
-                      onChange={(e) => setIntMeetingLink(e.target.value)}
-                      placeholder="Meeting Link (optional)"
-                      className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={busy}
-                    className="rounded-lg bg-indigo-600 text-white text-xs font-semibold px-4 py-2 hover:bg-indigo-700"
-                  >
-                    Confirm Interview Schedule
-                  </button>
-                </form>
-              )}
-
-              {/* Interview History & Feedback for this Candidate */}
-              {selectedApp.interviews && selectedApp.interviews.length > 0 && (
-                <div className="space-y-2.5 border-t border-slate-100 pt-4">
-                  <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                    Interview Rounds ({selectedApp.interviews.length})
-                  </div>
-                  {selectedApp.interviews.map((iv) => (
-                    <div key={iv.id} className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                          <div className="font-semibold text-sm text-slate-900">{iv.title}</div>
-                          <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2">
-                            <span>{iv.interviewType}</span>
-                            <span>· {new Date(iv.scheduledAt).toLocaleString()}</span>
-                            <span className="inline-flex items-center gap-1">
-                              <Clock className="h-3 w-3" /> {iv.durationMinutes}m
-                            </span>
-                            {iv.interviewerName && <span>· Interviewer: {iv.interviewerName}</span>}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {iv.rating && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 text-amber-700 text-xs font-semibold">
-                              <Star className="h-3 w-3 fill-amber-400 text-amber-400" /> {iv.rating}/5
-                            </span>
-                          )}
-                          <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-xs font-semibold text-slate-700">
-                            {iv.status}
-                          </span>
-                        </div>
-                      </div>
-
-                      {iv.feedback && <p className="text-xs text-slate-700 bg-white p-2.5 rounded border border-slate-100">{iv.feedback}</p>}
-
-                      {canManageInterviews && feedbackInterviewId !== iv.id && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setFeedbackInterviewId(iv.id);
-                            setFbStatus(iv.status === 'SCHEDULED' ? 'COMPLETED' : iv.status);
-                            setFbRating(iv.rating || 4);
-                            setFbText(iv.feedback || '');
-                          }}
-                          className="text-xs font-semibold text-brand-600 hover:underline"
-                        >
-                          {iv.feedback ? 'Update Feedback' : 'Record Feedback'}
-                        </button>
-                      )}
-
-                      {feedbackInterviewId === iv.id && (
-                        <form onSubmit={(e) => void handleRecordFeedback(e, iv.id)} className="space-y-2 pt-2">
-                          <div className="flex flex-wrap gap-2">
-                            <select
-                              value={fbStatus}
-                              onChange={(e) => setFbStatus(e.target.value as InterviewStatus)}
-                              className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white"
-                            >
-                              <option value="COMPLETED">Completed</option>
-                              <option value="CANCELLED">Cancelled</option>
-                            </select>
-                            <select
-                              value={fbRating}
-                              onChange={(e) => setFbRating(Number(e.target.value))}
-                              className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white"
-                            >
-                              {[1, 2, 3, 4, 5].map((r) => (
-                                <option key={r} value={r}>
-                                  Rating: {r}/5
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                          <textarea
-                            required
-                            rows={2}
-                            value={fbText}
-                            onChange={(e) => setFbText(e.target.value)}
-                            placeholder="Interview evaluation & recommendation..."
-                            className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white"
-                          />
-                          <div className="flex gap-2">
-                            <button
-                              type="submit"
-                              disabled={busy}
-                              className="px-3 py-1 rounded bg-brand-600 text-white text-xs font-semibold"
-                            >
-                              Save Feedback
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setFeedbackInterviewId(null)}
-                              className="px-3 py-1 rounded bg-slate-200 text-slate-700 text-xs font-semibold"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        </form>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
             </div>
-          )}
+          ))}
         </div>
       )}
+
+      <ConfirmDeleteModal
+        open={Boolean(deleteTarget)}
+        title="Delete Candidate Application"
+        message={
+          deleteTarget
+            ? `Are you sure you really want to delete ${deleteTarget.candidateName} (${formatCandidateCode(deleteTarget.id)})? This will remove the application and any linked interviews.`
+            : ''
+        }
+        confirmLabel="Delete Candidate"
+        busy={deleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   );
 };

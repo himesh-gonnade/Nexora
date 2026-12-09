@@ -36,6 +36,9 @@ public class Interview extends BaseEntity {
     @Column(name = "interview_type", nullable = false, length = 50)
     private InterviewType interviewType;
 
+    @Column(name = "interview_mode", length = 30)
+    private String interviewMode;
+
     @Column(name = "scheduled_at", nullable = false)
     private Instant scheduledAt;
 
@@ -46,8 +49,17 @@ public class Interview extends BaseEntity {
     @Column(name = "meeting_link", length = 500)
     private String meetingLink;
 
+    @Column(name = "location", length = 255)
+    private String location;
+
     @Column(name = "interviewer_name", length = 150)
     private String interviewerName;
+
+    @Column(name = "interviewer_email", length = 255)
+    private String interviewerEmail;
+
+    @Column(name = "instructions", columnDefinition = "TEXT")
+    private String instructions;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 50)
