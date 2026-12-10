@@ -59,6 +59,11 @@ import type {
   DocumentVerificationLog,
   EmployeeOnboardingProfile,
   ITProvisioning,
+  CandidateMatch,
+  JobMatchingOverview,
+  MatchingRun,
+  MatchingRunResults,
+  MatchingWeights,
 } from '../types/platform';
 
 export const platformApi = {
@@ -619,6 +624,32 @@ export const platformApi = {
     (await apiClient.post<ApiResponse<TrainingAssignment>>(`/api/v1/candidate/onboarding/training/${trainingId}/complete`)).data.data,
   markOnboardingNotificationRead: async (notificationId: string) =>
     (await apiClient.post<ApiResponse<void>>(`/api/v1/candidate/onboarding/notifications/${notificationId}/read`)).data,
+
+  // AI Candidate Matching
+  listJobsForMatching: async () =>
+    (await apiClient.get<ApiResponse<JobMatchingOverview[]>>('/api/v1/hiring/matching/jobs')).data.data,
+  analyzeJobCandidates: async (
+    jobId: string,
+    payload?: { weights?: MatchingWeights; forceReanalyze?: boolean; customCriteria?: string[] }
+  ) => (await apiClient.post<ApiResponse<MatchingRunResults>>(`/api/v1/hiring/matching/jobs/${jobId}/analyze`, payload || {})).data.data,
+  getLatestMatchingResults: async (jobId: string) =>
+    (await apiClient.get<ApiResponse<MatchingRunResults>>(`/api/v1/hiring/matching/jobs/${jobId}/results`)).data.data,
+  listMatchingHistory: async (jobId: string) =>
+    (await apiClient.get<ApiResponse<MatchingRun[]>>(`/api/v1/hiring/matching/jobs/${jobId}/history`)).data.data,
+  getMatchingRunResults: async (runId: string) =>
+    (await apiClient.get<ApiResponse<MatchingRunResults>>(`/api/v1/hiring/matching/runs/${runId}/results`)).data.data,
+  getMatchDetail: async (matchId: string) =>
+    (await apiClient.get<ApiResponse<CandidateMatch>>(`/api/v1/hiring/matching/matches/${matchId}`)).data.data,
+  compareMatchedCandidates: async (matchIds: string[]) =>
+    (await apiClient.post<ApiResponse<CandidateMatch[]>>('/api/v1/hiring/matching/compare', { matchIds })).data.data,
+  performMatchingHrAction: async (
+    matchId: string,
+    payload: { targetStage?: ApplicationStage; assignedRecruiterId?: string; internalNotes?: string }
+  ) => (await apiClient.put<ApiResponse<CandidateMatch>>(`/api/v1/hiring/matching/matches/${matchId}/actions`, payload)).data.data,
+  overrideMatchingRecommendation: async (
+    matchId: string,
+    payload: { overrideDecision: string; overrideReason: string }
+  ) => (await apiClient.post<ApiResponse<CandidateMatch>>(`/api/v1/hiring/matching/matches/${matchId}/override`, payload)).data.data,
 
   // Candidate
   getCandidateProfile: async () =>

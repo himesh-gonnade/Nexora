@@ -9,6 +9,7 @@ import { HiringAtsPanel } from '../components/HiringAtsPanel';
 import { JobOpeningsList } from '../components/JobOpeningsList';
 import { InterviewsPanel } from '../components/InterviewsPanel';
 import { OfferLettersPanel } from '../components/OfferLettersPanel';
+import { AiCandidateMatchingPanel } from '../components/AiCandidateMatchingPanel';
 import { OnboardingModuleWorkspace } from '../components/onboarding/OnboardingModuleWorkspace';
 import { platformApi } from '../api/platformApi';
 import { useAuth } from '../context/AuthContext';
@@ -260,6 +261,16 @@ export const HrDashboard: React.FC = () => {
           initialApplicationId={offerAppId}
           initialPositionTitle={offerTitle}
           onRefresh={loadData}
+          onNotify={(type, text) => setToast({ type, text })}
+        />
+      )}
+
+      {/* 2. Hiring & Recruitment -> AI Candidate Matching */}
+      {activeTab === 'hiring.matching' && (
+        <AiCandidateMatchingPanel
+          hasPerm={hasPerm}
+          onRefreshHiring={loadData}
+          onNavigateTab={setActiveTab}
           onNotify={(type, text) => setToast({ type, text })}
         />
       )}

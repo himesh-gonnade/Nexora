@@ -34,6 +34,7 @@ const FEATURE_LABELS: Record<string, string> = {
   applications: 'Candidate Applications',
   interviews: 'Interviews',
   offers: 'Offer Letters',
+  matching: 'AI Candidate Matching',
   dashboard: 'Onboarding Dashboard',
   hires: 'New Hires',
   documents: 'Document Verification',

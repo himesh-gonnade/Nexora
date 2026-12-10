@@ -14,6 +14,7 @@ import {
   GraduationCap,
   Settings,
   BarChart3,
+  Sparkles,
 } from 'lucide-react';
 import type { NavItem } from '../components/AppShell';
 import type { CompanyModule } from '../types/platform';
@@ -43,6 +44,9 @@ export function buildHrNavItems(
     }
     if (hasPerm('hiring.offers.send') || hasPerm('hiring.applications.view')) {
       hiringChildren.push({ id: 'hiring.offers', label: 'Offer Letters', icon: <FileCheck className="h-3.5 w-3.5" /> });
+    }
+    if (hasPerm('hiring.matching.view') || hasPerm('hiring.matching.run')) {
+      hiringChildren.push({ id: 'hiring.matching', label: 'AI Candidate Matching', icon: <Sparkles className="h-3.5 w-3.5" /> });
     }
     if (hiringChildren.length > 0) {
       items.push({

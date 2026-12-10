@@ -756,3 +756,100 @@ export interface SelfServiceOnboarding {
   trainings: TrainingAssignment[];
   notifications: OnboardingNotification[];
 }
+
+// AI Candidate Matching
+export interface MatchingWeights {
+  technicalSkills: number;
+  relevantExperience: number;
+  education: number;
+  projects: number;
+  responsibilities: number;
+  preferredSkills: number;
+  noticePeriod: number;
+}
+
+export interface JobMatchingOverview {
+  jobId: string;
+  jobTitle: string;
+  departmentName: string;
+  jobStatus: string;
+  applicantCount: number;
+  analyzedCount: number;
+  lastAnalysisDate?: string;
+  analysisStatus: 'NOT_ANALYZED' | 'ANALYZED' | 'OUTDATED';
+  latestRunId?: string;
+  latestRunVersion?: number;
+}
+
+export interface MatchingRun {
+  id: string;
+  jobId: string;
+  jobTitle: string;
+  runVersion: number;
+  engineVersion: string;
+  weights: MatchingWeights;
+  status: string;
+  totalApplicants: number;
+  analyzedCount: number;
+  triggeredByName?: string;
+  createdAt: string;
+}
+
+export interface EvidenceItem {
+  source: string;
+  criterion: string;
+  snippet: string;
+}
+
+export interface CandidateMatch {
+  id: string;
+  runId: string;
+  jobId: string;
+  applicationId: string;
+  candidateUserId: string;
+  candidateName: string;
+  candidateEmail: string;
+  designation?: string;
+  experienceYears?: number;
+  relevantExperienceYears?: number;
+  expectedCtc?: number;
+  noticePeriod?: string;
+  currentAtsStage: ApplicationStage;
+  hasUploadedResume: boolean;
+  overallScore: number;
+  matchCategory: 'STRONG_MATCH' | 'GOOD_MATCH' | 'PARTIAL_MATCH' | 'LOW_MATCH';
+  technicalSkillsScore: number;
+  experienceScore: number;
+  educationScore: number;
+  projectsScore: number;
+  responsibilitiesScore: number;
+  preferredSkillsScore: number;
+  noticePeriodScore: number;
+  salaryCompatibility: 'COMPATIBLE' | 'NEGOTIABLE' | 'ABOVE_BUDGET' | 'UNSPECIFIED';
+  noticePeriodCompatibility: 'IMMEDIATE_OR_SHORT' | 'MODERATE' | 'LONG' | 'UNSPECIFIED';
+  matchedSkills: string[];
+  missingMandatorySkills: string[];
+  partiallyMatchedSkills: string[];
+  relevantProjects: string[];
+  experienceAlignment?: string;
+  educationAlignment?: string;
+  responsibilityAlignment?: string;
+  resumeEvidence: EvidenceItem[];
+  aiExplanation?: string;
+  suggestedNextAction?: string;
+  previousScore?: number;
+  scoreDelta?: number;
+  overrideDecision?: string;
+  overrideReason?: string;
+  overriddenByName?: string;
+  overriddenAt?: string;
+  assignedRecruiterId?: string;
+  assignedRecruiterName?: string;
+  internalNotes?: string;
+  createdAt: string;
+}
+
+export interface MatchingRunResults {
+  run: MatchingRun;
+  matches: CandidateMatch[];
+}
