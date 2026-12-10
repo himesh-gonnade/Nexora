@@ -688,12 +688,29 @@ export const CandidateDashboard: React.FC = () => {
                     </div>
                   )}
 
-                  {o.status === 'PENDING' && (
+                  {o.status === 'PENDING' && (() => {
+                    const alreadyAcceptedSameCompany = offers.some(
+                      (other) => other.companyId === o.companyId && other.status === 'ACCEPTED' && other.id !== o.id
+                    );
+                    const multiplePendingSameCompany = offers.filter(
+                      (other) => other.companyId === o.companyId && other.status === 'PENDING'
+                    ).length > 1;
+                    return (
                     <div className="border-t border-slate-100 pt-3 space-y-3">
+                      {alreadyAcceptedSameCompany && (
+                        <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-800">
+                          You have already accepted an offer from {o.companyName}. Only one offer can be accepted per company.
+                        </div>
+                      )}
+                      {!alreadyAcceptedSameCompany && multiplePendingSameCompany && (
+                        <div className="rounded-lg border border-sky-200 bg-sky-50 p-2.5 text-xs text-sky-800">
+                          You have multiple offers from {o.companyName}. Accepting this offer will automatically close your other pending offer(s) from {o.companyName}.
+                        </div>
+                      )}
                       <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
-                          disabled={isBusy}
+                          disabled={isBusy || alreadyAcceptedSameCompany}
                           onClick={() => void handleAcceptOffer(o)}
                           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
                         >
@@ -757,7 +774,8 @@ export const CandidateDashboard: React.FC = () => {
                         </form>
                       )}
                     </div>
-                  )}
+                    );
+                  })()}
                 </div>
               );
             })

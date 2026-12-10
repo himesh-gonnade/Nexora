@@ -11,4 +11,6 @@ public interface OfferLetterRepository extends JpaRepository<OfferLetter, UUID> 
     Optional<OfferLetter> findByIdAndCompanyId(UUID id, UUID companyId);
     List<OfferLetter> findAllByApplicationCandidateIdOrderBySentAtDesc(UUID candidateId);
     Optional<OfferLetter> findByApplicationId(UUID applicationId);
+    boolean existsByCompanyIdAndApplicationCandidateIdAndStatusAndIdNot(UUID companyId, UUID candidateId, OfferStatus status, UUID offerId);
+    List<OfferLetter> findAllByCompanyIdAndApplicationCandidateIdAndStatusAndIdNot(UUID companyId, UUID candidateId, OfferStatus status, UUID offerId);
 }

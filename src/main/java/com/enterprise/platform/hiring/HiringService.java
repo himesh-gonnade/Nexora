@@ -1320,6 +1320,13 @@ public class HiringService {
         }
 
         OfferStatus finalStatus = isRejected ? OfferStatus.REJECTED : OfferStatus.ACCEPTED;
+        if (finalStatus == OfferStatus.ACCEPTED && offerLetterRepository
+                .existsByCompanyIdAndApplicationCandidateIdAndStatusAndIdNot(
+                        offer.getCompany().getId(), principal.getId(), OfferStatus.ACCEPTED, offer.getId())) {
+            throw ApiException.conflict("You have already accepted an offer from " + offer.getCompany().getName()
+                    + ". A candidate can accept only one offer per company.");
+        }
+
         offer.setStatus(finalStatus);
         offer.setRespondedAt(Instant.now());
         if (isRejected) {
@@ -1344,6 +1351,25 @@ public class HiringService {
                 "Candidate responded to offer: " + finalStatus.name(), null);
 
         if (finalStatus == OfferStatus.ACCEPTED) {
+            List<OfferLetter> otherPendingSameCompany = offerLetterRepository
+                    .findAllByCompanyIdAndApplicationCandidateIdAndStatusAndIdNot(
+                            offer.getCompany().getId(), principal.getId(), OfferStatus.PENDING, offer.getId());
+            for (OfferLetter other : otherPendingSameCompany) {
+                other.setStatus(OfferStatus.DECLINED);
+                other.setRespondedAt(Instant.now());
+                other.setRejectionReason("Automatically closed: candidate accepted another offer from this company");
+                offerLetterRepository.save(other);
+
+                JobApplication otherApp = other.getApplication();
+                otherApp.setStage(ApplicationStage.REJECTED);
+                otherApp.setCurrentStageKey("rejected");
+                applicationRepository.save(otherApp);
+
+                auditService.log(offer.getCompany().getId(), principal.getId(), principal.getEmail(),
+                        "OFFER_AUTO_DECLINED", "OFFER_LETTER", other.getId().toString(),
+                        "Auto-declined duplicate company offer after candidate accepted offer " + saved.getId(), null);
+            }
+
             onboardingService.triggerOnboardingForAcceptedOffer(
                     offer.getCompany(),
                     app.getCandidate(),

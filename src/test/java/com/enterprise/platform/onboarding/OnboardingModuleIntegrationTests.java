@@ -316,4 +316,40 @@ class OnboardingModuleIntegrationTests {
             com.enterprise.platform.tenant.TenantContext.clear();
         }
     }
+
+    @Test
+    void candidateCanAcceptOnlyOneOfferPerCompanyAndOthersAutoDecline() throws Exception {
+        JobOpening jobA2 = jobOpeningRepository.save(JobOpening.builder()
+                .company(companyA).createdBy(hrAdminA).title("Staff Java Engineer")
+                .description("Backend role 2").employmentType(EmploymentType.FULL_TIME)
+                .status(JobStatus.PUBLISHED).build());
+        JobApplication appA2 = jobApplicationRepository.save(JobApplication.builder()
+                .company(companyA).job(jobA2).candidate(candidateUser)
+                .stage(ApplicationStage.SELECTED).appliedAt(Instant.now()).build());
+
+        OfferLetter pendingOffer1 = offerLetterRepository.save(OfferLetter.builder()
+                .company(companyA).application(appA2).issuedBy(hrAdminA)
+                .positionTitle("Staff Java Engineer").salaryOffered("$165,000")
+                .startDate(LocalDate.now().plusDays(21)).status(OfferStatus.PENDING)
+                .sentAt(Instant.now()).build());
+
+        // Make acceptedOfferA also PENDING initially so candidate chooses between 2 pending offers in Company A
+        acceptedOfferA.setStatus(OfferStatus.PENDING);
+        offerLetterRepository.save(acceptedOfferA);
+
+        // Candidate accepts pendingOffer1 -> succeeds and auto-declines acceptedOfferA
+        mockMvc.perform(post("/api/v1/candidate/offers/" + pendingOffer1.getId() + "/accept")
+                        .header("Authorization", "Bearer " + tokenCandidate))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("ACCEPTED"));
+
+        OfferLetter otherOffer = offerLetterRepository.findById(acceptedOfferA.getId()).orElseThrow();
+        assertThat(otherOffer.getStatus()).isEqualTo(OfferStatus.DECLINED);
+        assertThat(onboardingRecordRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyA.getId())).hasSize(1);
+
+        // Attempting to accept the other offer fails
+        mockMvc.perform(post("/api/v1/candidate/offers/" + acceptedOfferA.getId() + "/accept")
+                        .header("Authorization", "Bearer " + tokenCandidate))
+                .andExpect(status().isBadRequest());
+    }
 }
