@@ -101,24 +101,89 @@ export const CandidateDashboard: React.FC = () => {
     };
   }, [profile]);
 
+  const resolveProfilePrefill = (
+    field: NonNullable<JobOpening['applicationFormFields']>[number],
+    p: CandidateProfile | null
+  ): string => {
+    if (!p) return '';
+    const key = field.key.toLowerCase();
+    const label = field.label.toLowerCase();
+    const match = (terms: string[]) =>
+      terms.some((t) => key === t || key.includes(t) || label.includes(t));
+
+    let raw = '';
+    if (field.type === 'file' || match(['resume', 'cv'])) {
+      raw = p.resumeFilename || p.resumeUrl || '';
+    } else if (match(['full_name', 'fullname', 'candidate_name'])) {
+      raw = p.fullName || '';
+    } else if (match(['email'])) {
+      raw = p.email || '';
+    } else if (match(['phone', 'mobile', 'contact'])) {
+      raw = p.phone || '';
+    } else if (match(['linkedin'])) {
+      raw = p.linkedinUrl || '';
+    } else if (match(['primary_skill'])) {
+      raw = p.primarySkills || '';
+    } else if (match(['skill'])) {
+      raw = p.skills || p.primarySkills || '';
+    } else if (match(['specialization'])) {
+      raw = p.specialization || '';
+    } else if (match(['education', 'qualification', 'degree'])) {
+      raw = [p.educationalQualification, p.specialization].filter(Boolean).join(' - ');
+    } else if (match(['relevant_experience'])) {
+      raw =
+        p.relevantExperienceYears !== undefined && p.relevantExperienceYears !== null
+          ? String(p.relevantExperienceYears)
+          : '';
+    } else if (match(['experience'])) {
+      raw =
+        p.experienceYears !== undefined && p.experienceYears !== null
+          ? `${p.experienceYears} years`
+          : '';
+    } else if (match(['certificate', 'certification'])) {
+      raw = p.certifications || '';
+    } else if (match(['notice_period', 'notice period'])) {
+      if (p.noticePeriod) {
+        raw = p.noticePeriod
+          .replace(/_/g, ' ')
+          .toLowerCase()
+          .replace(/\b\w/g, (c) => c.toUpperCase());
+      } else if (p.noticePeriodDays !== undefined && p.noticePeriodDays !== null) {
+        raw = p.noticePeriodDays === 0 ? 'Immediate' : `${p.noticePeriodDays} Days`;
+      }
+    } else if (match(['joining_date', 'joining date'])) {
+      raw = p.earliestJoiningDate || '';
+    } else if (match(['current_ctc', 'current ctc'])) {
+      raw = p.currentCtc !== undefined && p.currentCtc !== null ? String(p.currentCtc) : '';
+    } else if (match(['expected_ctc', 'expected ctc'])) {
+      raw = p.expectedCtc !== undefined && p.expectedCtc !== null ? String(p.expectedCtc) : '';
+    } else if (match(['preferred_role', 'preferred role'])) {
+      raw = p.preferredRole || '';
+    } else if (match(['current_company', 'current company'])) {
+      raw = p.currentCompany || '';
+    } else if (match(['previous_role', 'designation', 'current_role', 'current role'])) {
+      raw = [p.currentDesignation, p.currentCompany].filter(Boolean).join(' at ');
+    } else if (match(['location', 'city'])) {
+      raw = p.location || '';
+    } else if (match(['headline'])) {
+      raw = p.headline || '';
+    } else if (match(['summary', 'about', 'bio'])) {
+      raw = p.summary || '';
+    }
+
+    if (field.type === 'select' && field.options && field.options.length > 0 && raw) {
+      const matchedOpt = field.options.find(
+        (opt) => opt.trim().toLowerCase() === raw.trim().toLowerCase()
+      );
+      return matchedOpt || '';
+    }
+    return raw;
+  };
+
   const openApplyModal = (job: JobOpening) => {
     const initial: Record<string, string> = {};
     (job.applicationFormFields || []).forEach((f) => {
-      if (f.key === 'skills' && profile?.skills) {
-        initial[f.key] = profile.skills;
-      } else if (f.key === 'full_name' && profile?.fullName) {
-        initial[f.key] = profile.fullName;
-      } else if (f.key === 'email' && profile?.email) {
-        initial[f.key] = profile.email;
-      } else if (f.key === 'phone' && profile?.phone) {
-        initial[f.key] = profile.phone;
-      } else if (f.key === 'linkedin_url' && profile?.linkedinUrl) {
-        initial[f.key] = profile.linkedinUrl;
-      } else if (f.type === 'file' && profile?.resumeFilename) {
-        initial[f.key] = profile.resumeFilename;
-      } else {
-        initial[f.key] = '';
-      }
+      initial[f.key] = resolveProfilePrefill(f, profile);
     });
     setFormResponses(initial);
     setCoverLetter('');

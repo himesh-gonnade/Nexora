@@ -366,6 +366,54 @@ public class HiringService {
         if (c.getAppliedTo() != null) {
             predicates.add(cb.lessThan(app.get("appliedAt"), c.getAppliedTo().plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant()));
         }
+        if (c.getNoticePeriods() != null && !c.getNoticePeriods().isEmpty()) {
+            List<Predicate> npOr = new ArrayList<>();
+            for (String np : c.getNoticePeriods()) {
+                if (np == null || np.isBlank()) continue;
+                String norm = np.trim().toUpperCase(Locale.ROOT);
+                Integer targetDays = switch (norm) {
+                    case "IMMEDIATE" -> 0;
+                    case "15_DAYS" -> 15;
+                    case "30_DAYS" -> 30;
+                    case "60_DAYS" -> 60;
+                    case "90_DAYS" -> 90;
+                    default -> null;
+                };
+
+                Subquery<UUID> npProfileSub = query.subquery(UUID.class);
+                Root<CandidateProfile> npp = npProfileSub.from(CandidateProfile.class);
+                List<Predicate> profileNpConds = new ArrayList<>();
+                profileNpConds.add(cb.equal(cb.upper(cb.coalesce(npp.get("noticePeriod"), "")), norm));
+                if (targetDays != null) {
+                    profileNpConds.add(cb.equal(npp.get("noticePeriodDays"), targetDays));
+                    if (targetDays == 0) {
+                        profileNpConds.add(cb.like(cb.lower(cb.coalesce(npp.get("noticePeriod"), "")), "%immediate%"));
+                    } else {
+                        profileNpConds.add(cb.like(cb.lower(cb.coalesce(npp.get("noticePeriod"), "")), "%" + targetDays + "%"));
+                    }
+                }
+                npProfileSub.select(npp.get("user").get("id")).where(cb.or(profileNpConds.toArray(new Predicate[0])));
+                npOr.add(candidate.get("id").in(npProfileSub));
+
+                // Also match against JobApplication.formResponses (e.g. "notice_period": "15 days")
+                Predicate hasNoticeKey = cb.like(cb.lower(cb.coalesce(app.get("formResponses"), "")), "%\"notice_period\":%");
+                if (targetDays != null) {
+                    String formTerm = targetDays == 0 ? "immediate" : String.valueOf(targetDays);
+                    npOr.add(cb.and(
+                            hasNoticeKey,
+                            cb.like(cb.lower(cb.coalesce(app.get("formResponses"), "")), "%" + formTerm + "%")
+                    ));
+                } else {
+                    npOr.add(cb.and(
+                            hasNoticeKey,
+                            cb.like(cb.lower(cb.coalesce(app.get("formResponses"), "")), "%" + norm.toLowerCase(Locale.ROOT) + "%")
+                    ));
+                }
+            }
+            if (!npOr.isEmpty()) {
+                predicates.add(cb.or(npOr.toArray(new Predicate[0])));
+            }
+        }
         if (c.getCustomFieldsJson() != null && !c.getCustomFieldsJson().isBlank()) {
             Map<String, String> customFilters = deserializeFormResponses(c.getCustomFieldsJson());
             for (Map.Entry<String, String> entry : customFilters.entrySet()) {
@@ -437,17 +485,6 @@ public class HiringService {
         }
         if (c.getCtcNegotiable() != null) {
             pPreds.add(cb.equal(p.get("ctcNegotiable"), c.getCtcNegotiable()));
-        }
-        if (c.getNoticePeriods() != null && !c.getNoticePeriods().isEmpty()) {
-            List<Predicate> npOr = new ArrayList<>();
-            for (String np : c.getNoticePeriods()) {
-                if (np != null && !np.isBlank()) {
-                    npOr.add(cb.equal(cb.upper(cb.coalesce(p.get("noticePeriod"), "")), np.trim().toUpperCase(Locale.ROOT)));
-                }
-            }
-            if (!npOr.isEmpty()) {
-                pPreds.add(cb.or(npOr.toArray(new Predicate[0])));
-            }
         }
         if (c.getEarliestJoiningBefore() != null) {
             pPreds.add(cb.lessThanOrEqualTo(p.get("earliestJoiningDate"), c.getEarliestJoiningBefore()));

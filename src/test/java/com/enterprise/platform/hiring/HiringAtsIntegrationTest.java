@@ -819,16 +819,23 @@ class HiringAtsIntegrationTest {
                         .content(objectMapper.writeValueAsString(p2)))
                 .andExpect(status().isOk());
 
-        // Candidate 3: Missing optional profile fields entirely!
+        // Candidate 3: Missing optional profile fields, but entered "15 days" in formResponses.notice_period
         String c3Token = registerCandidate("Charlie Minimal", "charlie." + UUID.randomUUID().toString().substring(0, 6) + "@mail.test", "CandPass@123!");
 
-        for (String tok : List.of(c1Token, c2Token, c3Token)) {
+        for (String tok : List.of(c1Token, c2Token)) {
             mockMvc.perform(post("/api/v1/candidate/jobs/" + jobId + "/apply")
                             .header("Authorization", "Bearer " + tok)
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{}"))
                     .andExpect(status().isCreated());
         }
+        ApplyJobRequest c3Apply = new ApplyJobRequest();
+        c3Apply.setFormResponses(Map.of("notice_period", "15 days"));
+        mockMvc.perform(post("/api/v1/candidate/jobs/" + jobId + "/apply")
+                        .header("Authorization", "Bearer " + c3Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(c3Apply)))
+                .andExpect(status().isCreated());
 
         // 1. Unfiltered search returns all 3 (including Charlie with missing profile)
         mockMvc.perform(get("/api/v1/hiring/applications/search")
@@ -861,13 +868,20 @@ class HiringAtsIntegrationTest {
                 .andExpect(jsonPath("$.data.totalElements").value(1))
                 .andExpect(jsonPath("$.data.content[0].candidateName").value("Bob Mid"));
 
-        // 5. Filter by notice period -> IMMEDIATE returns Alice
+        // 5. Filter by notice period -> IMMEDIATE returns Alice; 15_DAYS returns Charlie (from formResponses "15 days")
         mockMvc.perform(get("/api/v1/hiring/applications/search")
                         .param("noticePeriods", "IMMEDIATE")
                         .header("Authorization", "Bearer " + hrAToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.totalElements").value(1))
                 .andExpect(jsonPath("$.data.content[0].candidateName").value("Alice Senior"));
+
+        mockMvc.perform(get("/api/v1/hiring/applications/search")
+                        .param("noticePeriods", "15_DAYS")
+                        .header("Authorization", "Bearer " + hrAToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].candidateName").value("Charlie Minimal"));
 
         // 6. Filter by multiple skills (Java & React) -> returns Alice and Bob (2), and pagination page=0&size=1 / page=1&size=1 works
         mockMvc.perform(get("/api/v1/hiring/applications/search")
