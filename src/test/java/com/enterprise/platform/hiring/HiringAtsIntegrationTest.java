@@ -298,6 +298,616 @@ class HiringAtsIntegrationTest {
                 .andExpect(jsonPath("$.data.status").value("PENDING"));
     }
 
+    @Test
+    void flexiblePipelineSequentialEnforcementAndOfferWorkflow() throws Exception {
+        String superAdminToken = login("superadmin@nexora.test", "TestSuperAdmin@123!");
+        UUID companyId = createCompany(superAdminToken, "PipeCo " + UUID.randomUUID().toString().substring(0, 6));
+        String adminEmail = "admin." + UUID.randomUUID().toString().substring(0, 6) + "@pipeco.test";
+        createCompanyAdmin(superAdminToken, companyId, "Pipe Admin", adminEmail, "AdminPass@123!");
+        String adminToken = login(adminEmail, "AdminPass@123!");
+
+        String hrEmail = "hr." + UUID.randomUUID().toString().substring(0, 6) + "@pipeco.test";
+        InviteCompanyUserRequest inviteHr = new InviteCompanyUserRequest();
+        inviteHr.setFullName("Hannah HR");
+        inviteHr.setEmail(hrEmail);
+        inviteHr.setPassword("HrPass@123!");
+        mockMvc.perform(post("/api/v1/company/users/invite")
+                        .header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(inviteHr)))
+                .andExpect(status().isCreated());
+        String hrToken = login(hrEmail, "HrPass@123!");
+
+        // 1. Job A with 8-stage pipeline (including 2 interview rounds)
+        List<PipelineStageConfig> eightStages = List.of(
+                PipelineStageConfig.builder().key("applied").label("Applied").mappedStage(ApplicationStage.APPLIED).build(),
+                PipelineStageConfig.builder().key("screening").label("Screening").mappedStage(ApplicationStage.SCREENING).build(),
+                PipelineStageConfig.builder().key("aptitude_test").label("Aptitude Test").mappedStage(ApplicationStage.SCREENING).build(),
+                PipelineStageConfig.builder().key("tech_round_1").label("Technical Round 1").mappedStage(ApplicationStage.INTERVIEW).build(),
+                PipelineStageConfig.builder().key("tech_round_2").label("Technical Round 2").mappedStage(ApplicationStage.INTERVIEW).build(),
+                PipelineStageConfig.builder().key("selected").label("Selected").mappedStage(ApplicationStage.SELECTED).build(),
+                PipelineStageConfig.builder().key("offered").label("Offered").mappedStage(ApplicationStage.OFFERED).build(),
+                PipelineStageConfig.builder().key("hired").label("Hired").mappedStage(ApplicationStage.HIRED).build()
+        );
+
+        CreateJobRequest jobAReq = new CreateJobRequest();
+        jobAReq.setTitle("Backend Architect");
+        jobAReq.setDescription("Design distributed systems");
+        jobAReq.setEmploymentType(EmploymentType.FULL_TIME);
+        jobAReq.setStatus(JobStatus.PUBLISHED);
+        jobAReq.setPipelineStages(eightStages);
+
+        MvcResult jobARes = mockMvc.perform(post("/api/v1/hiring/jobs")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(jobAReq)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.pipelineStages.length()").value(8))
+                .andReturn();
+        UUID jobAId = UUID.fromString(objectMapper.readTree(jobARes.getResponse().getContentAsString())
+                .path("data").path("id").asText());
+
+        // Job B with default 6-stage pipeline
+        CreateJobRequest jobBReq = new CreateJobRequest();
+        jobBReq.setTitle("Product Designer");
+        jobBReq.setDescription("Design product UX");
+        jobBReq.setEmploymentType(EmploymentType.FULL_TIME);
+        jobBReq.setStatus(JobStatus.PUBLISHED);
+        MvcResult jobBRes = mockMvc.perform(post("/api/v1/hiring/jobs")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(jobBReq)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.pipelineStages.length()").value(6))
+                .andReturn();
+        UUID jobBId = UUID.fromString(objectMapper.readTree(jobBRes.getResponse().getContentAsString())
+                .path("data").path("id").asText());
+
+        // Candidate 1 applies to both Job A (8 stages) and Job B (6 stages)
+        String cand1Token = registerCandidate("Jordan Dev", "jordan." + UUID.randomUUID().toString().substring(0, 6) + "@mail.test", "CandPass@123!");
+        String cand2Token = registerCandidate("Taylor Reject", "taylor." + UUID.randomUUID().toString().substring(0, 6) + "@mail.test", "CandPass@123!");
+
+        MvcResult appA1Res = mockMvc.perform(post("/api/v1/candidate/jobs/" + jobAId + "/apply")
+                        .header("Authorization", "Bearer " + cand1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.pipelineStages.length()").value(8))
+                .andExpect(jsonPath("$.data.currentStageKey").value("applied"))
+                .andReturn();
+        UUID appA1Id = UUID.fromString(objectMapper.readTree(appA1Res.getResponse().getContentAsString())
+                .path("data").path("id").asText());
+
+        mockMvc.perform(post("/api/v1/candidate/jobs/" + jobBId + "/apply")
+                        .header("Authorization", "Bearer " + cand1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.pipelineStages.length()").value(6));
+
+        MvcResult appA2Res = mockMvc.perform(post("/api/v1/candidate/jobs/" + jobAId + "/apply")
+                        .header("Authorization", "Bearer " + cand2Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        UUID appA2Id = UUID.fromString(objectMapper.readTree(appA2Res.getResponse().getContentAsString())
+                .path("data").path("id").asText());
+
+        // Candidate sees 8 stages on Job A and 6 stages on Job B
+        mockMvc.perform(get("/api/v1/candidate/applications")
+                        .header("Authorization", "Bearer " + cand1Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[?(@.jobId=='" + jobAId + "')].pipelineStages.length()").value(8))
+                .andExpect(jsonPath("$.data[?(@.jobId=='" + jobBId + "')].pipelineStages.length()").value(6));
+
+        // Cannot skip from applied to aptitude_test
+        mockMvc.perform(put("/api/v1/hiring/applications/" + appA1Id + "/stage")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"stage\":\"SCREENING\",\"stageKey\":\"aptitude_test\"}"))
+                .andExpect(status().isBadRequest());
+
+        // Sequential advance: applied -> screening -> aptitude_test -> tech_round_1
+        for (String[] step : new String[][]{
+                {"SCREENING", "screening"},
+                {"SCREENING", "aptitude_test"},
+                {"INTERVIEW", "tech_round_1"}
+        }) {
+            mockMvc.perform(put("/api/v1/hiring/applications/" + appA1Id + "/stage")
+                            .header("Authorization", "Bearer " + hrToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"stage\":\"" + step[0] + "\",\"stageKey\":\"" + step[1] + "\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.currentStageKey").value(step[1]));
+        }
+
+        // Cannot advance out of tech_round_1 without a scheduled & completed interview
+        mockMvc.perform(put("/api/v1/hiring/applications/" + appA1Id + "/stage")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"stage\":\"INTERVIEW\",\"stageKey\":\"tech_round_2\"}"))
+                .andExpect(status().isBadRequest());
+
+        // Schedule Round 1 interview -> still cannot advance while SCHEDULED
+        ScheduleInterviewRequest r1Req = new ScheduleInterviewRequest();
+        r1Req.setApplicationId(appA1Id);
+        r1Req.setTitle("Technical Round 1");
+        r1Req.setInterviewType(InterviewType.TECHNICAL);
+        r1Req.setScheduledAt(Instant.now().plusSeconds(3600));
+        r1Req.setStageKey("tech_round_1");
+        MvcResult r1Res = mockMvc.perform(post("/api/v1/hiring/interviews")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(r1Req)))
+                .andExpect(status().isCreated())
+                .andReturn();
+        UUID r1Id = UUID.fromString(objectMapper.readTree(r1Res.getResponse().getContentAsString())
+                .path("data").path("id").asText());
+
+        mockMvc.perform(put("/api/v1/hiring/applications/" + appA1Id + "/stage")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"stage\":\"INTERVIEW\",\"stageKey\":\"tech_round_2\"}"))
+                .andExpect(status().isBadRequest());
+
+        // Rescheduled, In Progress, No Show, or Cancelled interview does not satisfy stage
+        RescheduleInterviewRequest reschedReq = new RescheduleInterviewRequest();
+        reschedReq.setScheduledAt(Instant.now().plusSeconds(7200));
+        mockMvc.perform(put("/api/v1/hiring/interviews/" + r1Id + "/reschedule")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(reschedReq)))
+                .andExpect(status().isOk());
+
+        // Duplicate active interview for same stage is rejected
+        mockMvc.perform(post("/api/v1/hiring/interviews")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(r1Req)))
+                .andExpect(status().isConflict());
+
+        // IN_PROGRESS does not allow advancing
+        InterviewFeedbackRequest inProgReq = new InterviewFeedbackRequest();
+        inProgReq.setStatus(InterviewStatus.IN_PROGRESS);
+        inProgReq.setFeedback("Interview started");
+        mockMvc.perform(put("/api/v1/hiring/interviews/" + r1Id + "/feedback")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(inProgReq)))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(put("/api/v1/hiring/applications/" + appA1Id + "/stage")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"stage\":\"INTERVIEW\",\"stageKey\":\"tech_round_2\"}"))
+                .andExpect(status().isBadRequest());
+
+        // NO_SHOW does not allow advancing
+        InterviewFeedbackRequest noShowReq = new InterviewFeedbackRequest();
+        noShowReq.setStatus(InterviewStatus.NO_SHOW);
+        noShowReq.setFeedback("Candidate did not join");
+        mockMvc.perform(put("/api/v1/hiring/interviews/" + r1Id + "/feedback")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(noShowReq)))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(put("/api/v1/hiring/applications/" + appA1Id + "/stage")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"stage\":\"INTERVIEW\",\"stageKey\":\"tech_round_2\"}"))
+                .andExpect(status().isBadRequest());
+
+        // Schedule replacement Round 1 interview & complete with PASSED feedback -> now can advance to tech_round_2
+        r1Req.setScheduledAt(Instant.now().plusSeconds(9000));
+        r1Id = UUID.fromString(objectMapper.readTree(mockMvc.perform(post("/api/v1/hiring/interviews")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(r1Req)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("data").path("id").asText());
+
+        // Complete Round 1 with PASSED feedback -> now can advance to tech_round_2
+        InterviewFeedbackRequest r1Fb = new InterviewFeedbackRequest();
+        r1Fb.setStatus(InterviewStatus.COMPLETED);
+        r1Fb.setRating(4);
+        r1Fb.setFeedback("Strong fundamentals");
+        r1Fb.setOutcome(InterviewOutcome.PASSED);
+        mockMvc.perform(put("/api/v1/hiring/interviews/" + r1Id + "/feedback")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(r1Fb)))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(put("/api/v1/hiring/applications/" + appA1Id + "/stage")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"stage\":\"INTERVIEW\",\"stageKey\":\"tech_round_2\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.currentStageKey").value("tech_round_2"));
+
+        // Multiple interview rounds: Round 2 also requires its own completed & passed interview!
+        mockMvc.perform(put("/api/v1/hiring/applications/" + appA1Id + "/stage")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"stage\":\"SELECTED\",\"stageKey\":\"selected\"}"))
+                .andExpect(status().isBadRequest());
+
+        ScheduleInterviewRequest r2Req = new ScheduleInterviewRequest();
+        r2Req.setApplicationId(appA1Id);
+        r2Req.setTitle("Technical Round 2");
+        r2Req.setInterviewType(InterviewType.FINAL);
+        r2Req.setScheduledAt(Instant.now().plusSeconds(10800));
+        r2Req.setStageKey("tech_round_2");
+        MvcResult r2Res = mockMvc.perform(post("/api/v1/hiring/interviews")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(r2Req)))
+                .andExpect(status().isCreated())
+                .andReturn();
+        UUID r2Id = UUID.fromString(objectMapper.readTree(r2Res.getResponse().getContentAsString())
+                .path("data").path("id").asText());
+
+        // If Round 2 fails -> cannot advance to selected
+        InterviewFeedbackRequest r2Fail = new InterviewFeedbackRequest();
+        r2Fail.setStatus(InterviewStatus.COMPLETED);
+        r2Fail.setRating(2);
+        r2Fail.setFeedback("Needs more architecture depth");
+        r2Fail.setOutcome(InterviewOutcome.FAILED);
+        mockMvc.perform(put("/api/v1/hiring/interviews/" + r2Id + "/feedback")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(r2Fail)))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(put("/api/v1/hiring/applications/" + appA1Id + "/stage")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"stage\":\"SELECTED\",\"stageKey\":\"selected\"}"))
+                .andExpect(status().isBadRequest());
+
+        // Schedule another Round 2 interview & pass it -> advance to selected
+        r2Req.setScheduledAt(Instant.now().plusSeconds(14400));
+        MvcResult r2RetryRes = mockMvc.perform(post("/api/v1/hiring/interviews")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(r2Req)))
+                .andExpect(status().isCreated())
+                .andReturn();
+        UUID r2RetryId = UUID.fromString(objectMapper.readTree(r2RetryRes.getResponse().getContentAsString())
+                .path("data").path("id").asText());
+
+        InterviewFeedbackRequest r2Pass = new InterviewFeedbackRequest();
+        r2Pass.setStatus(InterviewStatus.COMPLETED);
+        r2Pass.setRating(5);
+        r2Pass.setFeedback("Excellent architecture round");
+        r2Pass.setOutcome(InterviewOutcome.PASSED);
+        mockMvc.perform(put("/api/v1/hiring/interviews/" + r2RetryId + "/feedback")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(r2Pass)))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(put("/api/v1/hiring/applications/" + appA1Id + "/stage")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"stage\":\"SELECTED\",\"stageKey\":\"selected\"}"))
+                .andExpect(status().isOk());
+
+        // Cannot manually move to OFFERED without generating an offer letter
+        mockMvc.perform(put("/api/v1/hiring/applications/" + appA1Id + "/stage")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"stage\":\"OFFERED\",\"stageKey\":\"offered\"}"))
+                .andExpect(status().isBadRequest());
+
+        // HR generates and publishes offer letter -> moves to OFFERED
+        SendOfferRequest offer1Req = new SendOfferRequest();
+        offer1Req.setApplicationId(appA1Id);
+        offer1Req.setPositionTitle("Backend Architect");
+        offer1Req.setSalaryOffered("$185,000");
+        offer1Req.setStartDate(LocalDate.now().plusDays(30));
+        offer1Req.setTerms("Full offer terms for Jordan Dev.");
+        MvcResult offer1Res = mockMvc.perform(post("/api/v1/hiring/offers")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(offer1Req)))
+                .andExpect(status().isCreated())
+                .andReturn();
+        UUID offer1Id = UUID.fromString(objectMapper.readTree(offer1Res.getResponse().getContentAsString())
+                .path("data").path("id").asText());
+
+        // Candidate 2 cannot download or accept Candidate 1's offer
+        mockMvc.perform(get("/api/v1/candidate/offers/" + offer1Id + "/download")
+                        .header("Authorization", "Bearer " + cand2Token))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/v1/candidate/offers/" + offer1Id + "/accept")
+                        .header("Authorization", "Bearer " + cand2Token))
+                .andExpect(status().isForbidden());
+
+        // Candidate 1 downloads and accepts their offer
+        MvcResult dlRes = mockMvc.perform(get("/api/v1/candidate/offers/" + offer1Id + "/download")
+                        .header("Authorization", "Bearer " + cand1Token))
+                .andExpect(status().isOk())
+                .andReturn();
+        assertThat(dlRes.getResponse().getContentAsString()).contains("Backend Architect");
+
+        mockMvc.perform(post("/api/v1/candidate/offers/" + offer1Id + "/accept")
+                        .header("Authorization", "Bearer " + cand1Token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("ACCEPTED"));
+
+        // Duplicate response rejected
+        mockMvc.perform(post("/api/v1/candidate/offers/" + offer1Id + "/accept")
+                        .header("Authorization", "Bearer " + cand1Token))
+                .andExpect(status().isBadRequest());
+
+        // Candidate 2 advances to SELECTED, gets offer, and rejects with required reason
+        for (String[] step : new String[][]{
+                {"SCREENING", "screening"},
+                {"SCREENING", "aptitude_test"},
+                {"INTERVIEW", "tech_round_1"}
+        }) {
+            mockMvc.perform(put("/api/v1/hiring/applications/" + appA2Id + "/stage")
+                            .header("Authorization", "Bearer " + hrToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"stage\":\"" + step[0] + "\",\"stageKey\":\"" + step[1] + "\"}"))
+                    .andExpect(status().isOk());
+        }
+        // Complete round 1 & 2 for appA2
+        ScheduleInterviewRequest a2r1 = new ScheduleInterviewRequest();
+        a2r1.setApplicationId(appA2Id);
+        a2r1.setTitle("R1");
+        a2r1.setInterviewType(InterviewType.TECHNICAL);
+        a2r1.setScheduledAt(Instant.now().plusSeconds(3600));
+        a2r1.setStageKey("tech_round_1");
+        UUID a2r1Id = UUID.fromString(objectMapper.readTree(mockMvc.perform(post("/api/v1/hiring/interviews")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(a2r1)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("data").path("id").asText());
+        mockMvc.perform(put("/api/v1/hiring/interviews/" + a2r1Id + "/feedback")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(r1Fb)))
+                .andExpect(status().isOk());
+        mockMvc.perform(put("/api/v1/hiring/applications/" + appA2Id + "/stage")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"stage\":\"INTERVIEW\",\"stageKey\":\"tech_round_2\"}"))
+                .andExpect(status().isOk());
+
+        a2r1.setTitle("R2");
+        a2r1.setStageKey("tech_round_2");
+        UUID a2r2Id = UUID.fromString(objectMapper.readTree(mockMvc.perform(post("/api/v1/hiring/interviews")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(a2r1)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("data").path("id").asText());
+        mockMvc.perform(put("/api/v1/hiring/interviews/" + a2r2Id + "/feedback")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(r2Pass)))
+                .andExpect(status().isOk());
+        mockMvc.perform(put("/api/v1/hiring/applications/" + appA2Id + "/stage")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"stage\":\"SELECTED\",\"stageKey\":\"selected\"}"))
+                .andExpect(status().isOk());
+
+        SendOfferRequest offer2Req = new SendOfferRequest();
+        offer2Req.setApplicationId(appA2Id);
+        offer2Req.setPositionTitle("Backend Architect");
+        offer2Req.setSalaryOffered("$150,000");
+        offer2Req.setStartDate(LocalDate.now().plusDays(30));
+        UUID offer2Id = UUID.fromString(objectMapper.readTree(mockMvc.perform(post("/api/v1/hiring/offers")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(offer2Req)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("data").path("id").asText());
+
+        // Rejecting without a reason fails
+        mockMvc.perform(post("/api/v1/candidate/offers/" + offer2Id + "/reject")
+                        .header("Authorization", "Bearer " + cand2Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"rejectionReason\":\"   \"}"))
+                .andExpect(status().isBadRequest());
+
+        // Rejecting with a reason succeeds and HR sees the reason
+        mockMvc.perform(post("/api/v1/candidate/offers/" + offer2Id + "/reject")
+                        .header("Authorization", "Bearer " + cand2Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"rejectionReason\":\"Accepted another competing offer\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("REJECTED"))
+                .andExpect(jsonPath("$.data.rejectionReason").value("Accepted another competing offer"));
+
+        mockMvc.perform(get("/api/v1/hiring/applications/" + appA2Id)
+                        .header("Authorization", "Bearer " + hrToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.stage").value("REJECTED"))
+                .andExpect(jsonPath("$.data.offer.status").value("REJECTED"))
+                .andExpect(jsonPath("$.data.offer.rejectionReason").value("Accepted another competing offer"));
+    }
+
+    @Test
+    void advancedCandidateFilteringPaginationAndTenantIsolation() throws Exception {
+        String superAdminToken = login("superadmin@nexora.test", "TestSuperAdmin@123!");
+
+        // Company A + HR A
+        UUID companyAId = createCompany(superAdminToken, "FilterCoA " + UUID.randomUUID().toString().substring(0, 6));
+        String adminAEmail = "adminA." + UUID.randomUUID().toString().substring(0, 6) + "@filtera.test";
+        createCompanyAdmin(superAdminToken, companyAId, "Admin A", adminAEmail, "AdminPass@123!");
+        String adminAToken = login(adminAEmail, "AdminPass@123!");
+        String hrAEmail = "hrA." + UUID.randomUUID().toString().substring(0, 6) + "@filtera.test";
+        InviteCompanyUserRequest inviteHrA = new InviteCompanyUserRequest();
+        inviteHrA.setFullName("HR A");
+        inviteHrA.setEmail(hrAEmail);
+        inviteHrA.setPassword("HrPass@123!");
+        mockMvc.perform(post("/api/v1/company/users/invite")
+                        .header("Authorization", "Bearer " + adminAToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(inviteHrA)))
+                .andExpect(status().isCreated());
+        String hrAToken = login(hrAEmail, "HrPass@123!");
+
+        // Company B + HR B (for tenant isolation check)
+        UUID companyBId = createCompany(superAdminToken, "FilterCoB " + UUID.randomUUID().toString().substring(0, 6));
+        String adminBEmail = "adminB." + UUID.randomUUID().toString().substring(0, 6) + "@filterb.test";
+        createCompanyAdmin(superAdminToken, companyBId, "Admin B", adminBEmail, "AdminPass@123!");
+        String adminBToken = login(adminBEmail, "AdminPass@123!");
+        String hrBEmail = "hrB." + UUID.randomUUID().toString().substring(0, 6) + "@filterb.test";
+        InviteCompanyUserRequest inviteHrB = new InviteCompanyUserRequest();
+        inviteHrB.setFullName("HR B");
+        inviteHrB.setEmail(hrBEmail);
+        inviteHrB.setPassword("HrPass@123!");
+        mockMvc.perform(post("/api/v1/company/users/invite")
+                        .header("Authorization", "Bearer " + adminBToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(inviteHrB)))
+                .andExpect(status().isCreated());
+        String hrBToken = login(hrBEmail, "HrPass@123!");
+
+        // Create published job in Company A
+        CreateJobRequest jobReq = new CreateJobRequest();
+        jobReq.setTitle("Senior Full-Stack Engineer");
+        jobReq.setDescription("Build enterprise apps");
+        jobReq.setEmploymentType(EmploymentType.FULL_TIME);
+        jobReq.setStatus(JobStatus.PUBLISHED);
+        UUID jobId = UUID.fromString(objectMapper.readTree(mockMvc.perform(post("/api/v1/hiring/jobs")
+                        .header("Authorization", "Bearer " + hrAToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(jobReq)))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).path("data").path("id").asText());
+
+        // Candidate 1: Senior Software Engineer, 6 yrs exp, Expected CTC 24, Notice IMMEDIATE, Java + React
+        String c1Token = registerCandidate("Alice Senior", "alice." + UUID.randomUUID().toString().substring(0, 6) + "@mail.test", "CandPass@123!");
+        CandidateProfileRequest p1 = new CandidateProfileRequest();
+        p1.setCurrentDesignation("Senior Software Engineer");
+        p1.setPreferredRole("Tech Lead");
+        p1.setCurrentCompany("CloudNine");
+        p1.setExperienceYears(6);
+        p1.setRelevantExperienceYears(5);
+        p1.setEmploymentTypePreference(EmploymentType.FULL_TIME);
+        p1.setCurrentCtc(18.0);
+        p1.setExpectedCtc(24.0);
+        p1.setCtcNegotiable(true);
+        p1.setNoticePeriod("IMMEDIATE");
+        p1.setServingNoticePeriod(true);
+        p1.setSkills("Java, Spring Boot, React, PostgreSQL");
+        p1.setPrimarySkills("Java, React");
+        p1.setEducationalQualification("B.Tech");
+        p1.setSpecialization("Computer Science");
+        p1.setCertifications("AWS Solutions Architect");
+        mockMvc.perform(put("/api/v1/candidate/profile")
+                        .header("Authorization", "Bearer " + c1Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(p1)))
+                .andExpect(status().isOk());
+
+        // Candidate 2: Senior Software Engineer, 4 yrs exp, Expected CTC 16, Notice 30_DAYS, Java + React
+        String c2Token = registerCandidate("Bob Mid", "bob." + UUID.randomUUID().toString().substring(0, 6) + "@mail.test", "CandPass@123!");
+        CandidateProfileRequest p2 = new CandidateProfileRequest();
+        p2.setCurrentDesignation("Senior Software Engineer");
+        p2.setExperienceYears(4);
+        p2.setExpectedCtc(16.0);
+        p2.setNoticePeriod("30_DAYS");
+        p2.setSkills("Java, React, Docker");
+        mockMvc.perform(put("/api/v1/candidate/profile")
+                        .header("Authorization", "Bearer " + c2Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(p2)))
+                .andExpect(status().isOk());
+
+        // Candidate 3: Missing optional profile fields entirely!
+        String c3Token = registerCandidate("Charlie Minimal", "charlie." + UUID.randomUUID().toString().substring(0, 6) + "@mail.test", "CandPass@123!");
+
+        for (String tok : List.of(c1Token, c2Token, c3Token)) {
+            mockMvc.perform(post("/api/v1/candidate/jobs/" + jobId + "/apply")
+                            .header("Authorization", "Bearer " + tok)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{}"))
+                    .andExpect(status().isCreated());
+        }
+
+        // 1. Unfiltered search returns all 3 (including Charlie with missing profile)
+        mockMvc.perform(get("/api/v1/hiring/applications/search")
+                        .header("Authorization", "Bearer " + hrAToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(3));
+
+        // 2. Filter by designation -> returns Alice and Bob (2)
+        mockMvc.perform(get("/api/v1/hiring/applications/search")
+                        .param("designations", "Senior Software Engineer")
+                        .header("Authorization", "Bearer " + hrAToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(2));
+
+        // 3. Filter by expected CTC range (20 to 30) -> returns Alice only (1)
+        mockMvc.perform(get("/api/v1/hiring/applications/search")
+                        .param("minExpectedCtc", "20")
+                        .param("maxExpectedCtc", "30")
+                        .header("Authorization", "Bearer " + hrAToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].candidateName").value("Alice Senior"));
+
+        // 4. Filter by experience range (3 to 5) -> returns Bob only (1)
+        mockMvc.perform(get("/api/v1/hiring/applications/search")
+                        .param("minExperience", "3")
+                        .param("maxExperience", "5")
+                        .header("Authorization", "Bearer " + hrAToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].candidateName").value("Bob Mid"));
+
+        // 5. Filter by notice period -> IMMEDIATE returns Alice
+        mockMvc.perform(get("/api/v1/hiring/applications/search")
+                        .param("noticePeriods", "IMMEDIATE")
+                        .header("Authorization", "Bearer " + hrAToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].candidateName").value("Alice Senior"));
+
+        // 6. Filter by multiple skills (Java & React) -> returns Alice and Bob (2), and pagination page=0&size=1 / page=1&size=1 works
+        mockMvc.perform(get("/api/v1/hiring/applications/search")
+                        .param("skills", "Java", "React")
+                        .param("page", "0")
+                        .param("size", "1")
+                        .header("Authorization", "Bearer " + hrAToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(2))
+                .andExpect(jsonPath("$.data.totalPages").value(2))
+                .andExpect(jsonPath("$.data.content.length()").value(1));
+
+        mockMvc.perform(get("/api/v1/hiring/applications/search")
+                        .param("skills", "Java", "React")
+                        .param("page", "1")
+                        .param("size", "1")
+                        .header("Authorization", "Bearer " + hrAToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(2))
+                .andExpect(jsonPath("$.data.content.length()").value(1))
+                .andExpect(jsonPath("$.data.last").value(true));
+
+        // 7. Combine search + advanced filters (salary + experience + notice period)
+        mockMvc.perform(get("/api/v1/hiring/applications/search")
+                        .param("search", "Alice")
+                        .param("minExpectedCtc", "20")
+                        .param("minExperience", "5")
+                        .param("noticePeriods", "IMMEDIATE")
+                        .header("Authorization", "Bearer " + hrAToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].candidateName").value("Alice Senior"));
+
+        // 8. Tenant isolation: HR B in Company B sees 0 candidates
+        mockMvc.perform(get("/api/v1/hiring/applications/search")
+                        .header("Authorization", "Bearer " + hrBToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(0));
+    }
+
     private String login(String email, String password) throws Exception {
         LoginRequest req = new LoginRequest();
         req.setEmail(email);

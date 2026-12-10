@@ -1,6 +1,7 @@
 import { apiClient } from './client';
 import type { ApiResponse } from '../types/auth';
 import type {
+  ApplicationFilterParams,
   ApplicationFormField,
   ApplicationStage,
   AuditLog,
@@ -23,6 +24,7 @@ import type {
   OnboardingRecord,
   OnboardingTask,
   OnboardingTaskStatus,
+  PageResponse,
   Permission,
   PipelineStageConfig,
   PlatformModule,
@@ -161,6 +163,31 @@ export const platformApi = {
   },
   listCompanyApplications: async () =>
     (await apiClient.get<ApiResponse<JobApplication[]>>('/api/v1/hiring/applications')).data.data,
+  searchCompanyApplications: async (params: ApplicationFilterParams) => {
+    const query = new URLSearchParams();
+    Object.entries(params).forEach(([key, value]) => {
+      if (value === undefined || value === null || value === '') return;
+      if (key === 'customFields' && typeof value === 'object' && !Array.isArray(value)) {
+        const cleaned = Object.fromEntries(
+          Object.entries(value as Record<string, string>).filter(([, v]) => v !== undefined && v !== null && v.trim() !== '')
+        );
+        if (Object.keys(cleaned).length > 0) {
+          query.set('customFieldsJson', JSON.stringify(cleaned));
+        }
+      } else if (Array.isArray(value)) {
+        if (value.length > 0) {
+          value.forEach((v) => query.append(key, String(v)));
+        }
+      } else {
+        query.set(key, String(value));
+      }
+    });
+    return (
+      await apiClient.get<ApiResponse<PageResponse<JobApplication>>>(
+        `/api/v1/hiring/applications/search?${query.toString()}`
+      )
+    ).data.data;
+  },
   getCompanyApplication: async (appId: string) =>
     (await apiClient.get<ApiResponse<JobApplication>>(`/api/v1/hiring/applications/${appId}`)).data.data,
   updateApplicationStage: async (
@@ -197,6 +224,7 @@ export const platformApi = {
     interviewerName?: string;
     interviewerEmail?: string;
     instructions?: string;
+    stageKey?: string;
   }) => (await apiClient.post<ApiResponse<Interview>>('/api/v1/hiring/interviews', payload)).data.data,
   rescheduleInterview: async (
     id: string,
@@ -216,9 +244,21 @@ export const platformApi = {
   deleteInterview: async (id: string) => {
     await apiClient.delete(`/api/v1/hiring/interviews/${id}`);
   },
-  recordInterviewFeedback: async (id: string, status: InterviewStatus, feedback: string, rating?: number) =>
-    (await apiClient.put<ApiResponse<Interview>>(`/api/v1/hiring/interviews/${id}/feedback`, { status, feedback, rating }))
-      .data.data,
+  recordInterviewFeedback: async (
+    id: string,
+    status: InterviewStatus,
+    feedback: string,
+    rating?: number,
+    outcome?: 'PASSED' | 'FAILED'
+  ) =>
+    (
+      await apiClient.put<ApiResponse<Interview>>(`/api/v1/hiring/interviews/${id}/feedback`, {
+        status,
+        feedback,
+        rating,
+        outcome,
+      })
+    ).data.data,
   listCompanyOffers: async () =>
     (await apiClient.get<ApiResponse<OfferLetter[]>>('/api/v1/hiring/offers')).data.data,
   sendOffer: async (payload: {
@@ -269,8 +309,14 @@ export const platformApi = {
     (await apiClient.get<ApiResponse<Interview[]>>('/api/v1/candidate/interviews')).data.data,
   listCandidateOffers: async () =>
     (await apiClient.get<ApiResponse<OfferLetter[]>>('/api/v1/candidate/offers')).data.data,
+  downloadOfferLetter: async (offerId: string) =>
+    (await apiClient.get<Blob>(`/api/v1/candidate/offers/${offerId}/download`, { responseType: 'blob' })).data,
   acceptOffer: async (offerId: string) =>
     (await apiClient.post<ApiResponse<OfferLetter>>(`/api/v1/candidate/offers/${offerId}/accept`)).data.data,
-  declineOffer: async (offerId: string) =>
-    (await apiClient.post<ApiResponse<OfferLetter>>(`/api/v1/candidate/offers/${offerId}/decline`)).data.data,
+  rejectOffer: async (offerId: string, rejectionReason: string) =>
+    (await apiClient.post<ApiResponse<OfferLetter>>(`/api/v1/candidate/offers/${offerId}/reject`, { rejectionReason }))
+      .data.data,
+  declineOffer: async (offerId: string, rejectionReason: string) =>
+    (await apiClient.post<ApiResponse<OfferLetter>>(`/api/v1/candidate/offers/${offerId}/decline`, { rejectionReason }))
+      .data.data,
 };

@@ -51,4 +51,7 @@ public class OfferLetter extends BaseEntity {
 
     @Column(name = "responded_at")
     private Instant respondedAt;
+
+    @Column(name = "rejection_reason", columnDefinition = "TEXT")
+    private String rejectionReason;
 }

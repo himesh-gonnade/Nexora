@@ -124,6 +124,19 @@ public class CandidateController {
         return ResponseEntity.ok(ApiResponse.ok(hiringService.listCandidateOffers(principal)));
     }
 
+    @GetMapping("/offers/{offerId}/download")
+    @Operation(summary = "Download candidate's published offer letter")
+    public ResponseEntity<byte[]> downloadOffer(
+            @PathVariable UUID offerId,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        HiringService.ResumeFilePayload payload = hiringService.downloadCandidateOfferLetter(offerId, principal);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + payload.filename().replace("\"", "") + "\"")
+                .contentType(MediaType.parseMediaType(payload.contentType()))
+                .body(payload.data());
+    }
+
     @PostMapping("/offers/{offerId}/accept")
     @Operation(summary = "Accept an offer letter (triggers employee onboarding)")
     public ResponseEntity<ApiResponse<OfferResponse>> acceptOffer(
@@ -132,19 +145,43 @@ public class CandidateController {
     ) {
         return ResponseEntity.ok(ApiResponse.ok(
                 "Offer accepted",
-                hiringService.respondToOffer(offerId, OfferStatus.ACCEPTED, principal)
+                hiringService.respondToOffer(offerId, OfferStatus.ACCEPTED, null, principal)
+        ));
+    }
+
+    @PostMapping("/offers/{offerId}/reject")
+    @Operation(summary = "Reject an offer letter with a required rejection reason")
+    public ResponseEntity<ApiResponse<OfferResponse>> rejectOffer(
+            @PathVariable UUID offerId,
+            @RequestBody(required = false) RespondOfferRequest request,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Offer rejected",
+                hiringService.respondToOffer(
+                        offerId,
+                        OfferStatus.REJECTED,
+                        request != null ? request.getRejectionReason() : null,
+                        principal
+                )
         ));
     }
 
     @PostMapping("/offers/{offerId}/decline")
-    @Operation(summary = "Decline an offer letter")
+    @Operation(summary = "Decline an offer letter (alias for reject, requires rejection reason)")
     public ResponseEntity<ApiResponse<OfferResponse>> declineOffer(
             @PathVariable UUID offerId,
+            @RequestBody(required = false) RespondOfferRequest request,
             @AuthenticationPrincipal UserPrincipal principal
     ) {
         return ResponseEntity.ok(ApiResponse.ok(
-                "Offer declined",
-                hiringService.respondToOffer(offerId, OfferStatus.DECLINED, principal)
+                "Offer rejected",
+                hiringService.respondToOffer(
+                        offerId,
+                        OfferStatus.REJECTED,
+                        request != null ? request.getRejectionReason() : null,
+                        principal
+                )
         ));
     }
 }

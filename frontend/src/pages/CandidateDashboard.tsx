@@ -15,26 +15,20 @@ import {
   ArrowRight,
   MapPin,
   Clock,
+  Eye,
+  XCircle,
 } from 'lucide-react';
 import { AppShell, type ToastMessage } from '../components/AppShell';
+import { DEFAULT_PIPELINE_STAGES } from '../components/PipelineBuilder';
 import { platformApi } from '../api/platformApi';
 import type {
-  ApplicationStage,
   CandidateProfile,
+  EmploymentType,
   Interview,
   JobApplication,
   JobOpening,
   OfferLetter,
 } from '../types/platform';
-
-const PIPELINE_STAGES: { key: ApplicationStage; label: string }[] = [
-  { key: 'APPLIED', label: 'Applied' },
-  { key: 'SCREENING', label: 'Screening' },
-  { key: 'INTERVIEW', label: 'Interview' },
-  { key: 'SELECTED', label: 'Selected' },
-  { key: 'OFFERED', label: 'Offered' },
-  { key: 'HIRED', label: 'Hired' },
-];
 
 function formatFileSize(bytes?: number): string {
   if (!bytes) return '';
@@ -61,6 +55,12 @@ export const CandidateDashboard: React.FC = () => {
 
   // Resume upload state
   const [uploadingResume, setUploadingResume] = useState(false);
+
+  // Offer letter viewing & response state
+  const [expandedOfferId, setExpandedOfferId] = useState<string | null>(null);
+  const [rejectingOfferId, setRejectingOfferId] = useState<string | null>(null);
+  const [rejectionReason, setRejectionReason] = useState('');
+  const [offerBusyId, setOfferBusyId] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     try {
@@ -197,6 +197,63 @@ export const CandidateDashboard: React.FC = () => {
     }
   };
 
+  const pendingOffers = useMemo(
+    () => offers.filter((o) => o.status === 'PENDING'),
+    [offers]
+  );
+
+  const handleDownloadOffer = async (offer: OfferLetter) => {
+    try {
+      const blob = await platformApi.downloadOfferLetter(offer.id);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      const safeTitle = offer.positionTitle.replace(/[^a-zA-Z0-9_-]+/g, '_');
+      link.download = `Offer_Letter_${safeTitle}.txt`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      setToast({ type: 'error', text: 'Failed to download offer letter' });
+    }
+  };
+
+  const handleAcceptOffer = async (offer: OfferLetter) => {
+    setOfferBusyId(offer.id);
+    try {
+      await platformApi.acceptOffer(offer.id);
+      setToast({ type: 'success', text: 'Offer accepted! Employee onboarding has been initiated.' });
+      await loadData();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setToast({ type: 'error', text: msg || 'Failed to accept offer letter' });
+    } finally {
+      setOfferBusyId(null);
+    }
+  };
+
+  const handleRejectOffer = async (e: React.FormEvent, offer: OfferLetter) => {
+    e.preventDefault();
+    if (!rejectionReason.trim()) {
+      setToast({ type: 'error', text: 'Please provide a rejection reason before submitting.' });
+      return;
+    }
+    setOfferBusyId(offer.id);
+    try {
+      await platformApi.rejectOffer(offer.id, rejectionReason.trim());
+      setRejectingOfferId(null);
+      setRejectionReason('');
+      setToast({ type: 'success', text: 'Offer rejected and response recorded.' });
+      await loadData();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setToast({ type: 'error', text: msg || 'Failed to submit offer rejection' });
+    } finally {
+      setOfferBusyId(null);
+    }
+  };
+
   const filteredJobs = jobs.filter(
     (j) =>
       j.title.toLowerCase().includes(search.toLowerCase()) ||
@@ -212,7 +269,11 @@ export const CandidateDashboard: React.FC = () => {
         { id: 'jobs', label: 'Available Jobs', icon: <Briefcase className="h-4 w-4" /> },
         { id: 'applications', label: 'My Applications', icon: <FileText className="h-4 w-4" /> },
         { id: 'interviews', label: 'Interviews', icon: <Calendar className="h-4 w-4" /> },
-        { id: 'offers', label: 'Offer Letters', icon: <Award className="h-4 w-4" /> },
+        {
+          id: 'offers',
+          label: pendingOffers.length > 0 ? `Offer Letters (${pendingOffers.length})` : 'Offer Letters',
+          icon: <Award className="h-4 w-4" />,
+        },
         { id: 'profile', label: 'My Profile & Resume', icon: <User className="h-4 w-4" /> },
       ]}
       activeTab={activeTab}
@@ -220,6 +281,30 @@ export const CandidateDashboard: React.FC = () => {
       toast={toast}
       onDismissToast={() => setToast(null)}
     >
+      {/* Pending Offer Notification Banner */}
+      {pendingOffers.length > 0 && activeTab !== 'offers' && (
+        <div className="mb-4 bg-emerald-50 border border-emerald-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 text-sm text-emerald-900">
+            <Award className="h-5 w-5 mt-0.5 text-emerald-600 shrink-0" />
+            <div>
+              <span className="font-semibold">
+                You have {pendingOffers.length} pending offer {pendingOffers.length === 1 ? 'letter' : 'letters'}!
+              </span>{' '}
+              <span className="text-emerald-800">
+                Review, download, and respond to your offer in the Offer Letters section.
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveTab('offers')}
+            className="px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700"
+          >
+            View Offer {pendingOffers.length === 1 ? 'Letter' : 'Letters'}
+          </button>
+        </div>
+      )}
+
       {/* Profile Completeness Banner when incomplete */}
       {profile && profileCompleteness.percent < 100 && activeTab !== 'profile' && (
         <div className="mb-4 bg-amber-50 border border-amber-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
@@ -325,31 +410,56 @@ export const CandidateDashboard: React.FC = () => {
             </div>
           ) : (
             applications.map((a) => {
-              const currentIdx = PIPELINE_STAGES.findIndex((s) => s.key === a.stage);
+              const stages =
+                a.pipelineStages && a.pipelineStages.length > 0 ? a.pipelineStages : DEFAULT_PIPELINE_STAGES;
               const isRejected = a.stage === 'REJECTED';
+              const currentIdx = (() => {
+                if (a.currentStageKey) {
+                  const byKey = stages.findIndex((s) => s.key === a.currentStageKey);
+                  if (byKey !== -1) return byKey;
+                }
+                return stages.findIndex((s) => s.mappedStage === a.stage);
+              })();
+              const currentStageLabel =
+                isRejected
+                  ? 'Rejected'
+                  : currentIdx >= 0
+                    ? stages[currentIdx].label
+                    : a.stage;
               return (
                 <div key={a.id} className="bg-white p-5 rounded-xl border border-slate-200 space-y-3">
                   <div className="flex flex-wrap justify-between items-start gap-2">
                     <div>
                       <div className="font-semibold text-base text-slate-900">{a.jobTitle}</div>
                       <div className="text-xs text-slate-500">
-                        {a.companyName} · Applied {new Date(a.appliedAt).toLocaleDateString()}
+                        {a.companyName} · Applied {new Date(a.appliedAt).toLocaleDateString()} · {stages.length} selection stages
                       </div>
                     </div>
-                    <span
-                      className={`px-3 py-1 rounded-full text-xs font-semibold ${
-                        isRejected
-                          ? 'bg-red-50 text-red-700 border border-red-200'
-                          : 'bg-brand-50 text-brand-700 border border-brand-200'
-                      }`}
-                    >
-                      {a.stage}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      {a.offerStatus === 'PENDING' && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('offers')}
+                          className="px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100"
+                        >
+                          Offer Pending · View
+                        </button>
+                      )}
+                      <span
+                        className={`px-3 py-1 rounded-full text-xs font-semibold ${
+                          isRejected
+                            ? 'bg-red-50 text-red-700 border border-red-200'
+                            : 'bg-brand-50 text-brand-700 border border-brand-200'
+                        }`}
+                      >
+                        {currentStageLabel}
+                      </span>
+                    </div>
                   </div>
 
-                  {/* Selection Progress Stepper */}
+                  {/* Dynamic Selection Progress Stepper (synchronized with HR pipeline) */}
                   <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                    {PIPELINE_STAGES.map((st, idx) => {
+                    {stages.map((st, idx) => {
                       const completed = !isRejected && currentIdx > idx;
                       const current = !isRejected && currentIdx === idx;
                       return (
@@ -439,52 +549,151 @@ export const CandidateDashboard: React.FC = () => {
 
       {/* 4. Offer Letters */}
       {activeTab === 'offers' && (
-        <div className="space-y-3">
+        <div className="space-y-4">
           {offers.length === 0 ? (
             <div className="bg-white p-6 rounded-xl border border-slate-200 text-sm text-slate-500">
               No offer letters received yet.
             </div>
           ) : (
-            offers.map((o) => (
-              <div key={o.id} className="bg-white p-5 rounded-xl border border-slate-200 flex justify-between items-center">
-                <div>
-                  <div className="font-semibold text-slate-900">
-                    {o.positionTitle} at {o.companyName}
+            offers.map((o) => {
+              const isExpanded = expandedOfferId === o.id;
+              const isRejecting = rejectingOfferId === o.id;
+              const isBusy = offerBusyId === o.id;
+              const isRejected = o.status === 'REJECTED' || o.status === 'DECLINED';
+              return (
+                <div key={o.id} className="bg-white p-5 rounded-xl border border-slate-200 space-y-4">
+                  <div className="flex flex-wrap justify-between items-start gap-3">
+                    <div className="space-y-1">
+                      <div className="font-semibold text-base text-slate-900">
+                        {o.positionTitle} at {o.companyName}
+                      </div>
+                      <div className="text-xs text-slate-500 flex flex-wrap gap-2">
+                        <span>Salary: {o.salaryOffered}</span>
+                        <span>· Start Date: {o.startDate}</span>
+                        <span>· Sent: {new Date(o.sentAt).toLocaleDateString()}</span>
+                        {o.respondedAt && (
+                          <span>· Responded: {new Date(o.respondedAt).toLocaleString()}</span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setExpandedOfferId(isExpanded ? null : o.id)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        {isExpanded ? 'Hide Offer Letter' : 'View Offer Letter'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDownloadOffer(o)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-brand-200 bg-brand-50 hover:bg-brand-100 text-xs font-semibold text-brand-700"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        Download
+                      </button>
+                      <span
+                        className={`px-3 py-1 rounded-full text-xs font-semibold ${
+                          o.status === 'ACCEPTED'
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : isRejected
+                              ? 'bg-red-50 text-red-700 border border-red-200'
+                              : 'bg-amber-50 text-amber-700 border border-amber-200'
+                        }`}
+                      >
+                        {o.status}
+                      </span>
+                    </div>
                   </div>
-                  <div className="text-xs text-slate-500">
-                    Salary: {o.salaryOffered} · Start Date: {o.startDate}
-                  </div>
+
+                  {isExpanded && (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-5 text-sm text-slate-800 whitespace-pre-line leading-relaxed">
+                      {o.terms ||
+                        `Offer of Employment for ${o.positionTitle} at ${o.companyName}\nCompensation: ${o.salaryOffered}\nStart Date: ${o.startDate}`}
+                    </div>
+                  )}
+
+                  {isRejected && o.rejectionReason && (
+                    <div className="rounded-lg border border-red-200 bg-red-50/70 p-3 text-xs text-red-800">
+                      <span className="font-semibold">Rejection Reason:</span> {o.rejectionReason}
+                    </div>
+                  )}
+
+                  {o.status === 'PENDING' && (
+                    <div className="border-t border-slate-100 pt-3 space-y-3">
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleAcceptOffer(o)}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          {isBusy ? 'Processing...' : 'Accept Offer'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => {
+                            if (isRejecting) {
+                              setRejectingOfferId(null);
+                              setRejectionReason('');
+                            } else {
+                              setRejectingOfferId(o.id);
+                              setRejectionReason('');
+                            }
+                          }}
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-semibold disabled:opacity-50"
+                        >
+                          <XCircle className="h-3.5 w-3.5" />
+                          {isRejecting ? 'Cancel' : 'Reject Offer'}
+                        </button>
+                      </div>
+
+                      {isRejecting && (
+                        <form
+                          onSubmit={(e) => void handleRejectOffer(e, o)}
+                          className="p-4 rounded-xl border border-red-200 bg-red-50/40 space-y-2.5"
+                        >
+                          <label className="block text-xs font-semibold text-red-900">
+                            Reason for Rejecting Offer *
+                          </label>
+                          <textarea
+                            required
+                            rows={3}
+                            value={rejectionReason}
+                            onChange={(e) => setRejectionReason(e.target.value)}
+                            placeholder="Please share your reason for declining this offer..."
+                            className="w-full rounded-lg border border-red-200 bg-white px-3 py-2 text-sm"
+                          />
+                          <div className="flex justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRejectingOfferId(null);
+                                setRejectionReason('');
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-semibold text-slate-700"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={isBusy}
+                              className="px-4 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold disabled:opacity-50"
+                            >
+                              {isBusy ? 'Submitting...' : 'Submit Rejection'}
+                            </button>
+                          </div>
+                        </form>
+                      )}
+                    </div>
+                  )}
                 </div>
-                {o.status === 'PENDING' ? (
-                  <div className="flex gap-2">
-                    <button
-                      onClick={() =>
-                        void platformApi.acceptOffer(o.id).then(() => {
-                          setToast({ type: 'success', text: 'Offer accepted! Onboarding initiated.' });
-                          return loadData();
-                        })
-                      }
-                      className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold"
-                    >
-                      Accept Offer
-                    </button>
-                    <button
-                      onClick={() =>
-                        void platformApi.declineOffer(o.id).then(() => {
-                          setToast({ type: 'success', text: 'Offer declined' });
-                          return loadData();
-                        })
-                      }
-                      className="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold"
-                    >
-                      Decline
-                    </button>
-                  </div>
-                ) : (
-                  <span className="px-3 py-1 rounded-full bg-slate-100 text-xs font-semibold">{o.status}</span>
-                )}
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       )}
@@ -621,7 +830,53 @@ export const CandidateDashboard: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Years of Experience</label>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Current Designation / Role</label>
+                <input
+                  value={profile.currentDesignation || ''}
+                  onChange={(e) => setProfile({ ...profile, currentDesignation: e.target.value })}
+                  placeholder="e.g. Senior Backend Engineer"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Preferred Job Role</label>
+                <input
+                  value={profile.preferredRole || ''}
+                  onChange={(e) => setProfile({ ...profile, preferredRole: e.target.value })}
+                  placeholder="e.g. Staff Engineer / Tech Lead"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Current Company</label>
+                <input
+                  value={profile.currentCompany || ''}
+                  onChange={(e) => setProfile({ ...profile, currentCompany: e.target.value })}
+                  placeholder="e.g. Acme Systems"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Employment Type Preference</label>
+                <select
+                  value={profile.employmentTypePreference || ''}
+                  onChange={(e) =>
+                    setProfile({
+                      ...profile,
+                      employmentTypePreference: (e.target.value as EmploymentType) || undefined,
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                >
+                  <option value="">Any</option>
+                  <option value="FULL_TIME">Full-time</option>
+                  <option value="PART_TIME">Part-time</option>
+                  <option value="CONTRACT">Contract</option>
+                  <option value="INTERNSHIP">Internship</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Total Experience (years)</label>
                 <input
                   type="number"
                   min={0}
@@ -638,6 +893,122 @@ export const CandidateDashboard: React.FC = () => {
                 />
               </div>
               <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Relevant Experience (years)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={60}
+                  value={profile.relevantExperienceYears ?? ''}
+                  onChange={(e) =>
+                    setProfile({
+                      ...profile,
+                      relevantExperienceYears: e.target.value === '' ? undefined : Number(e.target.value),
+                    })
+                  }
+                  placeholder="e.g. 4"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Current CTC (LPA / Annual)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.5"
+                  value={profile.currentCtc ?? ''}
+                  onChange={(e) =>
+                    setProfile({
+                      ...profile,
+                      currentCtc: e.target.value === '' ? undefined : Number(e.target.value),
+                    })
+                  }
+                  placeholder="e.g. 18"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Expected CTC (LPA / Annual)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.5"
+                  value={profile.expectedCtc ?? ''}
+                  onChange={(e) =>
+                    setProfile({
+                      ...profile,
+                      expectedCtc: e.target.value === '' ? undefined : Number(e.target.value),
+                    })
+                  }
+                  placeholder="e.g. 24"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Notice Period</label>
+                <select
+                  value={profile.noticePeriod || ''}
+                  onChange={(e) => setProfile({ ...profile, noticePeriod: e.target.value || undefined })}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                >
+                  <option value="">Select notice period</option>
+                  <option value="IMMEDIATE">Immediate</option>
+                  <option value="15_DAYS">15 Days</option>
+                  <option value="30_DAYS">30 Days</option>
+                  <option value="60_DAYS">60 Days</option>
+                  <option value="90_DAYS">90 Days</option>
+                  <option value="CUSTOM">Custom</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Earliest Joining Date</label>
+                <input
+                  type="date"
+                  value={profile.earliestJoiningDate || ''}
+                  onChange={(e) =>
+                    setProfile({ ...profile, earliestJoiningDate: e.target.value || undefined })
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div className="flex items-center gap-4 sm:col-span-2 pt-1">
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(profile.ctcNegotiable)}
+                    onChange={(e) => setProfile({ ...profile, ctcNegotiable: e.target.checked })}
+                    className="rounded border-slate-300"
+                  />
+                  Expected CTC is Negotiable
+                </label>
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(profile.servingNoticePeriod)}
+                    onChange={(e) => setProfile({ ...profile, servingNoticePeriod: e.target.checked })}
+                    className="rounded border-slate-300"
+                  />
+                  Currently Serving Notice Period
+                </label>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Educational Qualification</label>
+                <input
+                  value={profile.educationalQualification || ''}
+                  onChange={(e) => setProfile({ ...profile, educationalQualification: e.target.value })}
+                  placeholder="e.g. B.Tech / M.Sc"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Specialization</label>
+                <input
+                  value={profile.specialization || ''}
+                  onChange={(e) => setProfile({ ...profile, specialization: e.target.value })}
+                  placeholder="e.g. Computer Science"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
                 <label className="block text-xs font-medium text-slate-600 mb-1">LinkedIn / Portfolio URL</label>
                 <input
                   value={profile.linkedinUrl || ''}
@@ -646,16 +1017,37 @@ export const CandidateDashboard: React.FC = () => {
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Primary Skills (comma-separated)</label>
+                <input
+                  value={profile.primarySkills || ''}
+                  onChange={(e) => setProfile({ ...profile, primarySkills: e.target.value })}
+                  placeholder="Java, Spring Boot"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
             </div>
 
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1">
-                Skills (comma-separated)
+                Technical Skills (comma-separated)
               </label>
               <input
                 value={profile.skills || ''}
                 onChange={(e) => setProfile({ ...profile, skills: e.target.value })}
                 placeholder="Java, Spring Boot, React, TypeScript, PostgreSQL"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 mb-1">
+                Certifications (comma-separated)
+              </label>
+              <input
+                value={profile.certifications || ''}
+                onChange={(e) => setProfile({ ...profile, certifications: e.target.value })}
+                placeholder="AWS Solutions Architect, Kubernetes CKA"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>

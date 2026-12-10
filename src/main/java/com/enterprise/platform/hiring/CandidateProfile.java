@@ -6,6 +6,7 @@ import jakarta.persistence.*;
 import lombok.*;
 
 import java.time.Instant;
+import java.time.LocalDate;
 
 @Entity
 @Table(name = "candidate_profiles")
@@ -29,8 +30,57 @@ public class CandidateProfile extends BaseEntity {
     @Column(name = "skills", columnDefinition = "TEXT")
     private String skills;
 
+    @Column(name = "primary_skills", columnDefinition = "TEXT")
+    private String primarySkills;
+
     @Column(name = "experience_years")
     private Integer experienceYears;
+
+    @Column(name = "relevant_experience_years")
+    private Integer relevantExperienceYears;
+
+    @Column(name = "current_designation", length = 150)
+    private String currentDesignation;
+
+    @Column(name = "preferred_role", length = 150)
+    private String preferredRole;
+
+    @Column(name = "current_company", length = 150)
+    private String currentCompany;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "employment_type_preference", length = 50)
+    private EmploymentType employmentTypePreference;
+
+    @Column(name = "current_ctc")
+    private Double currentCtc;
+
+    @Column(name = "expected_ctc")
+    private Double expectedCtc;
+
+    @Column(name = "ctc_negotiable")
+    private Boolean ctcNegotiable;
+
+    @Column(name = "notice_period", length = 50)
+    private String noticePeriod;
+
+    @Column(name = "notice_period_days")
+    private Integer noticePeriodDays;
+
+    @Column(name = "earliest_joining_date")
+    private LocalDate earliestJoiningDate;
+
+    @Column(name = "serving_notice_period")
+    private Boolean servingNoticePeriod;
+
+    @Column(name = "educational_qualification", length = 200)
+    private String educationalQualification;
+
+    @Column(name = "specialization", length = 200)
+    private String specialization;
+
+    @Column(name = "certifications", columnDefinition = "TEXT")
+    private String certifications;
 
     @Column(name = "location", length = 150)
     private String location;

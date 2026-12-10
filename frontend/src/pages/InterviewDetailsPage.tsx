@@ -29,7 +29,7 @@ import {
   formatJobCode,
   INTERVIEW_STATUS_STYLES,
 } from '../utils/jobFormatting';
-import type { CompanyModule, Interview, InterviewMode } from '../types/platform';
+import type { CompanyModule, Interview, InterviewMode, InterviewOutcome } from '../types/platform';
 
 function toLocalDateTimeInput(iso?: string): string {
   if (!iso) return '';
@@ -67,6 +67,7 @@ export const InterviewDetailsPage: React.FC = () => {
   // Complete state
   const [completeRating, setCompleteRating] = useState(4);
   const [completeFeedback, setCompleteFeedback] = useState('');
+  const [completeOutcome, setCompleteOutcome] = useState<InterviewOutcome>('PASSED');
 
   // Cancel state
   const [cancelReason, setCancelReason] = useState('');
@@ -167,19 +168,45 @@ export const InterviewDetailsPage: React.FC = () => {
   const handleComplete = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!interview) return;
+    if (!completeFeedback.trim()) {
+      setToast({ type: 'error', text: 'Evaluation feedback is required when marking an interview as completed.' });
+      return;
+    }
     setBusy(true);
     try {
       await platformApi.recordInterviewFeedback(
         interview.id,
         'COMPLETED',
-        completeFeedback.trim() || 'Interview completed',
-        completeRating
+        completeFeedback.trim(),
+        completeRating,
+        completeOutcome
       );
       setActiveAction('NONE');
-      setToast({ type: 'success', text: 'Interview marked as completed' });
+      setToast({ type: 'success', text: `Interview marked as completed (${completeOutcome})` });
       await loadInterview();
-    } catch {
-      setToast({ type: 'error', text: 'Failed to mark interview as completed' });
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setToast({ type: 'error', text: msg || 'Failed to mark interview as completed' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleMarkStatus = async (nextStatus: 'IN_PROGRESS' | 'NO_SHOW') => {
+    if (!interview) return;
+    setBusy(true);
+    try {
+      await platformApi.recordInterviewFeedback(
+        interview.id,
+        nextStatus,
+        nextStatus === 'NO_SHOW' ? 'Candidate did not attend the scheduled interview.' : interview.feedback || 'Interview in progress',
+        undefined
+      );
+      setToast({ type: 'success', text: `Interview marked as ${nextStatus.replace(/_/g, ' ')}` });
+      await loadInterview();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setToast({ type: 'error', text: msg || 'Failed to update interview status' });
     } finally {
       setBusy(false);
     }
@@ -203,7 +230,10 @@ export const InterviewDetailsPage: React.FC = () => {
 
   const canManage = hasPerm('hiring.interviews.manage');
   const isActionable =
-    interview && (interview.status === 'SCHEDULED' || interview.status === 'RESCHEDULED');
+    interview &&
+    (interview.status === 'SCHEDULED' ||
+      interview.status === 'IN_PROGRESS' ||
+      interview.status === 'RESCHEDULED');
   const isOnline = (interview?.interviewMode || 'ONLINE') === 'ONLINE';
 
   return (
@@ -239,6 +269,24 @@ export const InterviewDetailsPage: React.FC = () => {
                   >
                     <CheckCircle2 className="h-3.5 w-3.5" />
                     Mark as Completed
+                  </button>
+                  {interview.status !== 'IN_PROGRESS' && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleMarkStatus('IN_PROGRESS')}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold transition"
+                    >
+                      In Progress
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleMarkStatus('NO_SHOW')}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition"
+                  >
+                    Mark No Show
                   </button>
                   <button
                     type="button"
@@ -406,6 +454,17 @@ export const InterviewDetailsPage: React.FC = () => {
             <h3 className="text-sm font-semibold text-slate-900">Mark Interview as Completed</h3>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Evaluation Outcome *</label>
+                <select
+                  value={completeOutcome}
+                  onChange={(e) => setCompleteOutcome(e.target.value as InterviewOutcome)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                >
+                  <option value="PASSED">Passed (Eligible to Advance)</option>
+                  <option value="FAILED">Failed (Do Not Advance)</option>
+                </select>
+              </div>
+              <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Rating</label>
                 <select
                   value={completeRating}
@@ -419,9 +478,10 @@ export const InterviewDetailsPage: React.FC = () => {
                   ))}
                 </select>
               </div>
-              <div className="md:col-span-2">
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Evaluation Feedback</label>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Evaluation Feedback *</label>
                 <textarea
+                  required
                   rows={2}
                   value={completeFeedback}
                   onChange={(e) => setCompleteFeedback(e.target.value)}

@@ -1,6 +1,7 @@
 package com.enterprise.platform.hiring;
 
 import com.enterprise.platform.audit.AuditService;
+import com.enterprise.platform.common.PageResponse;
 import com.enterprise.platform.company.Company;
 import com.enterprise.platform.company.CompanyRepository;
 import com.enterprise.platform.company.Department;
@@ -15,6 +16,9 @@ import com.enterprise.platform.user.UserRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.TypedQuery;
+import jakarta.persistence.criteria.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -22,6 +26,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -39,6 +44,7 @@ public class HiringService {
     private final UserRepository userRepository;
     private final OnboardingService onboardingService;
     private final AuditService auditService;
+    private final EntityManager entityManager;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     // =========================================================================
@@ -141,10 +147,14 @@ public class HiringService {
         job.setSalaryRange(request.getSalaryRange());
         job.setApplicationFormSchema(serializeFormFields(request.getApplicationFormFields()));
         if (request.getPipelineStages() != null) {
+            validatePipelineStages(request.getPipelineStages());
             job.setPipelineStages(serializePipelineStages(request.getPipelineStages()));
         }
 
         JobOpening saved = jobOpeningRepository.save(job);
+        if (request.getPipelineStages() != null) {
+            reconcileApplicationsWithPipeline(saved);
+        }
         auditService.log(companyId, actor.getId(), actor.getEmail(), "JOB_UPDATED", "JOB_OPENING",
                 saved.getId().toString(), "Updated job: " + saved.getTitle(), null);
         return toJobResponse(saved);
@@ -175,8 +185,10 @@ public class HiringService {
         JobOpening job = jobOpeningRepository.findByIdAndCompanyId(jobId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Job opening not found"));
 
+        validatePipelineStages(request.getPipelineStages());
         job.setPipelineStages(serializePipelineStages(request.getPipelineStages()));
         JobOpening saved = jobOpeningRepository.save(job);
+        reconcileApplicationsWithPipeline(saved);
 
         auditService.log(companyId, actor.getId(), actor.getEmail(), "JOB_PIPELINE_UPDATED", "JOB_OPENING",
                 saved.getId().toString(), "Updated selection pipeline (" + request.getPipelineStages().size() + " stages)", null);
@@ -200,18 +212,287 @@ public class HiringService {
         Map<UUID, List<Interview>> interviewsByApp = interviewRepository.findAllByCompanyIdOrderByScheduledAtAsc(companyId)
                 .stream()
                 .collect(Collectors.groupingBy(i -> i.getApplication().getId()));
-        Map<UUID, OfferStatus> offerStatusByApp = offerLetterRepository.findAllByCompanyIdOrderBySentAtDesc(companyId)
+        Map<UUID, OfferLetter> offerByApp = offerLetterRepository.findAllByCompanyIdOrderBySentAtDesc(companyId)
                 .stream()
-                .collect(Collectors.toMap(o -> o.getApplication().getId(), OfferLetter::getStatus, (a, b) -> a));
+                .collect(Collectors.toMap(o -> o.getApplication().getId(), o -> o, (a, b) -> a));
 
         return apps.stream()
                 .map(a -> toApplicationResponse(
                         a,
                         candidateProfileRepository.findByUserId(a.getCandidate().getId()).orElse(null),
                         interviewsByApp.getOrDefault(a.getId(), List.of()),
-                        offerStatusByApp.get(a.getId())
+                        offerByApp.get(a.getId())
                 ))
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<ApplicationResponse> searchCompanyApplications(
+            ApplicationFilterCriteria criteria,
+            int page,
+            int size
+    ) {
+        UUID companyId = TenantContext.requireCompanyId();
+        int safePage = Math.max(0, page);
+        int safeSize = Math.min(Math.max(1, size), 100);
+
+        CriteriaBuilder cb = entityManager.getCriteriaBuilder();
+
+        // Count query
+        CriteriaQuery<Long> countQuery = cb.createQuery(Long.class);
+        Root<JobApplication> countRoot = countQuery.from(JobApplication.class);
+        List<Predicate> countPredicates = buildApplicationFilterPredicates(cb, countQuery, countRoot, companyId, criteria);
+        countQuery.select(cb.count(countRoot)).where(countPredicates.toArray(new Predicate[0]));
+        long totalElements = entityManager.createQuery(countQuery).getSingleResult();
+
+        if (totalElements == 0) {
+            return PageResponse.<ApplicationResponse>builder()
+                    .content(List.of())
+                    .page(safePage)
+                    .size(safeSize)
+                    .totalElements(0)
+                    .totalPages(0)
+                    .last(true)
+                    .build();
+        }
+
+        // Data query
+        CriteriaQuery<JobApplication> dataQuery = cb.createQuery(JobApplication.class);
+        Root<JobApplication> dataRoot = dataQuery.from(JobApplication.class);
+        List<Predicate> dataPredicates = buildApplicationFilterPredicates(cb, dataQuery, dataRoot, companyId, criteria);
+        dataQuery.select(dataRoot)
+                .where(dataPredicates.toArray(new Predicate[0]))
+                .orderBy(cb.desc(dataRoot.get("appliedAt")));
+
+        TypedQuery<JobApplication> typedQuery = entityManager.createQuery(dataQuery);
+        typedQuery.setFirstResult(safePage * safeSize);
+        typedQuery.setMaxResults(safeSize);
+        List<JobApplication> pageApps = typedQuery.getResultList();
+
+        // Batch-load interviews, offers, and profiles for the page
+        Map<UUID, List<Interview>> interviewsByApp = interviewRepository.findAllByCompanyIdOrderByScheduledAtAsc(companyId)
+                .stream()
+                .collect(Collectors.groupingBy(i -> i.getApplication().getId()));
+        Map<UUID, OfferLetter> offerByApp = offerLetterRepository.findAllByCompanyIdOrderBySentAtDesc(companyId)
+                .stream()
+                .collect(Collectors.toMap(o -> o.getApplication().getId(), o -> o, (a, b) -> a));
+
+        List<ApplicationResponse> content = pageApps.stream()
+                .map(a -> toApplicationResponse(
+                        a,
+                        candidateProfileRepository.findByUserId(a.getCandidate().getId()).orElse(null),
+                        interviewsByApp.getOrDefault(a.getId(), List.of()),
+                        offerByApp.get(a.getId())
+                ))
+                .toList();
+
+        int totalPages = (int) Math.ceil((double) totalElements / safeSize);
+        return PageResponse.<ApplicationResponse>builder()
+                .content(content)
+                .page(safePage)
+                .size(safeSize)
+                .totalElements(totalElements)
+                .totalPages(totalPages)
+                .last(safePage + 1 >= totalPages)
+                .build();
+    }
+
+    private List<Predicate> buildApplicationFilterPredicates(
+            CriteriaBuilder cb,
+            CriteriaQuery<?> query,
+            Root<JobApplication> app,
+            UUID companyId,
+            ApplicationFilterCriteria c
+    ) {
+        List<Predicate> predicates = new ArrayList<>();
+        predicates.add(cb.equal(app.get("company").get("id"), companyId));
+
+        if (c == null) {
+            return predicates;
+        }
+
+        Path<User> candidate = app.get("candidate");
+        Path<JobOpening> job = app.get("job");
+
+        // Search query across candidate, job, IDs, and profile text
+        if (c.getSearch() != null && !c.getSearch().isBlank()) {
+            String raw = c.getSearch().trim().toLowerCase(Locale.ROOT);
+            String cleanId = raw.startsWith("can-") || raw.startsWith("job-") ? raw.substring(4) : raw;
+
+            Subquery<UUID> searchProfileSub = query.subquery(UUID.class);
+            Root<CandidateProfile> sp = searchProfileSub.from(CandidateProfile.class);
+            searchProfileSub.select(sp.get("user").get("id")).where(
+                    cb.or(
+                            cb.like(cb.lower(cb.coalesce(sp.get("skills"), "")), "%" + raw + "%"),
+                            cb.like(cb.lower(cb.coalesce(sp.get("primarySkills"), "")), "%" + raw + "%"),
+                            cb.like(cb.lower(cb.coalesce(sp.get("headline"), "")), "%" + raw + "%"),
+                            cb.like(cb.lower(cb.coalesce(sp.get("currentDesignation"), "")), "%" + raw + "%"),
+                            cb.like(cb.lower(cb.coalesce(sp.get("preferredRole"), "")), "%" + raw + "%"),
+                            cb.like(cb.lower(cb.coalesce(sp.get("currentCompany"), "")), "%" + raw + "%")
+                    )
+            );
+
+            predicates.add(cb.or(
+                    cb.like(cb.lower(candidate.get("fullName")), "%" + raw + "%"),
+                    cb.like(cb.lower(candidate.get("email")), "%" + raw + "%"),
+                    cb.like(cb.lower(job.get("title")), "%" + raw + "%"),
+                    cb.like(cb.lower(app.get("id").as(String.class)), "%" + cleanId + "%"),
+                    cb.like(cb.lower(job.get("id").as(String.class)), "%" + cleanId + "%"),
+                    candidate.get("id").in(searchProfileSub)
+            ));
+        }
+
+        // Application-level filters
+        if (c.getJobId() != null) {
+            predicates.add(cb.equal(job.get("id"), c.getJobId()));
+        }
+        if (c.getJobCode() != null && !c.getJobCode().isBlank()) {
+            String jc = c.getJobCode().trim().toLowerCase(Locale.ROOT);
+            String cleanJc = jc.startsWith("job-") ? jc.substring(4) : jc;
+            predicates.add(cb.like(cb.lower(job.get("id").as(String.class)), "%" + cleanJc + "%"));
+        }
+        if (c.getJobTitle() != null && !c.getJobTitle().isBlank()) {
+            predicates.add(cb.like(cb.lower(job.get("title")), "%" + c.getJobTitle().trim().toLowerCase(Locale.ROOT) + "%"));
+        }
+        if (c.getStages() != null && !c.getStages().isEmpty()) {
+            predicates.add(app.get("stage").in(c.getStages()));
+        }
+        if (c.getPipelineStageKey() != null && !c.getPipelineStageKey().isBlank()) {
+            predicates.add(cb.equal(app.get("currentStageKey"), c.getPipelineStageKey().trim()));
+        }
+        if (c.getAppliedFrom() != null) {
+            predicates.add(cb.greaterThanOrEqualTo(app.get("appliedAt"), c.getAppliedFrom().atStartOfDay(ZoneOffset.UTC).toInstant()));
+        }
+        if (c.getAppliedTo() != null) {
+            predicates.add(cb.lessThan(app.get("appliedAt"), c.getAppliedTo().plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant()));
+        }
+        if (c.getCustomFieldsJson() != null && !c.getCustomFieldsJson().isBlank()) {
+            Map<String, String> customFilters = deserializeFormResponses(c.getCustomFieldsJson());
+            for (Map.Entry<String, String> entry : customFilters.entrySet()) {
+                String fk = entry.getKey();
+                String fv = entry.getValue();
+                if (fk != null && !fk.isBlank() && fv != null && !fv.isBlank()) {
+                    String keyPattern = "%\"" + fk.trim().toLowerCase(Locale.ROOT) + "\":%";
+                    String valPattern = "%" + fv.trim().toLowerCase(Locale.ROOT) + "%";
+                    predicates.add(cb.and(
+                            cb.like(cb.lower(cb.coalesce(app.get("formResponses"), "")), keyPattern),
+                            cb.like(cb.lower(cb.coalesce(app.get("formResponses"), "")), valPattern)
+                    ));
+                }
+            }
+        }
+
+        // CandidateProfile-level filters (only apply subquery if at least one profile filter is present)
+        Subquery<UUID> profileSub = query.subquery(UUID.class);
+        Root<CandidateProfile> p = profileSub.from(CandidateProfile.class);
+        List<Predicate> pPreds = new ArrayList<>();
+
+        if (c.getDesignations() != null && !c.getDesignations().isEmpty()) {
+            List<Predicate> desigOr = new ArrayList<>();
+            for (String d : c.getDesignations()) {
+                if (d != null && !d.isBlank()) {
+                    String dl = "%" + d.trim().toLowerCase(Locale.ROOT) + "%";
+                    desigOr.add(cb.like(cb.lower(cb.coalesce(p.get("currentDesignation"), "")), dl));
+                    desigOr.add(cb.like(cb.lower(cb.coalesce(p.get("headline"), "")), dl));
+                }
+            }
+            if (!desigOr.isEmpty()) {
+                pPreds.add(cb.or(desigOr.toArray(new Predicate[0])));
+            }
+        }
+        if (c.getPreferredRole() != null && !c.getPreferredRole().isBlank()) {
+            pPreds.add(cb.like(cb.lower(cb.coalesce(p.get("preferredRole"), "")),
+                    "%" + c.getPreferredRole().trim().toLowerCase(Locale.ROOT) + "%"));
+        }
+        if (c.getCurrentCompany() != null && !c.getCurrentCompany().isBlank()) {
+            pPreds.add(cb.like(cb.lower(cb.coalesce(p.get("currentCompany"), "")),
+                    "%" + c.getCurrentCompany().trim().toLowerCase(Locale.ROOT) + "%"));
+        }
+        if (c.getMinExperience() != null) {
+            pPreds.add(cb.greaterThanOrEqualTo(p.get("experienceYears"), c.getMinExperience()));
+        }
+        if (c.getMaxExperience() != null) {
+            pPreds.add(cb.lessThanOrEqualTo(p.get("experienceYears"), c.getMaxExperience()));
+        }
+        if (c.getMinRelevantExperience() != null) {
+            pPreds.add(cb.greaterThanOrEqualTo(p.get("relevantExperienceYears"), c.getMinRelevantExperience()));
+        }
+        if (c.getMaxRelevantExperience() != null) {
+            pPreds.add(cb.lessThanOrEqualTo(p.get("relevantExperienceYears"), c.getMaxRelevantExperience()));
+        }
+        if (c.getEmploymentTypePreference() != null) {
+            pPreds.add(cb.equal(p.get("employmentTypePreference"), c.getEmploymentTypePreference()));
+        }
+        if (c.getMinCurrentCtc() != null) {
+            pPreds.add(cb.greaterThanOrEqualTo(p.get("currentCtc"), c.getMinCurrentCtc()));
+        }
+        if (c.getMaxCurrentCtc() != null) {
+            pPreds.add(cb.lessThanOrEqualTo(p.get("currentCtc"), c.getMaxCurrentCtc()));
+        }
+        if (c.getMinExpectedCtc() != null) {
+            pPreds.add(cb.greaterThanOrEqualTo(p.get("expectedCtc"), c.getMinExpectedCtc()));
+        }
+        if (c.getMaxExpectedCtc() != null) {
+            pPreds.add(cb.lessThanOrEqualTo(p.get("expectedCtc"), c.getMaxExpectedCtc()));
+        }
+        if (c.getCtcNegotiable() != null) {
+            pPreds.add(cb.equal(p.get("ctcNegotiable"), c.getCtcNegotiable()));
+        }
+        if (c.getNoticePeriods() != null && !c.getNoticePeriods().isEmpty()) {
+            List<Predicate> npOr = new ArrayList<>();
+            for (String np : c.getNoticePeriods()) {
+                if (np != null && !np.isBlank()) {
+                    npOr.add(cb.equal(cb.upper(cb.coalesce(p.get("noticePeriod"), "")), np.trim().toUpperCase(Locale.ROOT)));
+                }
+            }
+            if (!npOr.isEmpty()) {
+                pPreds.add(cb.or(npOr.toArray(new Predicate[0])));
+            }
+        }
+        if (c.getEarliestJoiningBefore() != null) {
+            pPreds.add(cb.lessThanOrEqualTo(p.get("earliestJoiningDate"), c.getEarliestJoiningBefore()));
+        }
+        if (c.getServingNoticePeriod() != null) {
+            pPreds.add(cb.equal(p.get("servingNoticePeriod"), c.getServingNoticePeriod()));
+        }
+        if (c.getSkills() != null && !c.getSkills().isEmpty()) {
+            for (String sk : c.getSkills()) {
+                if (sk != null && !sk.isBlank()) {
+                    String skl = "%" + sk.trim().toLowerCase(Locale.ROOT) + "%";
+                    pPreds.add(cb.or(
+                            cb.like(cb.lower(cb.coalesce(p.get("skills"), "")), skl),
+                            cb.like(cb.lower(cb.coalesce(p.get("primarySkills"), "")), skl)
+                    ));
+                }
+            }
+        }
+        if (c.getPrimarySkills() != null && !c.getPrimarySkills().isEmpty()) {
+            for (String psk : c.getPrimarySkills()) {
+                if (psk != null && !psk.isBlank()) {
+                    pPreds.add(cb.like(cb.lower(cb.coalesce(p.get("primarySkills"), "")),
+                            "%" + psk.trim().toLowerCase(Locale.ROOT) + "%"));
+                }
+            }
+        }
+        if (c.getEducationalQualification() != null && !c.getEducationalQualification().isBlank()) {
+            pPreds.add(cb.like(cb.lower(cb.coalesce(p.get("educationalQualification"), "")),
+                    "%" + c.getEducationalQualification().trim().toLowerCase(Locale.ROOT) + "%"));
+        }
+        if (c.getSpecialization() != null && !c.getSpecialization().isBlank()) {
+            pPreds.add(cb.like(cb.lower(cb.coalesce(p.get("specialization"), "")),
+                    "%" + c.getSpecialization().trim().toLowerCase(Locale.ROOT) + "%"));
+        }
+        if (c.getCertifications() != null && !c.getCertifications().isBlank()) {
+            pPreds.add(cb.like(cb.lower(cb.coalesce(p.get("certifications"), "")),
+                    "%" + c.getCertifications().trim().toLowerCase(Locale.ROOT) + "%"));
+        }
+
+        if (!pPreds.isEmpty()) {
+            profileSub.select(p.get("user").get("id")).where(pPreds.toArray(new Predicate[0]));
+            predicates.add(candidate.get("id").in(profileSub));
+        }
+
+        return predicates;
     }
 
     @Transactional(readOnly = true)
@@ -232,26 +513,213 @@ public class HiringService {
         JobApplication app = applicationRepository.findByIdAndCompanyId(applicationId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Application not found"));
 
-        if (request.getStageKey() != null && !request.getStageKey().isBlank()) {
-            // Flexible pipeline transition: allow moving between configured stages (except out of HIRED)
-            if (app.getStage() == ApplicationStage.HIRED && request.getStage() != ApplicationStage.HIRED) {
+        String requestedKey = request.getStageKey() != null ? request.getStageKey().trim() : null;
+        boolean sameStageUpdate = request.getStage() == app.getStage()
+                && (requestedKey == null || requestedKey.isBlank() || requestedKey.equals(app.getCurrentStageKey()));
+
+        if (!sameStageUpdate) {
+            if (app.getStage() == ApplicationStage.HIRED) {
                 throw ApiException.badRequest("Cannot change stage of an already HIRED candidate");
             }
-            app.setCurrentStageKey(request.getStageKey().trim());
-        } else {
-            validateStageTransition(app.getStage(), request.getStage());
-            app.setCurrentStageKey(request.getStage().name().toLowerCase(Locale.ROOT));
+            if (app.getStage() == ApplicationStage.REJECTED) {
+                throw ApiException.badRequest("Cannot change stage of an already REJECTED candidate");
+            }
+
+            if (request.getStage() == ApplicationStage.REJECTED) {
+                app.setStage(ApplicationStage.REJECTED);
+                app.setCurrentStageKey("rejected");
+            } else {
+                List<PipelineStageConfig> stages = deserializePipelineStages(app.getJob().getPipelineStages());
+                int currentIdx = resolveStageIndex(stages, app.getCurrentStageKey(), app.getStage());
+                int targetIdx = (requestedKey != null && !requestedKey.isBlank())
+                        ? findStageIndexByKey(stages, requestedKey)
+                        : findFirstStageIndexByMappedStage(stages, request.getStage());
+
+                if (targetIdx == -1) {
+                    throw ApiException.badRequest("Target stage does not exist in this job's configured selection pipeline");
+                }
+                if (currentIdx == -1) {
+                    throw ApiException.badRequest("Current application stage could not be resolved in the pipeline");
+                }
+
+                if (targetIdx < currentIdx) {
+                    throw ApiException.badRequest("Cannot move candidate backwards in the selection pipeline");
+                }
+                if (targetIdx > currentIdx + 1) {
+                    PipelineStageConfig nextStage = stages.get(currentIdx + 1);
+                    throw ApiException.badRequest(
+                            "Cannot skip mandatory pipeline stages. Next stage is '" + nextStage.getLabel() + "'."
+                    );
+                }
+
+                if (targetIdx == currentIdx + 1) {
+                    PipelineStageConfig currentStage = stages.get(currentIdx);
+                    PipelineStageConfig targetStage = stages.get(targetIdx);
+                    validateStageCompletionRequirements(app, currentStage);
+                    validateTargetStagePrerequisites(app, targetStage);
+                    app.setCurrentStageKey(targetStage.getKey());
+                    app.setStage(targetStage.getMappedStage());
+                }
+            }
         }
 
-        app.setStage(request.getStage());
         if (request.getHrNotes() != null) {
             app.setHrNotes(request.getHrNotes());
         }
         JobApplication saved = applicationRepository.save(app);
 
         auditService.log(companyId, actor.getId(), actor.getEmail(), "APPLICATION_STAGE_UPDATED",
-                "JOB_APPLICATION", saved.getId().toString(), "Stage set to " + request.getStage().name(), null);
+                "JOB_APPLICATION", saved.getId().toString(),
+                "Stage set to " + saved.getStage().name() + " (" + saved.getCurrentStageKey() + ")", null);
         return toApplicationResponse(saved);
+    }
+
+    private void validatePipelineStages(List<PipelineStageConfig> stages) {
+        if (stages == null || stages.size() < 2) {
+            throw ApiException.badRequest("Selection pipeline must contain at least 2 stages");
+        }
+        Set<String> keys = new HashSet<>();
+        for (PipelineStageConfig st : stages) {
+            if (st.getKey() == null || st.getKey().isBlank()) {
+                throw ApiException.badRequest("Each pipeline stage must have a non-empty key");
+            }
+            if (st.getLabel() == null || st.getLabel().isBlank()) {
+                throw ApiException.badRequest("Each pipeline stage must have a non-empty label");
+            }
+            if (st.getMappedStage() == null) {
+                throw ApiException.badRequest("Each pipeline stage must have a mapped stage");
+            }
+            if (!keys.add(st.getKey().trim())) {
+                throw ApiException.badRequest("Duplicate pipeline stage key: " + st.getKey());
+            }
+        }
+    }
+
+    private void reconcileApplicationsWithPipeline(JobOpening job) {
+        List<PipelineStageConfig> stages = deserializePipelineStages(job.getPipelineStages());
+        if (stages.isEmpty()) return;
+
+        List<JobApplication> apps = applicationRepository.findAllByJobId(job.getId());
+        for (JobApplication app : apps) {
+            if (app.getStage() == ApplicationStage.REJECTED || app.getStage() == ApplicationStage.HIRED) {
+                continue;
+            }
+            int byKey = app.getCurrentStageKey() != null ? findStageIndexByKey(stages, app.getCurrentStageKey()) : -1;
+            if (byKey >= 0) {
+                PipelineStageConfig matched = stages.get(byKey);
+                if (app.getStage() != matched.getMappedStage()) {
+                    app.setStage(matched.getMappedStage());
+                    applicationRepository.save(app);
+                }
+            } else {
+                int byMapped = findFirstStageIndexByMappedStage(stages, app.getStage());
+                PipelineStageConfig fallback = byMapped >= 0 ? stages.get(byMapped) : stages.get(0);
+                app.setCurrentStageKey(fallback.getKey());
+                app.setStage(fallback.getMappedStage());
+                applicationRepository.save(app);
+            }
+        }
+    }
+
+    private int resolveStageIndex(List<PipelineStageConfig> stages, String currentStageKey, ApplicationStage stage) {
+        if (currentStageKey != null && !currentStageKey.isBlank()) {
+            int byKey = findStageIndexByKey(stages, currentStageKey);
+            if (byKey != -1) return byKey;
+        }
+        return findFirstStageIndexByMappedStage(stages, stage);
+    }
+
+    private int findStageIndexByKey(List<PipelineStageConfig> stages, String key) {
+        for (int i = 0; i < stages.size(); i++) {
+            if (stages.get(i).getKey().equals(key)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private int findFirstStageIndexByMappedStage(List<PipelineStageConfig> stages, ApplicationStage mappedStage) {
+        for (int i = 0; i < stages.size(); i++) {
+            if (stages.get(i).getMappedStage() == mappedStage) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private void validateStageCompletionRequirements(JobApplication app, PipelineStageConfig currentStage) {
+        if (currentStage.getMappedStage() == ApplicationStage.INTERVIEW) {
+            List<Interview> allInterviews = interviewRepository.findAllByApplicationIdOrderByScheduledAtAsc(app.getId());
+            List<Interview> stageInterviews = allInterviews.stream()
+                    .filter(i -> i.getStageKey() == null || i.getStageKey().equals(currentStage.getKey()))
+                    .toList();
+
+            boolean hasCompletedPassed = stageInterviews.stream().anyMatch(i ->
+                    i.getStatus() == InterviewStatus.COMPLETED
+                            && i.getFeedback() != null
+                            && !i.getFeedback().isBlank()
+                            && i.getOutcome() != InterviewOutcome.FAILED
+            );
+
+            if (!hasCompletedPassed) {
+                boolean hasFailed = stageInterviews.stream().anyMatch(i ->
+                        i.getStatus() == InterviewStatus.COMPLETED && i.getOutcome() == InterviewOutcome.FAILED
+                );
+                if (hasFailed) {
+                    throw ApiException.badRequest(
+                            "Candidate did not pass the interview evaluation for '" + currentStage.getLabel() + "' and cannot advance."
+                    );
+                }
+                boolean hasPending = stageInterviews.stream().anyMatch(i ->
+                        i.getStatus() == InterviewStatus.SCHEDULED
+                                || i.getStatus() == InterviewStatus.IN_PROGRESS
+                                || i.getStatus() == InterviewStatus.RESCHEDULED
+                );
+                if (hasPending) {
+                    throw ApiException.badRequest(
+                            "Interview for '" + currentStage.getLabel() + "' must be marked as Completed with a Passed evaluation before advancing."
+                    );
+                }
+                boolean hasNoShow = stageInterviews.stream().anyMatch(i -> i.getStatus() == InterviewStatus.NO_SHOW);
+                if (hasNoShow) {
+                    throw ApiException.badRequest(
+                            "Candidate was marked No Show for '" + currentStage.getLabel() + "'. Reschedule and complete an interview with Passed evaluation before advancing."
+                    );
+                }
+                boolean hasCancelled = stageInterviews.stream().anyMatch(i -> i.getStatus() == InterviewStatus.CANCELLED);
+                if (hasCancelled) {
+                    throw ApiException.badRequest(
+                            "Cancelled interviews do not satisfy '" + currentStage.getLabel() + "'. Schedule and complete an interview with Passed evaluation before advancing."
+                    );
+                }
+                boolean hasCompletedMissingEval = stageInterviews.stream().anyMatch(i -> i.getStatus() == InterviewStatus.COMPLETED);
+                if (hasCompletedMissingEval) {
+                    throw ApiException.badRequest(
+                            "Interview for '" + currentStage.getLabel() + "' is Completed but missing evaluation feedback or Passed outcome."
+                    );
+                }
+                throw ApiException.badRequest(
+                        "An interview must be scheduled, completed, and evaluated for '" + currentStage.getLabel() + "' before advancing."
+                );
+            }
+        }
+    }
+
+    private void validateTargetStagePrerequisites(JobApplication app, PipelineStageConfig targetStage) {
+        if (targetStage.getMappedStage() == ApplicationStage.OFFERED) {
+            if (offerLetterRepository.findByApplicationId(app.getId()).isEmpty()) {
+                throw ApiException.badRequest(
+                        "Cannot move candidate to Offered without generating and publishing an offer letter first."
+                );
+            }
+        } else if (targetStage.getMappedStage() == ApplicationStage.HIRED) {
+            OfferLetter offer = offerLetterRepository.findByApplicationId(app.getId()).orElse(null);
+            if (offer == null || offer.getStatus() != OfferStatus.ACCEPTED) {
+                throw ApiException.badRequest(
+                        "Candidate can only be marked as Hired after accepting a published offer letter."
+                );
+            }
+        }
     }
 
     @Transactional
@@ -263,26 +731,6 @@ public class HiringService {
         applicationRepository.delete(app);
         auditService.log(companyId, actor.getId(), actor.getEmail(), "APPLICATION_DELETED",
                 "JOB_APPLICATION", applicationId.toString(), "Deleted application for: " + candidateName, null);
-    }
-
-    private void validateStageTransition(ApplicationStage current, ApplicationStage target) {
-        if (current == target) {
-            return;
-        }
-        boolean valid = switch (current) {
-            case APPLIED -> target == ApplicationStage.SCREENING || target == ApplicationStage.REJECTED;
-            case SCREENING -> target == ApplicationStage.INTERVIEW || target == ApplicationStage.REJECTED;
-            case INTERVIEW -> target == ApplicationStage.SELECTED || target == ApplicationStage.REJECTED;
-            case SELECTED -> target == ApplicationStage.OFFERED || target == ApplicationStage.REJECTED;
-            case OFFERED -> target == ApplicationStage.HIRED || target == ApplicationStage.REJECTED;
-            case HIRED, REJECTED -> false;
-        };
-        if (!valid) {
-            throw ApiException.badRequest(
-                    "Invalid stage transition from " + current + " to " + target
-                            + ". Follow the selection workflow: APPLIED -> SCREENING -> INTERVIEW -> SELECTED -> OFFERED -> HIRED."
-            );
-        }
     }
 
     @Transactional(readOnly = true)
@@ -313,14 +761,32 @@ public class HiringService {
             );
         }
 
+        String stageKey = (request.getStageKey() != null && !request.getStageKey().isBlank())
+                ? request.getStageKey().trim()
+                : app.getCurrentStageKey();
+        if (stageKey == null || stageKey.isBlank()) {
+            List<PipelineStageConfig> stages = deserializePipelineStages(app.getJob().getPipelineStages());
+            int idx = findFirstStageIndexByMappedStage(stages, ApplicationStage.INTERVIEW);
+            stageKey = idx >= 0 ? stages.get(idx).getKey() : "interview";
+        }
+
+        String finalStageKey = stageKey;
         String normalizedTitle = request.getTitle().trim();
         boolean duplicateActive = interviewRepository.findAllByApplicationIdOrderByScheduledAtAsc(app.getId()).stream()
-                .anyMatch(existing ->
-                        (existing.getStatus() == InterviewStatus.SCHEDULED || existing.getStatus() == InterviewStatus.RESCHEDULED)
-                                && existing.getTitle().equalsIgnoreCase(normalizedTitle)
-                                && existing.getScheduledAt().equals(request.getScheduledAt()));
+                .anyMatch(existing -> {
+                    boolean active = existing.getStatus() == InterviewStatus.SCHEDULED
+                            || existing.getStatus() == InterviewStatus.IN_PROGRESS
+                            || existing.getStatus() == InterviewStatus.RESCHEDULED;
+                    if (!active) return false;
+                    boolean sameStage = existing.getStageKey() != null && existing.getStageKey().equals(finalStageKey);
+                    boolean sameSlot = existing.getTitle().equalsIgnoreCase(normalizedTitle)
+                            && existing.getScheduledAt().equals(request.getScheduledAt());
+                    return sameStage || sameSlot;
+                });
         if (duplicateActive) {
-            throw ApiException.conflict("An identical active interview is already scheduled for this candidate");
+            throw ApiException.conflict(
+                    "An active interview is already scheduled for this candidate and stage. Reschedule or complete the existing interview first."
+            );
         }
 
         User scheduler = userRepository.findById(actor.getId())
@@ -345,6 +811,7 @@ public class HiringService {
                 .interviewerEmail(request.getInterviewerEmail())
                 .instructions(request.getInstructions())
                 .status(InterviewStatus.SCHEDULED)
+                .stageKey(stageKey)
                 .build());
 
         auditService.log(companyId, actor.getId(), actor.getEmail(), "INTERVIEW_SCHEDULED",
@@ -363,8 +830,10 @@ public class HiringService {
         Interview interview = interviewRepository.findByIdAndCompanyId(interviewId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Interview not found"));
 
-        if (interview.getStatus() == InterviewStatus.COMPLETED || interview.getStatus() == InterviewStatus.CANCELLED) {
-            throw ApiException.badRequest("Only scheduled or rescheduled interviews can be rescheduled");
+        if (interview.getStatus() == InterviewStatus.COMPLETED
+                || interview.getStatus() == InterviewStatus.CANCELLED
+                || interview.getStatus() == InterviewStatus.NO_SHOW) {
+            throw ApiException.badRequest("Only scheduled, in-progress, or rescheduled interviews can be rescheduled");
         }
 
         interview.setScheduledAt(request.getScheduledAt());
@@ -438,13 +907,24 @@ public class HiringService {
         Interview interview = interviewRepository.findByIdAndCompanyId(interviewId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Interview not found"));
 
+        if (request.getStatus() == InterviewStatus.COMPLETED) {
+            if (request.getFeedback() == null || request.getFeedback().isBlank()) {
+                throw ApiException.badRequest("Evaluation feedback is required when marking an interview as completed");
+            }
+            interview.setOutcome(request.getOutcome() != null ? request.getOutcome() : InterviewOutcome.PASSED);
+        } else {
+            interview.setOutcome(null);
+        }
+
         interview.setStatus(request.getStatus());
         interview.setFeedback(request.getFeedback());
         interview.setRating(request.getRating());
         Interview saved = interviewRepository.save(interview);
 
         auditService.log(companyId, actor.getId(), actor.getEmail(), "INTERVIEW_FEEDBACK_RECORDED",
-                "INTERVIEW", saved.getId().toString(), "Status: " + request.getStatus().name(), null);
+                "INTERVIEW", saved.getId().toString(),
+                "Status: " + request.getStatus().name() + (saved.getOutcome() != null ? ", Outcome: " + saved.getOutcome().name() : ""),
+                null);
 
         return toInterviewResponse(saved);
     }
@@ -486,7 +966,10 @@ public class HiringService {
                 .sentAt(Instant.now())
                 .build());
 
+        List<PipelineStageConfig> stages = deserializePipelineStages(app.getJob().getPipelineStages());
+        int offeredIdx = findFirstStageIndexByMappedStage(stages, ApplicationStage.OFFERED);
         app.setStage(ApplicationStage.OFFERED);
+        app.setCurrentStageKey(offeredIdx >= 0 ? stages.get(offeredIdx).getKey() : "offered");
         applicationRepository.save(app);
 
         auditService.log(companyId, actor.getId(), actor.getEmail(), "OFFER_SENT",
@@ -536,7 +1019,23 @@ public class HiringService {
         profile.setHeadline(request.getHeadline());
         profile.setSummary(request.getSummary());
         profile.setSkills(request.getSkills());
+        profile.setPrimarySkills(request.getPrimarySkills());
         profile.setExperienceYears(request.getExperienceYears());
+        profile.setRelevantExperienceYears(request.getRelevantExperienceYears());
+        profile.setCurrentDesignation(request.getCurrentDesignation());
+        profile.setPreferredRole(request.getPreferredRole());
+        profile.setCurrentCompany(request.getCurrentCompany());
+        profile.setEmploymentTypePreference(request.getEmploymentTypePreference());
+        profile.setCurrentCtc(request.getCurrentCtc());
+        profile.setExpectedCtc(request.getExpectedCtc());
+        profile.setCtcNegotiable(request.getCtcNegotiable());
+        profile.setNoticePeriod(request.getNoticePeriod());
+        profile.setNoticePeriodDays(request.getNoticePeriodDays());
+        profile.setEarliestJoiningDate(request.getEarliestJoiningDate());
+        profile.setServingNoticePeriod(request.getServingNoticePeriod());
+        profile.setEducationalQualification(request.getEducationalQualification());
+        profile.setSpecialization(request.getSpecialization());
+        profile.setCertifications(request.getCertifications());
         profile.setLocation(request.getLocation());
         if (request.getResumeFilename() != null && profile.getResumeData() == null) {
             profile.setResumeFilename(request.getResumeFilename());
@@ -671,11 +1170,15 @@ public class HiringService {
             }
         }
 
+        List<PipelineStageConfig> pipelineStages = deserializePipelineStages(job.getPipelineStages());
+        PipelineStageConfig firstStage = pipelineStages.get(0);
+
         JobApplication app = applicationRepository.save(JobApplication.builder()
                 .company(job.getCompany())
                 .job(job)
                 .candidate(candidate)
-                .stage(ApplicationStage.APPLIED)
+                .stage(firstStage.getMappedStage())
+                .currentStageKey(firstStage.getKey())
                 .coverLetter(request != null ? request.getCoverLetter() : null)
                 .resumeSnapshotUrl(profile != null ? profile.getResumeUrl() : null)
                 .resumeSnapshotFilename(profile != null ? profile.getResumeFilename() : null)
@@ -711,10 +1214,57 @@ public class HiringService {
                 .toList();
     }
 
+    @Transactional(readOnly = true)
+    public ResumeFilePayload downloadCandidateOfferLetter(UUID offerId, UserPrincipal principal) {
+        OfferLetter offer = offerLetterRepository.findById(offerId)
+                .orElseThrow(() -> ApiException.notFound("Offer letter not found"));
+
+        if (!offer.getApplication().getCandidate().getId().equals(principal.getId())) {
+            throw ApiException.forbidden("You can only download your own offer letters");
+        }
+
+        StringBuilder sb = new StringBuilder();
+        sb.append(offer.getCompany().getName()).append("\n");
+        sb.append("============================================================\n");
+        sb.append("OFFER OF EMPLOYMENT\n\n");
+        sb.append("Candidate: ").append(offer.getApplication().getCandidate().getFullName()).append("\n");
+        sb.append("Email: ").append(offer.getApplication().getCandidate().getEmail()).append("\n");
+        sb.append("Position: ").append(offer.getPositionTitle()).append("\n");
+        sb.append("Compensation: ").append(offer.getSalaryOffered()).append("\n");
+        sb.append("Start Date: ").append(offer.getStartDate()).append("\n");
+        sb.append("Status: ").append(offer.getStatus().name()).append("\n");
+        sb.append("Issued At: ").append(offer.getSentAt()).append("\n");
+        if (offer.getRespondedAt() != null) {
+            sb.append("Responded At: ").append(offer.getRespondedAt()).append("\n");
+        }
+        if (offer.getRejectionReason() != null && !offer.getRejectionReason().isBlank()) {
+            sb.append("Rejection Reason: ").append(offer.getRejectionReason()).append("\n");
+        }
+        sb.append("------------------------------------------------------------\n\n");
+        if (offer.getTerms() != null && !offer.getTerms().isBlank()) {
+            sb.append(offer.getTerms()).append("\n");
+        }
+
+        String safeTitle = offer.getPositionTitle().replaceAll("[^a-zA-Z0-9_-]+", "_");
+        String filename = "Offer_Letter_" + safeTitle + ".txt";
+        return new ResumeFilePayload(
+                sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                filename,
+                "text/plain; charset=UTF-8"
+        );
+    }
+
     @Transactional
-    public OfferResponse respondToOffer(UUID offerId, OfferStatus decision, UserPrincipal principal) {
-        if (decision != OfferStatus.ACCEPTED && decision != OfferStatus.DECLINED) {
-            throw ApiException.badRequest("Offer decision must be ACCEPTED or DECLINED");
+    public OfferResponse respondToOffer(
+            UUID offerId,
+            OfferStatus decision,
+            String rejectionReason,
+            UserPrincipal principal
+    ) {
+        if (decision != OfferStatus.ACCEPTED
+                && decision != OfferStatus.DECLINED
+                && decision != OfferStatus.REJECTED) {
+            throw ApiException.badRequest("Offer decision must be ACCEPTED or REJECTED");
         }
 
         OfferLetter offer = offerLetterRepository.findById(offerId)
@@ -727,19 +1277,36 @@ public class HiringService {
             throw ApiException.badRequest("Offer letter has already been responded to");
         }
 
-        offer.setStatus(decision);
+        boolean isRejected = decision == OfferStatus.DECLINED || decision == OfferStatus.REJECTED;
+        if (isRejected && (rejectionReason == null || rejectionReason.isBlank())) {
+            throw ApiException.badRequest("Please provide a rejection reason before submitting");
+        }
+
+        OfferStatus finalStatus = isRejected ? OfferStatus.REJECTED : OfferStatus.ACCEPTED;
+        offer.setStatus(finalStatus);
         offer.setRespondedAt(Instant.now());
+        if (isRejected) {
+            offer.setRejectionReason(rejectionReason.trim());
+        }
         OfferLetter saved = offerLetterRepository.save(offer);
 
         JobApplication app = offer.getApplication();
-        app.setStage(decision == OfferStatus.ACCEPTED ? ApplicationStage.HIRED : ApplicationStage.REJECTED);
+        if (finalStatus == OfferStatus.ACCEPTED) {
+            List<PipelineStageConfig> stages = deserializePipelineStages(app.getJob().getPipelineStages());
+            int hiredIdx = findFirstStageIndexByMappedStage(stages, ApplicationStage.HIRED);
+            app.setStage(ApplicationStage.HIRED);
+            app.setCurrentStageKey(hiredIdx >= 0 ? stages.get(hiredIdx).getKey() : "hired");
+        } else {
+            app.setStage(ApplicationStage.REJECTED);
+            app.setCurrentStageKey("rejected");
+        }
         applicationRepository.save(app);
 
         auditService.log(offer.getCompany().getId(), principal.getId(), principal.getEmail(),
-                "OFFER_" + decision.name(), "OFFER_LETTER", saved.getId().toString(),
-                "Candidate responded to offer: " + decision.name(), null);
+                "OFFER_" + finalStatus.name(), "OFFER_LETTER", saved.getId().toString(),
+                "Candidate responded to offer: " + finalStatus.name(), null);
 
-        if (decision == OfferStatus.ACCEPTED) {
+        if (finalStatus == OfferStatus.ACCEPTED) {
             onboardingService.triggerOnboardingForAcceptedOffer(
                     offer.getCompany(),
                     app.getCandidate(),
@@ -802,7 +1369,23 @@ public class HiringService {
                 .headline(p != null ? p.getHeadline() : null)
                 .summary(p != null ? p.getSummary() : null)
                 .skills(p != null ? p.getSkills() : null)
+                .primarySkills(p != null ? p.getPrimarySkills() : null)
                 .experienceYears(p != null ? p.getExperienceYears() : null)
+                .relevantExperienceYears(p != null ? p.getRelevantExperienceYears() : null)
+                .currentDesignation(p != null ? p.getCurrentDesignation() : null)
+                .preferredRole(p != null ? p.getPreferredRole() : null)
+                .currentCompany(p != null ? p.getCurrentCompany() : null)
+                .employmentTypePreference(p != null ? p.getEmploymentTypePreference() : null)
+                .currentCtc(p != null ? p.getCurrentCtc() : null)
+                .expectedCtc(p != null ? p.getExpectedCtc() : null)
+                .ctcNegotiable(p != null ? p.getCtcNegotiable() : null)
+                .noticePeriod(p != null ? p.getNoticePeriod() : null)
+                .noticePeriodDays(p != null ? p.getNoticePeriodDays() : null)
+                .earliestJoiningDate(p != null ? p.getEarliestJoiningDate() : null)
+                .servingNoticePeriod(p != null ? p.getServingNoticePeriod() : null)
+                .educationalQualification(p != null ? p.getEducationalQualification() : null)
+                .specialization(p != null ? p.getSpecialization() : null)
+                .certifications(p != null ? p.getCertifications() : null)
                 .location(p != null ? p.getLocation() : null)
                 .resumeFilename(p != null ? p.getResumeFilename() : null)
                 .resumeUrl(p != null ? p.getResumeUrl() : null)
@@ -817,17 +1400,15 @@ public class HiringService {
     private ApplicationResponse toApplicationResponse(JobApplication a) {
         CandidateProfile profile = candidateProfileRepository.findByUserId(a.getCandidate().getId()).orElse(null);
         List<Interview> interviews = interviewRepository.findAllByApplicationIdOrderByScheduledAtAsc(a.getId());
-        OfferStatus offerStatus = offerLetterRepository.findByApplicationId(a.getId())
-                .map(OfferLetter::getStatus)
-                .orElse(null);
-        return toApplicationResponse(a, profile, interviews, offerStatus);
+        OfferLetter offer = offerLetterRepository.findByApplicationId(a.getId()).orElse(null);
+        return toApplicationResponse(a, profile, interviews, offer);
     }
 
     private ApplicationResponse toApplicationResponse(
             JobApplication a,
             CandidateProfile profile,
             List<Interview> interviews,
-            OfferStatus offerStatus
+            OfferLetter offer
     ) {
         boolean hasFile = profile != null && profile.getResumeData() != null && profile.getResumeData().length > 0;
         String resumeFilename = profile != null && profile.getResumeFilename() != null
@@ -846,7 +1427,23 @@ public class HiringService {
                 .candidateHeadline(profile != null ? profile.getHeadline() : null)
                 .candidateSummary(profile != null ? profile.getSummary() : null)
                 .candidateSkills(profile != null ? profile.getSkills() : null)
+                .candidatePrimarySkills(profile != null ? profile.getPrimarySkills() : null)
                 .candidateExperienceYears(profile != null ? profile.getExperienceYears() : null)
+                .candidateRelevantExperienceYears(profile != null ? profile.getRelevantExperienceYears() : null)
+                .candidateCurrentDesignation(profile != null ? profile.getCurrentDesignation() : null)
+                .candidatePreferredRole(profile != null ? profile.getPreferredRole() : null)
+                .candidateCurrentCompany(profile != null ? profile.getCurrentCompany() : null)
+                .candidateEmploymentTypePreference(profile != null ? profile.getEmploymentTypePreference() : null)
+                .candidateCurrentCtc(profile != null ? profile.getCurrentCtc() : null)
+                .candidateExpectedCtc(profile != null ? profile.getExpectedCtc() : null)
+                .candidateCtcNegotiable(profile != null ? profile.getCtcNegotiable() : null)
+                .candidateNoticePeriod(profile != null ? profile.getNoticePeriod() : null)
+                .candidateNoticePeriodDays(profile != null ? profile.getNoticePeriodDays() : null)
+                .candidateEarliestJoiningDate(profile != null ? profile.getEarliestJoiningDate() : null)
+                .candidateServingNoticePeriod(profile != null ? profile.getServingNoticePeriod() : null)
+                .candidateEducationalQualification(profile != null ? profile.getEducationalQualification() : null)
+                .candidateSpecialization(profile != null ? profile.getSpecialization() : null)
+                .candidateCertifications(profile != null ? profile.getCertifications() : null)
                 .candidateLocation(profile != null ? profile.getLocation() : null)
                 .candidateLinkedinUrl(profile != null ? profile.getLinkedinUrl() : null)
                 .stage(a.getStage())
@@ -859,7 +1456,8 @@ public class HiringService {
                 .hrNotes(a.getHrNotes())
                 .appliedAt(a.getAppliedAt())
                 .interviews(interviews.stream().map(this::toInterviewResponse).toList())
-                .offerStatus(offerStatus)
+                .offerStatus(offer != null ? offer.getStatus() : null)
+                .offer(offer != null ? toOfferResponse(offer) : null)
                 .formResponses(deserializeFormResponses(a.getFormResponses()))
                 .applicationFormFields(deserializeFormFields(a.getJob().getApplicationFormSchema()))
                 .pipelineStages(deserializePipelineStages(a.getJob().getPipelineStages()))
@@ -952,6 +1550,7 @@ public class HiringService {
                 .candidateName(i.getApplication().getCandidate().getFullName())
                 .candidateEmail(i.getApplication().getCandidate().getEmail())
                 .applicationStage(i.getApplication().getStage())
+                .stageKey(i.getStageKey())
                 .title(i.getTitle())
                 .interviewType(i.getInterviewType())
                 .interviewMode(i.getInterviewMode() != null ? i.getInterviewMode() : "ONLINE")
@@ -965,6 +1564,7 @@ public class HiringService {
                 .status(i.getStatus())
                 .feedback(i.getFeedback())
                 .rating(i.getRating())
+                .outcome(i.getOutcome())
                 .build();
     }
 
@@ -972,6 +1572,10 @@ public class HiringService {
         return OfferResponse.builder()
                 .id(o.getId())
                 .applicationId(o.getApplication().getId())
+                .companyId(o.getCompany().getId())
+                .jobId(o.getApplication().getJob().getId())
+                .jobTitle(o.getApplication().getJob().getTitle())
+                .candidateId(o.getApplication().getCandidate().getId())
                 .companyName(o.getCompany().getName())
                 .candidateName(o.getApplication().getCandidate().getFullName())
                 .candidateEmail(o.getApplication().getCandidate().getEmail())
@@ -982,6 +1586,7 @@ public class HiringService {
                 .status(o.getStatus())
                 .sentAt(o.getSentAt())
                 .respondedAt(o.getRespondedAt())
+                .rejectionReason(o.getRejectionReason())
                 .build();
     }
 }

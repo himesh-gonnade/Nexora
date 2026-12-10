@@ -5,8 +5,9 @@ export type EmploymentType = 'FULL_TIME' | 'PART_TIME' | 'CONTRACT' | 'INTERNSHI
 export type ApplicationStage = 'APPLIED' | 'SCREENING' | 'INTERVIEW' | 'SELECTED' | 'OFFERED' | 'HIRED' | 'REJECTED';
 export type InterviewType = 'SCREENING' | 'TECHNICAL' | 'HR' | 'FINAL';
 export type InterviewMode = 'ONLINE' | 'OFFLINE';
-export type InterviewStatus = 'SCHEDULED' | 'RESCHEDULED' | 'COMPLETED' | 'CANCELLED';
-export type OfferStatus = 'PENDING' | 'ACCEPTED' | 'DECLINED';
+export type InterviewStatus = 'SCHEDULED' | 'IN_PROGRESS' | 'RESCHEDULED' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW';
+export type InterviewOutcome = 'PASSED' | 'FAILED';
+export type OfferStatus = 'PENDING' | 'ACCEPTED' | 'DECLINED' | 'REJECTED';
 export type OnboardingTaskStatus = 'PENDING' | 'IN_PROGRESS' | 'COMPLETED';
 
 export interface Company {
@@ -160,6 +161,50 @@ export interface JobOpening {
   pipelineStages?: PipelineStageConfig[];
 }
 
+export interface PageResponse<T> {
+  content: T[];
+  page: number;
+  size: number;
+  totalElements: number;
+  totalPages: number;
+  last: boolean;
+}
+
+export interface ApplicationFilterParams {
+  page?: number;
+  size?: number;
+  search?: string;
+  designations?: string[];
+  preferredRole?: string;
+  currentCompany?: string;
+  minExperience?: number;
+  maxExperience?: number;
+  minRelevantExperience?: number;
+  maxRelevantExperience?: number;
+  employmentTypePreference?: EmploymentType;
+  minCurrentCtc?: number;
+  maxCurrentCtc?: number;
+  minExpectedCtc?: number;
+  maxExpectedCtc?: number;
+  ctcNegotiable?: boolean;
+  noticePeriods?: string[];
+  earliestJoiningBefore?: string;
+  servingNoticePeriod?: boolean;
+  skills?: string[];
+  primarySkills?: string[];
+  educationalQualification?: string;
+  specialization?: string;
+  certifications?: string;
+  jobId?: string;
+  jobCode?: string;
+  jobTitle?: string;
+  stages?: ApplicationStage[];
+  pipelineStageKey?: string;
+  appliedFrom?: string;
+  appliedTo?: string;
+  customFields?: Record<string, string>;
+}
+
 export interface CandidateProfile {
   userId: string;
   fullName: string;
@@ -168,7 +213,23 @@ export interface CandidateProfile {
   headline?: string;
   summary?: string;
   skills?: string;
+  primarySkills?: string;
   experienceYears?: number;
+  relevantExperienceYears?: number;
+  currentDesignation?: string;
+  preferredRole?: string;
+  currentCompany?: string;
+  employmentTypePreference?: EmploymentType;
+  currentCtc?: number;
+  expectedCtc?: number;
+  ctcNegotiable?: boolean;
+  noticePeriod?: string;
+  noticePeriodDays?: number;
+  earliestJoiningDate?: string;
+  servingNoticePeriod?: boolean;
+  educationalQualification?: string;
+  specialization?: string;
+  certifications?: string;
   location?: string;
   resumeFilename?: string;
   resumeUrl?: string;
@@ -192,7 +253,23 @@ export interface JobApplication {
   candidateHeadline?: string;
   candidateSummary?: string;
   candidateSkills?: string;
+  candidatePrimarySkills?: string;
   candidateExperienceYears?: number;
+  candidateRelevantExperienceYears?: number;
+  candidateCurrentDesignation?: string;
+  candidatePreferredRole?: string;
+  candidateCurrentCompany?: string;
+  candidateEmploymentTypePreference?: EmploymentType;
+  candidateCurrentCtc?: number;
+  candidateExpectedCtc?: number;
+  candidateCtcNegotiable?: boolean;
+  candidateNoticePeriod?: string;
+  candidateNoticePeriodDays?: number;
+  candidateEarliestJoiningDate?: string;
+  candidateServingNoticePeriod?: boolean;
+  candidateEducationalQualification?: string;
+  candidateSpecialization?: string;
+  candidateCertifications?: string;
   candidateLocation?: string;
   candidateLinkedinUrl?: string;
   stage: ApplicationStage;
@@ -206,6 +283,7 @@ export interface JobApplication {
   appliedAt: string;
   interviews?: Interview[];
   offerStatus?: OfferStatus;
+  offer?: OfferLetter;
   formResponses?: Record<string, string>;
   applicationFormFields?: ApplicationFormField[];
   pipelineStages?: PipelineStageConfig[];
@@ -220,6 +298,7 @@ export interface Interview {
   candidateName: string;
   candidateEmail?: string;
   applicationStage?: ApplicationStage;
+  stageKey?: string;
   title: string;
   interviewType: InterviewType;
   interviewMode?: InterviewMode;
@@ -233,11 +312,16 @@ export interface Interview {
   status: InterviewStatus;
   feedback?: string;
   rating?: number;
+  outcome?: InterviewOutcome;
 }
 
 export interface OfferLetter {
   id: string;
   applicationId: string;
+  companyId?: string;
+  jobId?: string;
+  jobTitle?: string;
+  candidateId?: string;
   companyName: string;
   candidateName: string;
   candidateEmail: string;
@@ -248,6 +332,7 @@ export interface OfferLetter {
   status: OfferStatus;
   sentAt: string;
   respondedAt?: string;
+  rejectionReason?: string;
 }
 
 export interface OnboardingTask {

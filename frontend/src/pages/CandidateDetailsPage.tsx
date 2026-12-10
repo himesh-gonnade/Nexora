@@ -16,7 +16,6 @@ import {
   MessageSquare,
   Phone,
   Star,
-  User,
   X,
   XCircle,
   AlertCircle,
@@ -41,6 +40,7 @@ import type {
   ApplicationStage,
   CompanyModule,
   InterviewMode,
+  InterviewOutcome,
   InterviewStatus,
   InterviewType,
   JobApplication,
@@ -91,6 +91,7 @@ export const CandidateDetailsPage: React.FC = () => {
   // Interview feedback inline form
   const [feedbackInterviewId, setFeedbackInterviewId] = useState<string | null>(null);
   const [fbStatus, setFbStatus] = useState<InterviewStatus>('COMPLETED');
+  const [fbOutcome, setFbOutcome] = useState<InterviewOutcome>('PASSED');
   const [fbRating, setFbRating] = useState<number>(4);
   const [fbText, setFbText] = useState('');
   const [showDeleteModal, setShowDeleteModal] = useState(false);
@@ -122,6 +123,27 @@ export const CandidateDetailsPage: React.FC = () => {
     currentStageIndex >= 0 && currentStageIndex + 1 < pipelineStages.length
       ? pipelineStages[currentStageIndex + 1]
       : null;
+
+  const currentStageInterviewStatus = useMemo(() => {
+    if (!app || app.stage !== 'INTERVIEW') return null;
+    const stageKey = currentStageConfig?.key;
+    const stageInterviews = (app.interviews || []).filter(
+      (iv) => !iv.stageKey || !stageKey || iv.stageKey === stageKey
+    );
+    const hasPassed = stageInterviews.some(
+      (iv) => iv.status === 'COMPLETED' && Boolean(iv.feedback?.trim()) && iv.outcome !== 'FAILED'
+    );
+    if (hasPassed) return { eligible: true, label: 'Interview Completed & Passed — Eligible to Advance', tone: 'emerald' as const };
+    const hasFailed = stageInterviews.some((iv) => iv.status === 'COMPLETED' && iv.outcome === 'FAILED');
+    if (hasFailed) return { eligible: false, label: 'Interview Failed — Candidate cannot advance without passing a new interview', tone: 'red' as const };
+    const active = stageInterviews.find((iv) => iv.status === 'SCHEDULED' || iv.status === 'IN_PROGRESS' || iv.status === 'RESCHEDULED');
+    if (active) return { eligible: false, label: `Interview ${active.status.replace(/_/g, ' ')} — Mark as Completed with Passed evaluation to advance`, tone: 'amber' as const };
+    const noShow = stageInterviews.some((iv) => iv.status === 'NO_SHOW');
+    if (noShow) return { eligible: false, label: 'Candidate marked No Show — Reschedule & complete an interview to advance', tone: 'red' as const };
+    const cancelled = stageInterviews.some((iv) => iv.status === 'CANCELLED');
+    if (cancelled) return { eligible: false, label: 'Interview Cancelled — Schedule & complete a new interview to advance', tone: 'red' as const };
+    return { eligible: false, label: 'Interview Required — Schedule an interview for this stage to proceed', tone: 'indigo' as const };
+  }, [app, currentStageConfig]);
 
   const handleSavePipeline = async () => {
     if (!app) return;
@@ -210,12 +232,25 @@ export const CandidateDetailsPage: React.FC = () => {
     if (!app) return;
     setBusy(true);
     try {
-      await platformApi.updateApplicationStage(app.id, nextStage, currentNotes, stageKey);
+      const updated = await platformApi.updateApplicationStage(app.id, nextStage, currentNotes, stageKey);
       setNotesDirty(false);
-      setToast({ type: 'success', text: `${app.candidateName} moved to ${stageKey ? stageKey.replace(/_/g, ' ') : nextStage}` });
+      const stageLabel =
+        updated.pipelineStages?.find((s) => s.key === updated.currentStageKey)?.label ||
+        (stageKey ? stageKey.replace(/_/g, ' ') : nextStage);
+      if (nextStage === 'INTERVIEW') {
+        setIntTitle(stageLabel);
+        setShowInterviewForm(true);
+        setToast({
+          type: 'success',
+          text: `${app.candidateName} moved to ${stageLabel}. Please schedule the interview below.`,
+        });
+      } else {
+        setToast({ type: 'success', text: `${app.candidateName} moved to ${stageLabel}` });
+      }
       await loadApplication();
-    } catch {
-      setToast({ type: 'error', text: `Unable to move candidate to ${nextStage}` });
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setToast({ type: 'error', text: msg || `Unable to move candidate to ${nextStage}` });
     } finally {
       setBusy(false);
     }
@@ -298,6 +333,7 @@ export const CandidateDetailsPage: React.FC = () => {
         meetingLink: intMode === 'ONLINE' ? intMeetingLink || undefined : undefined,
         location: intMode === 'OFFLINE' ? intLocation || undefined : undefined,
         instructions: intInstructions || undefined,
+        stageKey: currentStageConfig?.key,
       });
       setShowInterviewForm(false);
       setIntInterviewer('');
@@ -307,8 +343,12 @@ export const CandidateDetailsPage: React.FC = () => {
       setIntInstructions('');
       setToast({ type: 'success', text: `Interview scheduled for ${app.candidateName}` });
       await loadApplication();
-    } catch {
-      setToast({ type: 'error', text: 'Failed to schedule interview. Ensure candidate is in an active stage and not duplicated.' });
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setToast({
+        type: 'error',
+        text: msg || 'Failed to schedule interview. Ensure candidate is in an active stage and not duplicated.',
+      });
     } finally {
       setBusy(false);
     }
@@ -318,13 +358,20 @@ export const CandidateDetailsPage: React.FC = () => {
     e.preventDefault();
     setBusy(true);
     try {
-      await platformApi.recordInterviewFeedback(interviewId, fbStatus, fbText, fbRating);
+      await platformApi.recordInterviewFeedback(
+        interviewId,
+        fbStatus,
+        fbText,
+        fbRating,
+        fbStatus === 'COMPLETED' ? fbOutcome : undefined
+      );
       setFeedbackInterviewId(null);
       setFbText('');
       setToast({ type: 'success', text: 'Interview feedback recorded' });
       await loadApplication();
-    } catch {
-      setToast({ type: 'error', text: 'Failed to record interview feedback' });
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setToast({ type: 'error', text: msg || 'Failed to record interview feedback' });
     } finally {
       setBusy(false);
     }
@@ -545,49 +592,151 @@ export const CandidateDetailsPage: React.FC = () => {
               )}
             </div>
 
-            {/* Candidate Contact & Profile Details */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm bg-slate-50 p-4 rounded-xl border border-slate-100">
-              <div className="flex items-center gap-2 text-slate-700">
-                <Mail className="h-4 w-4 text-slate-400 shrink-0" />
-                <span className="truncate">{app.candidateEmail}</span>
+            {/* Full Candidate Profile */}
+            <div className="space-y-4">
+              <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Full Candidate Profile
               </div>
-              <div className="flex items-center gap-2 text-slate-700">
-                <Phone className="h-4 w-4 text-slate-400 shrink-0" />
-                <span>{app.candidatePhone || 'Not provided'}</span>
-              </div>
-              <div className="flex items-center gap-2 text-slate-700">
-                <MapPin className="h-4 w-4 text-slate-400 shrink-0" />
-                <span>{app.candidateLocation || 'Location not specified'}</span>
-              </div>
-              <div className="flex items-center gap-2 text-slate-700">
-                <User className="h-4 w-4 text-slate-400 shrink-0" />
-                <span>
-                  {app.candidateExperienceYears !== undefined && app.candidateExperienceYears !== null
-                    ? `${app.candidateExperienceYears} years experience`
-                    : 'Experience not specified'}
-                </span>
-              </div>
-              {app.candidateLinkedinUrl && (
-                <div className="sm:col-span-2 flex items-center gap-2">
-                  <ExternalLink className="h-4 w-4 text-brand-600 shrink-0" />
-                  <a
-                    href={app.candidateLinkedinUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-brand-600 hover:underline truncate text-xs font-medium"
-                  >
-                    {app.candidateLinkedinUrl}
-                  </a>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+                {/* Contact & Basic Info */}
+                <div className="bg-slate-50 p-4 rounded-xl border border-slate-100 space-y-2.5">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                    Contact & Location
+                  </div>
+                  <div className="flex items-center gap-2 text-slate-700">
+                    <Mail className="h-4 w-4 text-slate-400 shrink-0" />
+                    <span className="truncate">{app.candidateEmail}</span>
+                  </div>
+                  <div className="flex items-center gap-2 text-slate-700">
+                    <Phone className="h-4 w-4 text-slate-400 shrink-0" />
+                    <span>{app.candidatePhone || 'Not provided'}</span>
+                  </div>
+                  <div className="flex items-center gap-2 text-slate-700">
+                    <MapPin className="h-4 w-4 text-slate-400 shrink-0" />
+                    <span>{app.candidateLocation || 'Location not specified'}</span>
+                  </div>
+                  {app.candidateLinkedinUrl && (
+                    <div className="flex items-center gap-2">
+                      <ExternalLink className="h-4 w-4 text-brand-600 shrink-0" />
+                      <a
+                        href={app.candidateLinkedinUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-brand-600 hover:underline truncate text-xs font-medium"
+                      >
+                        {app.candidateLinkedinUrl}
+                      </a>
+                    </div>
+                  )}
                 </div>
-              )}
+
+                {/* Professional Information */}
+                <div className="bg-slate-50 p-4 rounded-xl border border-slate-100 space-y-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                    Professional Information
+                  </div>
+                  <div className="text-slate-700">
+                    <span className="text-xs font-semibold text-slate-500">Current Role: </span>
+                    {app.candidateCurrentDesignation || 'Not specified'}
+                    {app.candidateCurrentCompany ? ` at ${app.candidateCurrentCompany}` : ''}
+                  </div>
+                  <div className="text-slate-700">
+                    <span className="text-xs font-semibold text-slate-500">Preferred Role: </span>
+                    {app.candidatePreferredRole || 'Not specified'}
+                  </div>
+                  <div className="text-slate-700">
+                    <span className="text-xs font-semibold text-slate-500">Experience: </span>
+                    {app.candidateExperienceYears !== undefined && app.candidateExperienceYears !== null
+                      ? `${app.candidateExperienceYears} yrs total`
+                      : 'Total not specified'}
+                    {app.candidateRelevantExperienceYears !== undefined &&
+                    app.candidateRelevantExperienceYears !== null
+                      ? ` · ${app.candidateRelevantExperienceYears} yrs relevant`
+                      : ''}
+                  </div>
+                  <div className="text-slate-700">
+                    <span className="text-xs font-semibold text-slate-500">Employment Preference: </span>
+                    {app.candidateEmploymentTypePreference
+                      ? app.candidateEmploymentTypePreference.replace(/_/g, ' ')
+                      : 'Not specified'}
+                  </div>
+                </div>
+
+                {/* Compensation & Availability */}
+                <div className="bg-slate-50 p-4 rounded-xl border border-slate-100 space-y-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                    Salary & Availability
+                  </div>
+                  <div className="text-slate-700">
+                    <span className="text-xs font-semibold text-slate-500">Current CTC: </span>
+                    {app.candidateCurrentCtc !== undefined && app.candidateCurrentCtc !== null
+                      ? app.candidateCurrentCtc
+                      : 'Not specified'}
+                    {' · '}
+                    <span className="text-xs font-semibold text-slate-500">Expected CTC: </span>
+                    {app.candidateExpectedCtc !== undefined && app.candidateExpectedCtc !== null
+                      ? app.candidateExpectedCtc
+                      : 'Not specified'}
+                    {app.candidateCtcNegotiable !== undefined &&
+                      app.candidateCtcNegotiable !== null &&
+                      ` (${app.candidateCtcNegotiable ? 'Negotiable' : 'Non-negotiable'})`}
+                  </div>
+                  <div className="text-slate-700">
+                    <span className="text-xs font-semibold text-slate-500">Notice Period: </span>
+                    {app.candidateNoticePeriod
+                      ? app.candidateNoticePeriod.replace(/_/g, ' ')
+                      : 'Not specified'}
+                    {app.candidateServingNoticePeriod ? ' (Currently Serving)' : ''}
+                  </div>
+                  <div className="text-slate-700">
+                    <span className="text-xs font-semibold text-slate-500">Earliest Joining Date: </span>
+                    {app.candidateEarliestJoiningDate || 'Not specified'}
+                  </div>
+                </div>
+
+                {/* Education & Certifications */}
+                <div className="bg-slate-50 p-4 rounded-xl border border-slate-100 space-y-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                    Education & Certifications
+                  </div>
+                  <div className="text-slate-700">
+                    <span className="text-xs font-semibold text-slate-500">Qualification: </span>
+                    {app.candidateEducationalQualification || 'Not specified'}
+                    {app.candidateSpecialization ? ` (${app.candidateSpecialization})` : ''}
+                  </div>
+                  <div className="text-slate-700">
+                    <span className="text-xs font-semibold text-slate-500">Certifications: </span>
+                    {app.candidateCertifications || 'None listed'}
+                  </div>
+                </div>
+              </div>
             </div>
 
             {/* Skills & Summary */}
-            {(app.candidateSkills || app.candidateSummary) && (
+            {(app.candidatePrimarySkills || app.candidateSkills || app.candidateSummary) && (
               <div className="space-y-3">
+                {app.candidatePrimarySkills && (
+                  <div>
+                    <div className="text-xs font-semibold text-slate-500 uppercase mb-1.5">Primary Skills</div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {app.candidatePrimarySkills
+                        .split(',')
+                        .map((s) => s.trim())
+                        .filter(Boolean)
+                        .map((skill, idx) => (
+                          <span
+                            key={`p-${skill}-${idx}`}
+                            className="px-2.5 py-0.5 rounded-full bg-brand-50 text-brand-700 border border-brand-100 text-xs font-medium"
+                          >
+                            {skill}
+                          </span>
+                        ))}
+                    </div>
+                  </div>
+                )}
                 {app.candidateSkills && (
                   <div>
-                    <div className="text-xs font-semibold text-slate-500 uppercase mb-1.5">Skills</div>
+                    <div className="text-xs font-semibold text-slate-500 uppercase mb-1.5">Technical Skills</div>
                     <div className="flex flex-wrap gap-1.5">
                       {app.candidateSkills
                         .split(',')
@@ -752,8 +901,25 @@ export const CandidateDetailsPage: React.FC = () => {
                   Next Step in Selection Workflow
                 </div>
 
+                {currentStageInterviewStatus && (
+                  <div
+                    className={`text-xs px-3 py-2 rounded-lg border font-medium ${
+                      currentStageInterviewStatus.tone === 'emerald'
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        : currentStageInterviewStatus.tone === 'red'
+                          ? 'bg-red-50 text-red-800 border-red-200'
+                          : currentStageInterviewStatus.tone === 'amber'
+                            ? 'bg-amber-50 text-amber-800 border-amber-200'
+                            : 'bg-indigo-50 text-indigo-800 border-indigo-200'
+                    }`}
+                  >
+                    {currentStageInterviewStatus.label}
+                  </div>
+                )}
+
                 <div className="flex flex-wrap gap-2">
                   {nextStageConfig &&
+                    nextStageConfig.mappedStage !== 'OFFERED' &&
                     app.stage !== 'OFFERED' &&
                     app.stage !== 'HIRED' &&
                     app.stage !== 'REJECTED' && (
@@ -791,14 +957,12 @@ export const CandidateDetailsPage: React.FC = () => {
                       type="button"
                       onClick={() =>
                         navigate(
-                          `/dashboard/hr?tab=hiring.offers&offerAppId=${encodeURIComponent(
-                            app.id
-                          )}&offerTitle=${encodeURIComponent(app.jobTitle)}`
+                          `/dashboard/hr/offers/new?applicationId=${encodeURIComponent(app.id)}`
                         )
                       }
                       className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700"
                     >
-                      <Award className="h-3.5 w-3.5" /> Prepare & Send Offer Letter
+                      <Award className="h-3.5 w-3.5" /> Generate Offer Letter
                     </button>
                   )}
 
@@ -821,13 +985,22 @@ export const CandidateDetailsPage: React.FC = () => {
 
                   {app.stage === 'HIRED' && (
                     <div className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-2 rounded-lg font-medium">
-                      Candidate accepted the offer and was hired. Onboarding has been initiated.
+                      Candidate accepted the offer{app.offer?.respondedAt ? ` on ${formatDisplayDate(app.offer.respondedAt)}` : ''} and was hired. Onboarding has been initiated.
                     </div>
                   )}
 
                   {app.stage === 'REJECTED' && (
-                    <div className="text-xs text-red-700 bg-red-50 border border-red-200 px-3 py-2 rounded-lg">
-                      Application rejected.
+                    <div className="text-xs text-red-700 bg-red-50 border border-red-200 px-3 py-2 rounded-lg space-y-1">
+                      <div className="font-semibold">
+                        {app.offer && (app.offer.status === 'REJECTED' || app.offer.status === 'DECLINED')
+                          ? `Candidate rejected the offer${app.offer.respondedAt ? ` on ${formatDisplayDate(app.offer.respondedAt)}` : ''}.`
+                          : 'Application rejected.'}
+                      </div>
+                      {app.offer?.rejectionReason && (
+                        <div>
+                          <span className="font-semibold">Offer Rejection Reason:</span> {app.offer.rejectionReason}
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -962,6 +1135,17 @@ export const CandidateDetailsPage: React.FC = () => {
                             <Star className="h-3 w-3 fill-amber-400 text-amber-400" /> {iv.rating}/5
                           </span>
                         )}
+                        {iv.outcome && (
+                          <span
+                            className={`px-2 py-0.5 rounded-full border text-xs font-semibold ${
+                              iv.outcome === 'PASSED'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : 'bg-red-50 text-red-700 border-red-200'
+                            }`}
+                          >
+                            {iv.outcome}
+                          </span>
+                        )}
                         <span
                           className={`px-2 py-0.5 rounded-full border text-xs font-semibold ${INTERVIEW_STATUS_STYLES[iv.status]}`}
                         >
@@ -987,7 +1171,8 @@ export const CandidateDetailsPage: React.FC = () => {
                         type="button"
                         onClick={() => {
                           setFeedbackInterviewId(iv.id);
-                          setFbStatus(iv.status === 'SCHEDULED' ? 'COMPLETED' : iv.status);
+                          setFbStatus(iv.status === 'SCHEDULED' || iv.status === 'RESCHEDULED' ? 'COMPLETED' : iv.status);
+                          setFbOutcome(iv.outcome || 'PASSED');
                           setFbRating(iv.rating || 4);
                           setFbText(iv.feedback || '');
                         }}
@@ -1006,8 +1191,20 @@ export const CandidateDetailsPage: React.FC = () => {
                             className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white"
                           >
                             <option value="COMPLETED">Completed</option>
+                            <option value="IN_PROGRESS">In Progress</option>
+                            <option value="NO_SHOW">No Show</option>
                             <option value="CANCELLED">Cancelled</option>
                           </select>
+                          {fbStatus === 'COMPLETED' && (
+                            <select
+                              value={fbOutcome}
+                              onChange={(e) => setFbOutcome(e.target.value as InterviewOutcome)}
+                              className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white"
+                            >
+                              <option value="PASSED">Outcome: Passed (Eligible to Advance)</option>
+                              <option value="FAILED">Outcome: Failed (Do Not Advance)</option>
+                            </select>
+                          )}
                           <select
                             value={fbRating}
                             onChange={(e) => setFbRating(Number(e.target.value))}

@@ -1,6 +1,7 @@
 package com.enterprise.platform.hiring;
 
 import com.enterprise.platform.common.ApiResponse;
+import com.enterprise.platform.common.PageResponse;
 import com.enterprise.platform.hiring.dto.HiringDtos.*;
 import com.enterprise.platform.modulemanagement.RequiresModule;
 import com.enterprise.platform.security.UserPrincipal;
@@ -16,6 +17,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -108,6 +110,78 @@ public class HiringController {
     @Operation(summary = "List candidate applications for the active company")
     public ResponseEntity<ApiResponse<List<ApplicationResponse>>> listApplications() {
         return ResponseEntity.ok(ApiResponse.ok(hiringService.listCompanyApplications()));
+    }
+
+    @GetMapping("/applications/search")
+    @PreAuthorize("hasAuthority('hiring.applications.view')")
+    @Operation(summary = "Search and filter candidate applications with pagination for the active company")
+    public ResponseEntity<ApiResponse<PageResponse<ApplicationResponse>>> searchApplications(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) List<String> designations,
+            @RequestParam(required = false) String preferredRole,
+            @RequestParam(required = false) String currentCompany,
+            @RequestParam(required = false) Integer minExperience,
+            @RequestParam(required = false) Integer maxExperience,
+            @RequestParam(required = false) Integer minRelevantExperience,
+            @RequestParam(required = false) Integer maxRelevantExperience,
+            @RequestParam(required = false) EmploymentType employmentTypePreference,
+            @RequestParam(required = false) Double minCurrentCtc,
+            @RequestParam(required = false) Double maxCurrentCtc,
+            @RequestParam(required = false) Double minExpectedCtc,
+            @RequestParam(required = false) Double maxExpectedCtc,
+            @RequestParam(required = false) Boolean ctcNegotiable,
+            @RequestParam(required = false) List<String> noticePeriods,
+            @RequestParam(required = false) LocalDate earliestJoiningBefore,
+            @RequestParam(required = false) Boolean servingNoticePeriod,
+            @RequestParam(required = false) List<String> skills,
+            @RequestParam(required = false) List<String> primarySkills,
+            @RequestParam(required = false) String educationalQualification,
+            @RequestParam(required = false) String specialization,
+            @RequestParam(required = false) String certifications,
+            @RequestParam(required = false) UUID jobId,
+            @RequestParam(required = false) String jobCode,
+            @RequestParam(required = false) String jobTitle,
+            @RequestParam(required = false) List<ApplicationStage> stages,
+            @RequestParam(required = false) String pipelineStageKey,
+            @RequestParam(required = false) LocalDate appliedFrom,
+            @RequestParam(required = false) LocalDate appliedTo,
+            @RequestParam(required = false) String customFieldsJson
+    ) {
+        ApplicationFilterCriteria criteria = ApplicationFilterCriteria.builder()
+                .search(search)
+                .designations(designations)
+                .preferredRole(preferredRole)
+                .currentCompany(currentCompany)
+                .minExperience(minExperience)
+                .maxExperience(maxExperience)
+                .minRelevantExperience(minRelevantExperience)
+                .maxRelevantExperience(maxRelevantExperience)
+                .employmentTypePreference(employmentTypePreference)
+                .minCurrentCtc(minCurrentCtc)
+                .maxCurrentCtc(maxCurrentCtc)
+                .minExpectedCtc(minExpectedCtc)
+                .maxExpectedCtc(maxExpectedCtc)
+                .ctcNegotiable(ctcNegotiable)
+                .noticePeriods(noticePeriods)
+                .earliestJoiningBefore(earliestJoiningBefore)
+                .servingNoticePeriod(servingNoticePeriod)
+                .skills(skills)
+                .primarySkills(primarySkills)
+                .educationalQualification(educationalQualification)
+                .specialization(specialization)
+                .certifications(certifications)
+                .jobId(jobId)
+                .jobCode(jobCode)
+                .jobTitle(jobTitle)
+                .stages(stages)
+                .pipelineStageKey(pipelineStageKey)
+                .appliedFrom(appliedFrom)
+                .appliedTo(appliedTo)
+                .customFieldsJson(customFieldsJson)
+                .build();
+        return ResponseEntity.ok(ApiResponse.ok(hiringService.searchCompanyApplications(criteria, page, size)));
     }
 
     @GetMapping("/applications/{id}")

@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Briefcase,
@@ -11,10 +11,14 @@ import {
   Trash2,
   ChevronLeft,
   ChevronRight,
+  SlidersHorizontal,
+  X,
 } from 'lucide-react';
+import { AtsFilterPanel, countActiveFilters, type FilterChip } from './AtsFilterPanel';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { platformApi } from '../api/platformApi';
 import type {
+  ApplicationFilterParams,
   ApplicationStage,
   JobApplication,
   JobOpening,
@@ -61,10 +65,28 @@ export const HiringAtsPanel: React.FC<HiringAtsPanelProps> = ({
   const navigate = useNavigate();
   const roleScrollRef = useRef<HTMLDivElement | null>(null);
   const [selectedJobId, setSelectedJobId] = useState<string>('ALL');
-  const [stageFilter, setStageFilter] = useState<ApplicationStage | 'ALL'>('ALL');
+  const [stageFilter, setStageFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [draftFilters, setDraftFilters] = useState<ApplicationFilterParams>({});
+  const [appliedFilters, setAppliedFilters] = useState<ApplicationFilterParams>({});
+  const [page, setPage] = useState(0);
+  const pageSize = 15;
+  const [pagedApps, setPagedApps] = useState<JobApplication[]>(applications);
+  const [totalElements, setTotalElements] = useState(applications.length);
+  const [totalPages, setTotalPages] = useState(1);
+  const [loadingApps, setLoadingApps] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<JobApplication | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery);
+      setPage(0);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
   const scrollRoles = (direction: 'left' | 'right') => {
     if (!roleScrollRef.current) return;
@@ -91,41 +113,294 @@ export const HiringAtsPanel: React.FC<HiringAtsPanelProps> = ({
     }
   };
 
+  const selectedJob = useMemo(
+    () => (selectedJobId === 'ALL' ? null : jobs.find((j) => j.id === selectedJobId) || null),
+    [jobs, selectedJobId]
+  );
+
+  const activeWorkflowTabs = useMemo(() => {
+    if (selectedJob && selectedJob.pipelineStages && selectedJob.pipelineStages.length > 0) {
+      return selectedJob.pipelineStages.map((s) => ({
+        filterKey: s.key,
+        label: s.label,
+        mappedStage: s.mappedStage,
+        isCustomKey: true,
+      }));
+    }
+    return WORKFLOW_STAGES.map((s) => ({
+      filterKey: s.key,
+      label: s.label,
+      mappedStage: s.key,
+      isCustomKey: false,
+    }));
+  }, [selectedJob]);
+
   const applicationsForRole = useMemo(() => {
     if (selectedJobId === 'ALL') return applications;
     return applications.filter((a) => a.jobId === selectedJobId);
   }, [applications, selectedJobId]);
 
   const stageCounts = useMemo(() => {
-    const counts: Record<string, number> = { ALL: applicationsForRole.length };
-    for (const st of [...WORKFLOW_STAGES.map((s) => s.key), 'REJECTED' as ApplicationStage]) {
-      counts[st] = 0;
+    const counts: Record<string, number> = { ALL: applicationsForRole.length, REJECTED: 0 };
+    for (const tab of activeWorkflowTabs) {
+      counts[tab.filterKey] = 0;
     }
     for (const app of applicationsForRole) {
-      counts[app.stage] = (counts[app.stage] || 0) + 1;
+      if (app.stage === 'REJECTED') {
+        counts.REJECTED = (counts.REJECTED || 0) + 1;
+        continue;
+      }
+      if (selectedJob && selectedJob.pipelineStages && selectedJob.pipelineStages.length > 0) {
+        const key =
+          app.currentStageKey && activeWorkflowTabs.some((t) => t.filterKey === app.currentStageKey)
+            ? app.currentStageKey
+            : activeWorkflowTabs.find((t) => t.mappedStage === app.stage)?.filterKey;
+        if (key) {
+          counts[key] = (counts[key] || 0) + 1;
+        }
+      } else {
+        counts[app.stage] = (counts[app.stage] || 0) + 1;
+      }
     }
     return counts;
-  }, [applicationsForRole]);
+  }, [applicationsForRole, activeWorkflowTabs, selectedJob]);
 
-  const filteredApplications = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return applicationsForRole.filter((a) => {
-      if (stageFilter !== 'ALL' && a.stage !== stageFilter) return false;
-      if (!q) return true;
-      const candidateCode = formatCandidateCode(a.id).toLowerCase();
-      const jobCode = formatJobCode(a.jobId).toLowerCase();
-      return (
-        candidateCode.includes(q) ||
-        a.id.toLowerCase().includes(q) ||
-        jobCode.includes(q) ||
-        a.candidateName.toLowerCase().includes(q) ||
-        a.candidateEmail.toLowerCase().includes(q) ||
-        (a.candidateSkills || '').toLowerCase().includes(q) ||
-        (a.candidateHeadline || '').toLowerCase().includes(q) ||
-        a.jobTitle.toLowerCase().includes(q)
-      );
-    });
-  }, [applicationsForRole, stageFilter, searchQuery]);
+  const fetchFilteredApplications = useCallback(async () => {
+    setLoadingApps(true);
+    try {
+      const params: ApplicationFilterParams = {
+        ...appliedFilters,
+        page,
+        size: pageSize,
+        search: debouncedSearch.trim() || undefined,
+      };
+      if (selectedJobId !== 'ALL') {
+        params.jobId = selectedJobId;
+      }
+      if (stageFilter !== 'ALL') {
+        if (stageFilter === 'REJECTED') {
+          params.stages = ['REJECTED'];
+        } else if (selectedJob && selectedJob.pipelineStages && selectedJob.pipelineStages.length > 0) {
+          params.pipelineStageKey = stageFilter;
+        } else {
+          params.stages = [stageFilter as ApplicationStage];
+        }
+      }
+      const res = await platformApi.searchCompanyApplications(params);
+      setPagedApps(res.content);
+      setTotalElements(res.totalElements);
+      setTotalPages(res.totalPages);
+    } catch {
+      onNotify?.('error', 'Failed to filter candidate applications');
+    } finally {
+      setLoadingApps(false);
+    }
+  }, [appliedFilters, page, pageSize, debouncedSearch, selectedJobId, stageFilter, selectedJob, onNotify]);
+
+  useEffect(() => {
+    void fetchFilteredApplications();
+  }, [fetchFilteredApplications, applications]);
+
+  const activeFilterCount = useMemo(() => countActiveFilters(appliedFilters), [appliedFilters]);
+
+  const filterChips: FilterChip[] = useMemo(() => {
+    const chips: FilterChip[] = [];
+    const updateApplied = (patch: Partial<ApplicationFilterParams>) => {
+      const next = { ...appliedFilters, ...patch };
+      setAppliedFilters(next);
+      setDraftFilters(next);
+      setPage(0);
+    };
+
+    appliedFilters.designations?.forEach((d) =>
+      chips.push({
+        key: `desig-${d}`,
+        label: `Role: ${d}`,
+        onRemove: () =>
+          updateApplied({ designations: appliedFilters.designations?.filter((x) => x !== d) }),
+      })
+    );
+    if (appliedFilters.preferredRole) {
+      chips.push({
+        key: 'prefRole',
+        label: `Preferred: ${appliedFilters.preferredRole}`,
+        onRemove: () => updateApplied({ preferredRole: undefined }),
+      });
+    }
+    if (appliedFilters.currentCompany) {
+      chips.push({
+        key: 'currCo',
+        label: `Company: ${appliedFilters.currentCompany}`,
+        onRemove: () => updateApplied({ currentCompany: undefined }),
+      });
+    }
+    if (appliedFilters.minExperience !== undefined || appliedFilters.maxExperience !== undefined) {
+      chips.push({
+        key: 'exp',
+        label: `Exp: ${appliedFilters.minExperience ?? 0}–${appliedFilters.maxExperience ?? '∞'} yrs`,
+        onRemove: () => updateApplied({ minExperience: undefined, maxExperience: undefined }),
+      });
+    }
+    if (
+      appliedFilters.minRelevantExperience !== undefined ||
+      appliedFilters.maxRelevantExperience !== undefined
+    ) {
+      chips.push({
+        key: 'relExp',
+        label: `Rel Exp: ${appliedFilters.minRelevantExperience ?? 0}–${appliedFilters.maxRelevantExperience ?? '∞'} yrs`,
+        onRemove: () =>
+          updateApplied({ minRelevantExperience: undefined, maxRelevantExperience: undefined }),
+      });
+    }
+    if (appliedFilters.employmentTypePreference) {
+      chips.push({
+        key: 'empType',
+        label: `Type: ${appliedFilters.employmentTypePreference}`,
+        onRemove: () => updateApplied({ employmentTypePreference: undefined }),
+      });
+    }
+    if (appliedFilters.minCurrentCtc !== undefined || appliedFilters.maxCurrentCtc !== undefined) {
+      chips.push({
+        key: 'currCtc',
+        label: `Current CTC: ${appliedFilters.minCurrentCtc ?? 0}–${appliedFilters.maxCurrentCtc ?? '∞'}`,
+        onRemove: () => updateApplied({ minCurrentCtc: undefined, maxCurrentCtc: undefined }),
+      });
+    }
+    if (appliedFilters.minExpectedCtc !== undefined || appliedFilters.maxExpectedCtc !== undefined) {
+      chips.push({
+        key: 'expCtc',
+        label: `Expected CTC: ${appliedFilters.minExpectedCtc ?? 0}–${appliedFilters.maxExpectedCtc ?? '∞'}`,
+        onRemove: () => updateApplied({ minExpectedCtc: undefined, maxExpectedCtc: undefined }),
+      });
+    }
+    if (appliedFilters.ctcNegotiable !== undefined) {
+      chips.push({
+        key: 'ctcNeg',
+        label: appliedFilters.ctcNegotiable ? 'CTC: Negotiable' : 'CTC: Non-negotiable',
+        onRemove: () => updateApplied({ ctcNegotiable: undefined }),
+      });
+    }
+    appliedFilters.noticePeriods?.forEach((np) =>
+      chips.push({
+        key: `np-${np}`,
+        label: `Notice: ${np.replace(/_/g, ' ')}`,
+        onRemove: () =>
+          updateApplied({ noticePeriods: appliedFilters.noticePeriods?.filter((x) => x !== np) }),
+      })
+    );
+    if (appliedFilters.earliestJoiningBefore) {
+      chips.push({
+        key: 'joining',
+        label: `Join before: ${appliedFilters.earliestJoiningBefore}`,
+        onRemove: () => updateApplied({ earliestJoiningBefore: undefined }),
+      });
+    }
+    if (appliedFilters.servingNoticePeriod !== undefined) {
+      chips.push({
+        key: 'serving',
+        label: `Serving Notice: ${appliedFilters.servingNoticePeriod ? 'Yes' : 'No'}`,
+        onRemove: () => updateApplied({ servingNoticePeriod: undefined }),
+      });
+    }
+    appliedFilters.skills?.forEach((s) =>
+      chips.push({
+        key: `skill-${s}`,
+        label: `Skill: ${s}`,
+        onRemove: () => updateApplied({ skills: appliedFilters.skills?.filter((x) => x !== s) }),
+      })
+    );
+    appliedFilters.primarySkills?.forEach((s) =>
+      chips.push({
+        key: `pskill-${s}`,
+        label: `Primary: ${s}`,
+        onRemove: () =>
+          updateApplied({ primarySkills: appliedFilters.primarySkills?.filter((x) => x !== s) }),
+      })
+    );
+    if (appliedFilters.educationalQualification) {
+      chips.push({
+        key: 'edu',
+        label: `Edu: ${appliedFilters.educationalQualification}`,
+        onRemove: () => updateApplied({ educationalQualification: undefined }),
+      });
+    }
+    if (appliedFilters.specialization) {
+      chips.push({
+        key: 'spec',
+        label: `Spec: ${appliedFilters.specialization}`,
+        onRemove: () => updateApplied({ specialization: undefined }),
+      });
+    }
+    if (appliedFilters.certifications) {
+      chips.push({
+        key: 'cert',
+        label: `Cert: ${appliedFilters.certifications}`,
+        onRemove: () => updateApplied({ certifications: undefined }),
+      });
+    }
+    if (appliedFilters.jobTitle) {
+      chips.push({
+        key: 'jTitle',
+        label: `Job: ${appliedFilters.jobTitle}`,
+        onRemove: () => updateApplied({ jobTitle: undefined }),
+      });
+    }
+    if (appliedFilters.jobCode) {
+      chips.push({
+        key: 'jCode',
+        label: `Job Code: ${appliedFilters.jobCode}`,
+        onRemove: () => updateApplied({ jobCode: undefined }),
+      });
+    }
+    appliedFilters.stages?.forEach((st) =>
+      chips.push({
+        key: `st-${st}`,
+        label: `Status: ${st}`,
+        onRemove: () => updateApplied({ stages: appliedFilters.stages?.filter((x) => x !== st) }),
+      })
+    );
+    if (appliedFilters.pipelineStageKey) {
+      chips.push({
+        key: 'pStage',
+        label: `Stage Key: ${appliedFilters.pipelineStageKey}`,
+        onRemove: () => updateApplied({ pipelineStageKey: undefined }),
+      });
+    }
+    if (appliedFilters.appliedFrom || appliedFilters.appliedTo) {
+      chips.push({
+        key: 'dateRange',
+        label: `Applied: ${appliedFilters.appliedFrom || '...'} → ${appliedFilters.appliedTo || '...'}`,
+        onRemove: () => updateApplied({ appliedFrom: undefined, appliedTo: undefined }),
+      });
+    }
+    if (appliedFilters.customFields) {
+      Object.entries(appliedFilters.customFields).forEach(([cfKey, cfVal]) => {
+        if (!cfVal || !cfVal.trim()) return;
+        chips.push({
+          key: `cf-${cfKey}`,
+          label: `${cfKey.replace(/_/g, ' ')}: ${cfVal}`,
+          onRemove: () => {
+            const nextCf = { ...(appliedFilters.customFields || {}) };
+            delete nextCf[cfKey];
+            updateApplied({ customFields: Object.keys(nextCf).length > 0 ? nextCf : undefined });
+          },
+        });
+      });
+    }
+    return chips;
+  }, [appliedFilters]);
+
+  const handleClearAllFilters = () => {
+    setDraftFilters({});
+    setAppliedFilters({});
+    setSearchQuery('');
+    setDebouncedSearch('');
+    setSelectedJobId('ALL');
+    setStageFilter('ALL');
+    setPage(0);
+  };
+
+  const filteredApplications = pagedApps;
 
   return (
     <div className="space-y-4">
@@ -245,19 +520,19 @@ export const HiringAtsPanel: React.FC<HiringAtsPanelProps> = ({
             >
               All ({stageCounts.ALL || 0})
             </button>
-            {WORKFLOW_STAGES.map((st, idx) => (
-              <React.Fragment key={st.key}>
+            {activeWorkflowTabs.map((st, idx) => (
+              <React.Fragment key={st.filterKey}>
                 {idx > 0 && <ArrowRight className="h-3 w-3 text-slate-300 hidden sm:inline" />}
                 <button
                   type="button"
-                  onClick={() => setStageFilter(st.key)}
+                  onClick={() => setStageFilter(st.filterKey)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
-                    stageFilter === st.key
+                    stageFilter === st.filterKey
                       ? 'bg-brand-600 text-white'
                       : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                   }`}
                 >
-                  {st.label} ({stageCounts[st.key] || 0})
+                  {st.label} ({stageCounts[st.filterKey] || 0})
                 </button>
               </React.Fragment>
             ))}
@@ -274,28 +549,104 @@ export const HiringAtsPanel: React.FC<HiringAtsPanelProps> = ({
             </button>
           </div>
 
-          <div className="relative w-full md:w-72">
-            <Search className="h-4 w-4 text-slate-400 absolute left-3 top-2.5" />
-            <input
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search Candidate ID, name, email, or job..."
-              className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
-            />
+          <div className="flex items-center gap-2 w-full md:w-auto">
+            <div className="relative flex-1 md:w-72">
+              <Search className="h-4 w-4 text-slate-400 absolute left-3 top-2.5" />
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search Candidate ID, name, email, skills, or job..."
+                className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => setFilterOpen((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border text-xs font-semibold transition shrink-0 ${
+                filterOpen || activeFilterCount > 0
+                  ? 'border-brand-600 bg-brand-50 text-brand-700'
+                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              Filter{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+            </button>
           </div>
         </div>
+
+        {/* Active Filter Chips */}
+        {filterChips.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 mr-1">
+              Active Filters:
+            </span>
+            {filterChips.map((chip) => (
+              <span
+                key={chip.key}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-brand-50 text-brand-700 border border-brand-200 text-xs font-medium"
+              >
+                {chip.label}
+                <button
+                  type="button"
+                  onClick={chip.onRemove}
+                  className="hover:text-brand-900"
+                  aria-label={`Remove ${chip.label}`}
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
+            <button
+              type="button"
+              onClick={handleClearAllFilters}
+              className="text-xs font-semibold text-red-600 hover:underline ml-1"
+            >
+              Clear All
+            </button>
+          </div>
+        )}
+
+        {/* Collapsible Advanced Filter Panel */}
+        <AtsFilterPanel
+          open={filterOpen}
+          jobs={jobs}
+          draft={draftFilters}
+          onDraftChange={setDraftFilters}
+          onApply={(flushed) => {
+            const next = flushed || draftFilters;
+            setDraftFilters(next);
+            setAppliedFilters(next);
+            setPage(0);
+            setFilterOpen(false);
+          }}
+          onClearAll={handleClearAllFilters}
+          onClose={() => setFilterOpen(false)}
+        />
       </div>
 
       {/* 3. Candidate Horizontal Rows */}
-      {filteredApplications.length === 0 ? (
-        <div className="bg-white p-10 rounded-xl border border-slate-200 text-center space-y-2">
+      {loadingApps && filteredApplications.length === 0 ? (
+        <div className="bg-white p-10 rounded-xl border border-slate-200 text-center text-sm text-slate-500">
+          Loading matching candidates...
+        </div>
+      ) : filteredApplications.length === 0 ? (
+        <div className="bg-white p-10 rounded-xl border border-slate-200 text-center space-y-3">
           <div className="mx-auto h-10 w-10 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center">
             <Users className="h-5 w-5" />
           </div>
-          <div className="text-sm font-semibold text-slate-900">No applications found</div>
+          <div className="text-sm font-semibold text-slate-900">No candidates match your criteria</div>
           <p className="text-xs text-slate-500">
-            No applications match the selected role, workflow stage, or search query.
+            Try adjusting or clearing your active search and filter criteria.
           </p>
+          {(activeFilterCount > 0 || searchQuery || stageFilter !== 'ALL' || selectedJobId !== 'ALL') && (
+            <button
+              type="button"
+              onClick={handleClearAllFilters}
+              className="px-4 py-1.5 rounded-lg bg-brand-600 text-white text-xs font-semibold hover:bg-brand-700"
+            >
+              Clear All Filters
+            </button>
+          )}
         </div>
       ) : (
         <div className="space-y-2.5">
@@ -309,7 +660,12 @@ export const HiringAtsPanel: React.FC<HiringAtsPanelProps> = ({
             <div className="col-span-1 text-right">Action</div>
           </div>
 
-          {filteredApplications.map((app) => (
+          {filteredApplications.map((app) => {
+            const customStageLabel =
+              app.stage === 'REJECTED'
+                ? 'REJECTED'
+                : app.pipelineStages?.find((s) => s.key === app.currentStageKey)?.label || app.stage;
+            return (
             <div
               key={app.id}
               role="button"
@@ -335,7 +691,7 @@ export const HiringAtsPanel: React.FC<HiringAtsPanelProps> = ({
                   <span
                     className={`lg:hidden px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${STAGE_BADGE_CLASSES[app.stage]}`}
                   >
-                    {app.stage}
+                    {customStageLabel}
                   </span>
                 </div>
 
@@ -380,7 +736,7 @@ export const HiringAtsPanel: React.FC<HiringAtsPanelProps> = ({
                   <span
                     className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${STAGE_BADGE_CLASSES[app.stage]}`}
                   >
-                    {app.stage}
+                    {customStageLabel}
                   </span>
                 </div>
 
@@ -413,7 +769,39 @@ export const HiringAtsPanel: React.FC<HiringAtsPanelProps> = ({
                 </div>
               </div>
             </div>
-          ))}
+            );
+          })}
+
+          {/* Pagination Controls */}
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-white px-4 py-3 rounded-xl border border-slate-200 text-xs text-slate-600">
+            <div>
+              Showing <span className="font-semibold text-slate-900">{filteredApplications.length}</span> of{' '}
+              <span className="font-semibold text-slate-900">{totalElements}</span> matching candidates
+            </div>
+            {totalPages > 1 && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={page === 0 || loadingApps}
+                  onClick={() => setPage((p) => Math.max(0, p - 1))}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold disabled:opacity-40"
+                >
+                  Previous
+                </button>
+                <span className="font-medium">
+                  Page {page + 1} of {totalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={page + 1 >= totalPages || loadingApps}
+                  onClick={() => setPage((p) => p + 1)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold disabled:opacity-40"
+                >
+                  Next
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       )}
 

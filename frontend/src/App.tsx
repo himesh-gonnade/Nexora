@@ -12,6 +12,7 @@ import { JobDetailsPage } from './pages/JobDetailsPage';
 import { CreateJobOpeningPage } from './pages/CreateJobOpeningPage';
 import { CandidateDetailsPage } from './pages/CandidateDetailsPage';
 import { InterviewDetailsPage } from './pages/InterviewDetailsPage';
+import { GenerateOfferLetterPage } from './pages/GenerateOfferLetterPage';
 import { CandidateDashboard } from './pages/CandidateDashboard';
 
 const DashboardRedirect: React.FC = () => {
@@ -105,6 +106,15 @@ export const App: React.FC = () => {
             element={
               <ProtectedRoute allowedUserTypes={['COMPANY_USER']}>
                 <InterviewDetailsPage />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/dashboard/hr/offers/new"
+            element={
+              <ProtectedRoute allowedUserTypes={['COMPANY_USER']}>
+                <GenerateOfferLetterPage />
               </ProtectedRoute>
             }
           />

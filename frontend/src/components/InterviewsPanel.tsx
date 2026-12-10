@@ -39,9 +39,11 @@ type InterviewTab = 'ALL' | InterviewStatus;
 const TABS: { key: InterviewTab; label: string }[] = [
   { key: 'ALL', label: 'All Interviews' },
   { key: 'SCHEDULED', label: 'Scheduled Interviews' },
-  { key: 'RESCHEDULED', label: 'Rescheduled Interviews' },
-  { key: 'COMPLETED', label: 'Completed Interviews' },
-  { key: 'CANCELLED', label: 'Cancelled Interviews' },
+  { key: 'IN_PROGRESS', label: 'In Progress' },
+  { key: 'RESCHEDULED', label: 'Rescheduled' },
+  { key: 'COMPLETED', label: 'Completed' },
+  { key: 'CANCELLED', label: 'Cancelled' },
+  { key: 'NO_SHOW', label: 'No Show' },
 ];
 
 export const InterviewsPanel: React.FC<InterviewsPanelProps> = ({
@@ -74,12 +76,9 @@ export const InterviewsPanel: React.FC<InterviewsPanelProps> = ({
     }
   };
 
-  // Eligible applications for scheduling
+  // Eligible applications for scheduling (candidates currently in an INTERVIEW pipeline stage)
   const eligibleApplications = useMemo(
-    () =>
-      applications.filter(
-        (a) => a.stage !== 'REJECTED' && a.stage !== 'OFFERED' && a.stage !== 'HIRED'
-      ),
+    () => applications.filter((a) => a.stage === 'INTERVIEW'),
     [applications]
   );
 
@@ -99,9 +98,11 @@ export const InterviewsPanel: React.FC<InterviewsPanelProps> = ({
     return {
       ALL: interviews.length,
       SCHEDULED: interviews.filter((i) => i.status === 'SCHEDULED').length,
+      IN_PROGRESS: interviews.filter((i) => i.status === 'IN_PROGRESS').length,
       RESCHEDULED: interviews.filter((i) => i.status === 'RESCHEDULED').length,
       COMPLETED: interviews.filter((i) => i.status === 'COMPLETED').length,
       CANCELLED: interviews.filter((i) => i.status === 'CANCELLED').length,
+      NO_SHOW: interviews.filter((i) => i.status === 'NO_SHOW').length,
     };
   }, [interviews]);
 
@@ -133,9 +134,6 @@ export const InterviewsPanel: React.FC<InterviewsPanelProps> = ({
     setSubmitting(true);
     try {
       const targetApp = eligibleApplications.find((a) => a.id === appId);
-      if (targetApp && targetApp.stage !== 'INTERVIEW') {
-        await platformApi.updateApplicationStage(appId, 'INTERVIEW', undefined, 'interview');
-      }
       await platformApi.scheduleInterview({
         applicationId: appId,
         title: title.trim(),
@@ -148,6 +146,7 @@ export const InterviewsPanel: React.FC<InterviewsPanelProps> = ({
         interviewerName: interviewerName.trim() || undefined,
         interviewerEmail: interviewerEmail.trim() || undefined,
         instructions: instructions.trim() || undefined,
+        stageKey: targetApp?.currentStageKey,
       });
       setShowScheduleForm(false);
       setMeetingLink('');
@@ -158,8 +157,9 @@ export const InterviewsPanel: React.FC<InterviewsPanelProps> = ({
       setScheduledAt('');
       onNotify('success', 'Interview scheduled and synced with ATS');
       await onRefresh();
-    } catch {
-      onNotify('error', 'Failed to schedule interview. Check for duplicate active schedule or invalid stage.');
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      onNotify('error', msg || 'Failed to schedule interview. Check for duplicate active schedule or invalid stage.');
     } finally {
       setSubmitting(false);
     }

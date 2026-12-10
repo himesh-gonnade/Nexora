@@ -70,4 +70,11 @@ public class Interview extends BaseEntity {
 
     @Column(name = "rating")
     private Integer rating;
+
+    @Column(name = "stage_key", length = 100)
+    private String stageKey;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "outcome", length = 30)
+    private InterviewOutcome outcome;
 }

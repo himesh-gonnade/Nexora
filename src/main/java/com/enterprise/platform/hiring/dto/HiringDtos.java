@@ -119,7 +119,23 @@ public class HiringDtos {
         private String headline;
         private String summary;
         private String skills;
+        private String primarySkills;
         private Integer experienceYears;
+        private Integer relevantExperienceYears;
+        private String currentDesignation;
+        private String preferredRole;
+        private String currentCompany;
+        private EmploymentType employmentTypePreference;
+        private Double currentCtc;
+        private Double expectedCtc;
+        private Boolean ctcNegotiable;
+        private String noticePeriod;
+        private Integer noticePeriodDays;
+        private LocalDate earliestJoiningDate;
+        private Boolean servingNoticePeriod;
+        private String educationalQualification;
+        private String specialization;
+        private String certifications;
         private String location;
         private String resumeFilename;
         private String resumeUrl;
@@ -138,7 +154,23 @@ public class HiringDtos {
         private String headline;
         private String summary;
         private String skills;
+        private String primarySkills;
         private Integer experienceYears;
+        private Integer relevantExperienceYears;
+        private String currentDesignation;
+        private String preferredRole;
+        private String currentCompany;
+        private EmploymentType employmentTypePreference;
+        private Double currentCtc;
+        private Double expectedCtc;
+        private Boolean ctcNegotiable;
+        private String noticePeriod;
+        private Integer noticePeriodDays;
+        private LocalDate earliestJoiningDate;
+        private Boolean servingNoticePeriod;
+        private String educationalQualification;
+        private String specialization;
+        private String certifications;
         private String location;
         private String resumeFilename;
         private String resumeUrl;
@@ -180,7 +212,23 @@ public class HiringDtos {
         private String candidateHeadline;
         private String candidateSummary;
         private String candidateSkills;
+        private String candidatePrimarySkills;
         private Integer candidateExperienceYears;
+        private Integer candidateRelevantExperienceYears;
+        private String candidateCurrentDesignation;
+        private String candidatePreferredRole;
+        private String candidateCurrentCompany;
+        private EmploymentType candidateEmploymentTypePreference;
+        private Double candidateCurrentCtc;
+        private Double candidateExpectedCtc;
+        private Boolean candidateCtcNegotiable;
+        private String candidateNoticePeriod;
+        private Integer candidateNoticePeriodDays;
+        private LocalDate candidateEarliestJoiningDate;
+        private Boolean candidateServingNoticePeriod;
+        private String candidateEducationalQualification;
+        private String candidateSpecialization;
+        private String candidateCertifications;
         private String candidateLocation;
         private String candidateLinkedinUrl;
         private ApplicationStage stage;
@@ -194,6 +242,7 @@ public class HiringDtos {
         private Instant appliedAt;
         private List<InterviewResponse> interviews;
         private OfferStatus offerStatus;
+        private OfferResponse offer;
         private Map<String, String> formResponses;
         private List<ApplicationFormField> applicationFormFields;
         private List<PipelineStageConfig> pipelineStages;
@@ -216,6 +265,7 @@ public class HiringDtos {
         private String interviewerName;
         private String interviewerEmail;
         private String instructions;
+        private String stageKey;
     }
 
     @Data
@@ -242,6 +292,7 @@ public class HiringDtos {
         private InterviewStatus status;
         private String feedback;
         private Integer rating;
+        private InterviewOutcome outcome;
     }
 
     @Data
@@ -257,6 +308,7 @@ public class HiringDtos {
         private String candidateName;
         private String candidateEmail;
         private ApplicationStage applicationStage;
+        private String stageKey;
         private String title;
         private InterviewType interviewType;
         private String interviewMode;
@@ -270,6 +322,7 @@ public class HiringDtos {
         private InterviewStatus status;
         private String feedback;
         private Integer rating;
+        private InterviewOutcome outcome;
     }
 
     @Data
@@ -286,12 +339,58 @@ public class HiringDtos {
     }
 
     @Data
+    public static class RespondOfferRequest {
+        private String rejectionReason;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class ApplicationFilterCriteria {
+        private String search;
+        private List<String> designations;
+        private String preferredRole;
+        private String currentCompany;
+        private Integer minExperience;
+        private Integer maxExperience;
+        private Integer minRelevantExperience;
+        private Integer maxRelevantExperience;
+        private EmploymentType employmentTypePreference;
+        private Double minCurrentCtc;
+        private Double maxCurrentCtc;
+        private Double minExpectedCtc;
+        private Double maxExpectedCtc;
+        private Boolean ctcNegotiable;
+        private List<String> noticePeriods;
+        private LocalDate earliestJoiningBefore;
+        private Boolean servingNoticePeriod;
+        private List<String> skills;
+        private List<String> primarySkills;
+        private String educationalQualification;
+        private String specialization;
+        private String certifications;
+        private UUID jobId;
+        private String jobCode;
+        private String jobTitle;
+        private List<ApplicationStage> stages;
+        private String pipelineStageKey;
+        private LocalDate appliedFrom;
+        private LocalDate appliedTo;
+        private String customFieldsJson;
+    }
+
+    @Data
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
     public static class OfferResponse {
         private UUID id;
         private UUID applicationId;
+        private UUID companyId;
+        private UUID jobId;
+        private String jobTitle;
+        private UUID candidateId;
         private String companyName;
         private String candidateName;
         private String candidateEmail;
@@ -302,5 +401,6 @@ public class HiringDtos {
         private OfferStatus status;
         private Instant sentAt;
         private Instant respondedAt;
+        private String rejectionReason;
     }
 }
