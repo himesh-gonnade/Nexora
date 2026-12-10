@@ -9,6 +9,7 @@ import { HiringAtsPanel } from '../components/HiringAtsPanel';
 import { JobOpeningsList } from '../components/JobOpeningsList';
 import { InterviewsPanel } from '../components/InterviewsPanel';
 import { OfferLettersPanel } from '../components/OfferLettersPanel';
+import { OnboardingModuleWorkspace } from '../components/onboarding/OnboardingModuleWorkspace';
 import { platformApi } from '../api/platformApi';
 import { useAuth } from '../context/AuthContext';
 import { buildHrNavItems } from '../utils/hrNavigation';
@@ -96,7 +97,16 @@ export const HrDashboard: React.FC = () => {
         }
       }
 
-      if (enabledSet.has('ONBOARDING') && hasPerm('onboarding.tasks.view')) {
+      if (
+        enabledSet.has('ONBOARDING') &&
+        (hasPerm('onboarding.tasks.view') ||
+          hasPerm('onboarding.hires.view') ||
+          hasPerm('onboarding.dashboard.view') ||
+          hasPerm('onboarding.documents.view') ||
+          hasPerm('onboarding.agreements.view') ||
+          hasPerm('onboarding.it.view') ||
+          hasPerm('onboarding.orientation.view'))
+      ) {
         setOnboardings(await platformApi.listOnboardings());
       } else {
         setOnboardings([]);
@@ -254,51 +264,16 @@ export const HrDashboard: React.FC = () => {
         />
       )}
 
-      {/* 2. Employee Onboarding -> Checklists */}
-      {activeTab === 'onboarding.tasks' && (
-        <div className="space-y-4">
-          {onboardings.length === 0 ? (
-            <div className="bg-white p-6 rounded-xl border border-slate-200 text-sm text-slate-500">
-              No active onboarding records yet.
-            </div>
-          ) : (
-            onboardings.map((rec) => (
-              <div key={rec.id} className="bg-white p-5 rounded-xl border border-slate-200 space-y-3">
-                <div className="flex justify-between items-center">
-                  <div>
-                    <div className="font-semibold text-slate-900">
-                      {rec.candidateName} — {rec.positionTitle}
-                    </div>
-                    <div className="text-xs text-slate-500">Start Date: {rec.startDate}</div>
-                  </div>
-                  <span className="px-2.5 py-1 rounded bg-emerald-50 text-emerald-700 text-xs font-semibold">
-                    {rec.status}
-                  </span>
-                </div>
-                <div className="space-y-2">
-                  {rec.tasks.map((t) => (
-                    <div key={t.id} className="flex items-center justify-between text-sm border-t border-slate-100 pt-2">
-                      <span>{t.title}</span>
-                      <button
-                        disabled={!hasPerm('onboarding.tasks.manage')}
-                        onClick={() =>
-                          void platformApi
-                            .updateOnboardingTaskStatus(t.id, t.status === 'COMPLETED' ? 'PENDING' : 'COMPLETED')
-                            .then(loadData)
-                        }
-                        className={`px-2.5 py-1 rounded text-xs font-medium ${
-                          t.status === 'COMPLETED' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'
-                        }`}
-                      >
-                        {t.status}
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))
-          )}
-        </div>
+      {/* 2. Employee Onboarding (10 submodules) */}
+      {activeTab.startsWith('onboarding.') && (
+        <OnboardingModuleWorkspace
+          activeTab={activeTab}
+          onboards={onboardings}
+          hasPerm={hasPerm}
+          onRefresh={loadData}
+          onNavigateTab={setActiveTab}
+          onNotify={(type, text) => setToast({ type, text })}
+        />
       )}
 
       {/* 2. Finance Management */}

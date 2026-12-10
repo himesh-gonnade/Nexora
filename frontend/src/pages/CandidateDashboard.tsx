@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { AppShell, type ToastMessage } from '../components/AppShell';
 import { DEFAULT_PIPELINE_STAGES } from '../components/PipelineBuilder';
+import { CandidateOnboardingPanel } from '../components/onboarding/CandidateOnboardingPanel';
 import { platformApi } from '../api/platformApi';
 import type {
   CandidateProfile,
@@ -339,6 +340,7 @@ export const CandidateDashboard: React.FC = () => {
           label: pendingOffers.length > 0 ? `Offer Letters (${pendingOffers.length})` : 'Offer Letters',
           icon: <Award className="h-4 w-4" />,
         },
+        { id: 'onboarding', label: 'My Onboarding', icon: <CheckCircle2 className="h-4 w-4" /> },
         { id: 'profile', label: 'My Profile & Resume', icon: <User className="h-4 w-4" /> },
       ]}
       activeTab={activeTab}
@@ -1151,6 +1153,10 @@ export const CandidateDashboard: React.FC = () => {
       )}
 
       {/* Apply Modal with Profile & Resume Preview */}
+      {activeTab === 'onboarding' && (
+        <CandidateOnboardingPanel onNotify={(type, text) => setToast({ type, text })} />
+      )}
+
       {applyingJob && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
           <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-xl max-h-[90vh] overflow-y-auto p-6 space-y-5">

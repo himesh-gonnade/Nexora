@@ -7,6 +7,13 @@ import {
   ClipboardList,
   DollarSign,
   Laptop,
+  UserCheck,
+  FileSignature,
+  ShieldCheck,
+  Landmark,
+  GraduationCap,
+  Settings,
+  BarChart3,
 } from 'lucide-react';
 import type { NavItem } from '../components/AppShell';
 import type { CompanyModule } from '../types/platform';
@@ -48,16 +55,48 @@ export function buildHrNavItems(
     }
   }
 
-  if (enabledModules.has('ONBOARDING') && (hasPerm('onboarding.tasks.view') || hasPerm('onboarding.tasks.manage'))) {
-    items.push({
-      id: 'mod.onboarding',
-      label: 'Employee Onboarding',
-      section: 'Assigned Modules',
-      icon: <ClipboardList className="h-4 w-4" />,
-      children: [
-        { id: 'onboarding.tasks', label: 'Onboarding Checklists', icon: <ClipboardList className="h-3.5 w-3.5" /> },
-      ],
-    });
+  if (enabledModules.has('ONBOARDING')) {
+    const onboardingChildren = [];
+    if (hasPerm('onboarding.dashboard.view') || hasPerm('onboarding.tasks.view')) {
+      onboardingChildren.push({ id: 'onboarding.dashboard', label: 'Onboarding Dashboard', icon: <LayoutDashboard className="h-3.5 w-3.5" /> });
+    }
+    if (hasPerm('onboarding.hires.view') || hasPerm('onboarding.tasks.view')) {
+      onboardingChildren.push({ id: 'onboarding.hires', label: 'New Hires', icon: <UserCheck className="h-3.5 w-3.5" /> });
+    }
+    if (hasPerm('onboarding.documents.view')) {
+      onboardingChildren.push({ id: 'onboarding.documents', label: 'Document Verification', icon: <ShieldCheck className="h-3.5 w-3.5" /> });
+    }
+    if (hasPerm('onboarding.agreements.view')) {
+      onboardingChildren.push({ id: 'onboarding.agreements', label: 'Agreements & E-Signatures', icon: <FileSignature className="h-3.5 w-3.5" /> });
+    }
+    if (hasPerm('onboarding.tasks.view') || hasPerm('onboarding.tasks.manage')) {
+      onboardingChildren.push({ id: 'onboarding.tasks', label: 'Onboarding Tasks', icon: <ClipboardList className="h-3.5 w-3.5" /> });
+    }
+    if (hasPerm('onboarding.it.view')) {
+      onboardingChildren.push({ id: 'onboarding.it', label: 'IT & Asset Allocation', icon: <Laptop className="h-3.5 w-3.5" /> });
+    }
+    if (hasPerm('onboarding.payroll.view')) {
+      onboardingChildren.push({ id: 'onboarding.payroll', label: 'Payroll & Bank Setup', icon: <Landmark className="h-3.5 w-3.5" /> });
+    }
+    if (hasPerm('onboarding.orientation.view')) {
+      onboardingChildren.push({ id: 'onboarding.orientation', label: 'Orientation & Training', icon: <GraduationCap className="h-3.5 w-3.5" /> });
+    }
+    if (hasPerm('onboarding.settings.view')) {
+      onboardingChildren.push({ id: 'onboarding.settings', label: 'Onboarding Settings', icon: <Settings className="h-3.5 w-3.5" /> });
+    }
+    if (hasPerm('onboarding.reports.view')) {
+      onboardingChildren.push({ id: 'onboarding.reports', label: 'Onboarding Reports', icon: <BarChart3 className="h-3.5 w-3.5" /> });
+    }
+
+    if (onboardingChildren.length > 0) {
+      items.push({
+        id: 'mod.onboarding',
+        label: 'Onboarding',
+        section: 'Assigned Modules',
+        icon: <ClipboardList className="h-4 w-4" />,
+        children: onboardingChildren,
+      });
+    }
   }
 
   if (enabledModules.has('FINANCE') && (hasPerm('finance.records.view') || hasPerm('finance.records.manage'))) {

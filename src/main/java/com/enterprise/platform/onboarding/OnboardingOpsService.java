@@ -1,0 +1,1010 @@
+package com.enterprise.platform.onboarding;
+
+import com.enterprise.platform.audit.AuditService;
+import com.enterprise.platform.company.Company;
+import com.enterprise.platform.company.CompanyRepository;
+import com.enterprise.platform.exception.ApiException;
+import com.enterprise.platform.onboarding.dto.OnboardingDtos.*;
+import com.enterprise.platform.security.UserPrincipal;
+import com.enterprise.platform.tenant.TenantContext;
+import com.enterprise.platform.user.User;
+import com.enterprise.platform.user.UserRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.*;
+
+@Service
+@RequiredArgsConstructor
+public class OnboardingOpsService {
+
+    private static final long MAX_DOC_SIZE_BYTES = 10L * 1024 * 1024;
+    private static final Set<String> ALLOWED_DOC_EXTENSIONS = Set.of(".pdf", ".png", ".jpg", ".jpeg", ".doc", ".docx");
+
+    private final OnboardingService onboardingService;
+    private final OnboardingRecordRepository onboardingRecordRepository;
+    private final OnboardingTaskRepository onboardingTaskRepository;
+    private final EmployeeOnboardingProfileRepository employeeProfileRepository;
+    private final OnboardingDocumentConfigRepository documentConfigRepository;
+    private final OnboardingDocumentRepository documentRepository;
+    private final DocumentVerificationRepository verificationRepository;
+    private final AgreementRepository agreementRepository;
+    private final AgreementSignatureRepository agreementSignatureRepository;
+    private final ITProvisioningRepository itProvisioningRepository;
+    private final AssetAllocationReferenceRepository assetAllocationRepository;
+    private final PayrollOnboardingDetailsRepository payrollRepository;
+    private final OrientationTemplateRepository orientationTemplateRepository;
+    private final OrientationSessionRepository orientationSessionRepository;
+    private final TrainingAssignmentRepository trainingAssignmentRepository;
+    private final OnboardingNotificationRepository notificationRepository;
+    private final CompanyRepository companyRepository;
+    private final UserRepository userRepository;
+    private final AuditService auditService;
+
+    public record FilePayload(byte[] data, String filename, String contentType) {}
+
+    // =========================================================================
+    // Document Configuration & Verification
+    // =========================================================================
+
+    @Transactional(readOnly = true)
+    public List<DocumentConfigDto> listDocumentConfigs() {
+        UUID companyId = TenantContext.requireCompanyId();
+        return documentConfigRepository.findAllByCompanyIdOrderByCategoryAscDocumentNameAsc(companyId)
+                .stream().map(this::toDocConfigDto).toList();
+    }
+
+    @Transactional
+    public DocumentConfigDto createDocumentConfig(CreateDocumentConfigRequest request) {
+        UUID companyId = TenantContext.requireCompanyId();
+        Company company = companyRepository.findById(companyId)
+                .orElseThrow(() -> ApiException.notFound("Company not found"));
+        OnboardingDocumentConfig saved = documentConfigRepository.save(OnboardingDocumentConfig.builder()
+                .company(company)
+                .category(request.getCategory().trim().toUpperCase(Locale.ROOT))
+                .documentName(request.getDocumentName().trim())
+                .description(request.getDescription())
+                .mandatory(request.isMandatory())
+                .verificationRequired(request.isVerificationRequired())
+                .active(true)
+                .build());
+        return toDocConfigDto(saved);
+    }
+
+    @Transactional
+    public void deleteDocumentConfig(UUID configId) {
+        UUID companyId = TenantContext.requireCompanyId();
+        OnboardingDocumentConfig cfg = documentConfigRepository.findByIdAndCompanyId(configId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Document configuration not found"));
+        documentConfigRepository.delete(cfg);
+    }
+
+    @Transactional
+    public List<OnboardingDocumentDto> listDocuments(UUID onboardingId) {
+        UUID companyId = TenantContext.requireCompanyId();
+        if (onboardingId != null) {
+            onboardingRecordRepository.findByIdAndCompanyId(onboardingId, companyId)
+                    .ifPresent(onboardingService::ensureOnboardingInitialized);
+        } else {
+            onboardingRecordRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId)
+                    .forEach(onboardingService::ensureOnboardingInitialized);
+        }
+        List<OnboardingDocument> docs = onboardingId != null
+                ? documentRepository.findAllByOnboardingIdAndCompanyIdOrderByCreatedAtAsc(onboardingId, companyId)
+                : documentRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
+        return docs.stream().map(this::toDocDto).toList();
+    }
+
+    @Transactional
+    public OnboardingDocumentDto uploadDocumentForHire(UUID onboardingId, UUID documentId, String category, String documentName, MultipartFile file, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        OnboardingRecord record = onboardingRecordRepository.findByIdAndCompanyId(onboardingId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Onboarding record not found"));
+        return saveUploadedDocument(record, documentId, category, documentName, file, actor);
+    }
+
+    @Transactional
+    public OnboardingDocumentDto reviewDocument(UUID documentId, DocumentReviewRequest request, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        OnboardingDocument doc = documentRepository.findByIdAndCompanyId(documentId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Document not found"));
+
+        if (request.getStatus() == OnboardingDocumentStatus.REJECTED || request.getStatus() == OnboardingDocumentStatus.REUPLOAD_REQUESTED) {
+            if (request.getRemarks() == null || request.getRemarks().isBlank()) {
+                throw ApiException.badRequest("Remarks / rejection reason is required when rejecting or requesting re-upload");
+            }
+            doc.setRejectionReason(request.getRemarks().trim());
+        } else {
+            doc.setRejectionReason(null);
+        }
+
+        User verifier = userRepository.findById(actor.getId()).orElse(null);
+        doc.setStatus(request.getStatus());
+        doc.setVerifiedBy(verifier);
+        doc.setVerifiedAt(Instant.now());
+        OnboardingDocument saved = documentRepository.save(doc);
+
+        verificationRepository.save(DocumentVerification.builder()
+                .document(saved)
+                .company(saved.getCompany())
+                .action(request.getStatus().name())
+                .remarks(request.getRemarks())
+                .actedBy(verifier)
+                .actedAt(Instant.now())
+                .build());
+
+        onboardingService.createNotification(saved.getCompany(), saved.getOnboarding(), saved.getOnboarding().getCandidateUser(),
+                "Document Verification Update: " + saved.getDocumentName(),
+                "Your document '" + saved.getDocumentName() + "' status is now " + request.getStatus().name()
+                        + (request.getRemarks() != null ? " (" + request.getRemarks() + ")" : ""),
+                "DOCUMENT_VERIFICATION");
+
+        onboardingService.logActivity(saved.getCompany(), saved.getOnboarding(), actor.getId(), actor.getEmail(),
+                "DOCUMENT_" + request.getStatus().name(), "ONBOARDING_DOCUMENT", saved.getId().toString(),
+                "Reviewed document " + saved.getDocumentName() + " -> " + request.getStatus().name());
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "DOCUMENT_" + request.getStatus().name(), "ONBOARDING_DOCUMENT", saved.getId().toString(),
+                "Document " + saved.getDocumentName(), null);
+        onboardingService.syncWorkflowTasks(saved.getOnboarding());
+
+        return toDocDto(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public List<DocumentVerificationLogDto> getDocumentHistory(UUID documentId) {
+        UUID companyId = TenantContext.requireCompanyId();
+        return verificationRepository.findAllByDocumentIdAndCompanyIdOrderByActedAtDesc(documentId, companyId)
+                .stream()
+                .map(v -> DocumentVerificationLogDto.builder()
+                        .id(v.getId())
+                        .documentId(v.getDocument().getId())
+                        .action(v.getAction())
+                        .remarks(v.getRemarks())
+                        .actedBy(v.getActedBy() != null ? v.getActedBy().getId() : null)
+                        .actedByName(v.getActedBy() != null ? v.getActedBy().getFullName() : null)
+                        .actedAt(v.getActedAt())
+                        .build())
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public FilePayload downloadCompanyDocument(UUID documentId) {
+        UUID companyId = TenantContext.requireCompanyId();
+        OnboardingDocument doc = documentRepository.findByIdAndCompanyId(documentId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Document not found"));
+        if (doc.getFileData() == null || doc.getFileData().length == 0) {
+            throw ApiException.notFound("No file uploaded for this document");
+        }
+        return new FilePayload(doc.getFileData(), doc.getFileName() != null ? doc.getFileName() : "document.pdf",
+                doc.getContentType() != null ? doc.getContentType() : "application/octet-stream");
+    }
+
+    // =========================================================================
+    // Agreements & E-Signatures
+    // =========================================================================
+
+    @Transactional(readOnly = true)
+    public List<AgreementDto> listAgreements() {
+        UUID companyId = TenantContext.requireCompanyId();
+        return agreementRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId).stream()
+                .map(this::toAgreementDto).toList();
+    }
+
+    @Transactional
+    public AgreementDto createAgreement(CreateAgreementRequest request, MultipartFile file, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        Company company = companyRepository.findById(companyId)
+                .orElseThrow(() -> ApiException.notFound("Company not found"));
+        User creator = userRepository.findById(actor.getId()).orElse(null);
+
+        byte[] data = null;
+        String fname = null;
+        String ctype = null;
+        if (file != null && !file.isEmpty()) {
+            validateFile(file);
+            try {
+                data = file.getBytes();
+                fname = file.getOriginalFilename();
+                ctype = file.getContentType();
+            } catch (IOException e) {
+                throw ApiException.badRequest("Failed to read agreement file");
+            }
+        }
+
+        Agreement saved = agreementRepository.save(Agreement.builder()
+                .company(company)
+                .title(request.getTitle().trim())
+                .agreementType(request.getAgreementType())
+                .version(request.getVersion() != null && !request.getVersion().isBlank() ? request.getVersion().trim() : "1.0")
+                .contentText(request.getContentText())
+                .fileName(fname)
+                .contentType(ctype)
+                .fileData(data)
+                .mandatory(request.isMandatory())
+                .active(true)
+                .expiryDays(request.getExpiryDays())
+                .createdBy(creator)
+                .build());
+
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "AGREEMENT_CREATED", "AGREEMENT", saved.getId().toString(),
+                "Created agreement template: " + saved.getTitle(), null);
+        return toAgreementDto(saved);
+    }
+
+    @Transactional
+    public void deleteAgreement(UUID agreementId) {
+        UUID companyId = TenantContext.requireCompanyId();
+        Agreement agr = agreementRepository.findByIdAndCompanyId(agreementId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Agreement not found"));
+        agreementRepository.delete(agr);
+    }
+
+    @Transactional(readOnly = true)
+    public List<AgreementSignatureDto> listAgreementSignatures(UUID onboardingId) {
+        UUID companyId = TenantContext.requireCompanyId();
+        List<AgreementSignature> list = onboardingId != null
+                ? agreementSignatureRepository.findAllByOnboardingIdAndCompanyIdOrderByCreatedAtAsc(onboardingId, companyId)
+                : agreementSignatureRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
+        return list.stream().map(this::toSignatureDto).toList();
+    }
+
+    @Transactional
+    public AgreementSignatureDto assignAgreement(UUID onboardingId, AssignAgreementRequest request, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        OnboardingRecord record = onboardingRecordRepository.findByIdAndCompanyId(onboardingId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Onboarding record not found"));
+        Agreement agr = agreementRepository.findByIdAndCompanyId(request.getAgreementId(), companyId)
+                .orElseThrow(() -> ApiException.notFound("Agreement template not found"));
+
+        if (agreementSignatureRepository.existsByOnboardingIdAndAgreementId(onboardingId, agr.getId())) {
+            throw ApiException.conflict("Agreement is already assigned to this onboarding record");
+        }
+
+        String provider = request.getProviderName() != null && !request.getProviderName().isBlank()
+                ? request.getProviderName().trim() : "INTERNAL_ESIGN_READY";
+
+        AgreementSignature saved = agreementSignatureRepository.save(AgreementSignature.builder()
+                .onboarding(record)
+                .agreement(agr)
+                .company(record.getCompany())
+                .status(AgreementSignatureStatus.SENT_FOR_SIGNATURE)
+                .providerName(provider)
+                .externalEnvelopeId("ENV-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase(Locale.ROOT))
+                .providerStatus("AWAITING_SIGNER")
+                .expiresAt(agr.getExpiryDays() != null ? Instant.now().plus(Duration.ofDays(agr.getExpiryDays())) : null)
+                .build());
+
+        onboardingService.createNotification(record.getCompany(), record, record.getCandidateUser(),
+                "Agreement Assigned: " + agr.getTitle(),
+                "Please review and sign '" + agr.getTitle() + "' in your onboarding portal.",
+                "AGREEMENT_ASSIGNED");
+        onboardingService.logActivity(record.getCompany(), record, actor.getId(), actor.getEmail(),
+                "AGREEMENT_ASSIGNED", "AGREEMENT_SIGNATURE", saved.getId().toString(),
+                "Assigned agreement " + agr.getTitle() + " (provider=" + provider + ")");
+        onboardingService.syncWorkflowTasks(record);
+        return toSignatureDto(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public FilePayload downloadSignedAgreement(UUID signatureId) {
+        UUID companyId = TenantContext.requireCompanyId();
+        AgreementSignature sig = agreementSignatureRepository.findByIdAndCompanyId(signatureId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Agreement signature record not found"));
+        return buildSignatureDownloadPayload(sig);
+    }
+
+    // =========================================================================
+    // IT & Asset Allocation
+    // =========================================================================
+
+    @Transactional
+    public List<ITProvisioningDto> listITProvisionings() {
+        UUID companyId = TenantContext.requireCompanyId();
+        onboardingRecordRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId)
+                .forEach(onboardingService::ensureOnboardingInitialized);
+        return itProvisioningRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId)
+                .stream().map(this::toITDto).toList();
+    }
+
+    @Transactional
+    public ITProvisioningDto upsertITProvisioning(UUID onboardingId, UpdateITProvisioningRequest request, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        OnboardingRecord record = onboardingRecordRepository.findByIdAndCompanyId(onboardingId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Onboarding record not found"));
+
+        ITProvisioning it = itProvisioningRepository.findByOnboardingIdAndCompanyId(onboardingId, companyId)
+                .orElseGet(() -> ITProvisioning.builder().onboarding(record).company(record.getCompany()).build());
+
+        if (request.getCorporateEmail() != null) it.setCorporateEmail(request.getCorporateEmail().trim());
+        if (request.getEmailStatus() != null) it.setEmailStatus(request.getEmailStatus().trim().toUpperCase(Locale.ROOT));
+        if (request.getSsoAccountId() != null) it.setSsoAccountId(request.getSsoAccountId().trim());
+        if (request.getSsoStatus() != null) it.setSsoStatus(request.getSsoStatus().trim().toUpperCase(Locale.ROOT));
+        if (request.getApplicationAccess() != null) it.setApplicationAccess(request.getApplicationAccess());
+        if (request.getIdCardNumber() != null) it.setIdCardNumber(request.getIdCardNumber().trim());
+        if (request.getIdCardStatus() != null) it.setIdCardStatus(request.getIdCardStatus().trim().toUpperCase(Locale.ROOT));
+        if (request.getSoftwareLicenses() != null) it.setSoftwareLicenses(request.getSoftwareLicenses());
+        if (request.getNotes() != null) it.setNotes(request.getNotes());
+        it.setProvisionedBy(userRepository.findById(actor.getId()).orElse(null));
+        it.setProvisionedAt(Instant.now());
+
+        ITProvisioning saved = itProvisioningRepository.save(it);
+        onboardingService.logActivity(record.getCompany(), record, actor.getId(), actor.getEmail(),
+                "IT_PROVISIONING_UPDATED", "IT_PROVISIONING", saved.getId().toString(),
+                "Updated IT provisioning (email=" + saved.getEmailStatus() + ", sso=" + saved.getSsoStatus() + ")");
+        onboardingService.syncWorkflowTasks(record);
+        return toITDto(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public List<AssetAllocationDto> listAssetAllocations(UUID onboardingId) {
+        UUID companyId = TenantContext.requireCompanyId();
+        List<AssetAllocationReference> list = onboardingId != null
+                ? assetAllocationRepository.findAllByOnboardingIdAndCompanyIdOrderByCreatedAtAsc(onboardingId, companyId)
+                : assetAllocationRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
+        return list.stream().map(this::toAssetDto).toList();
+    }
+
+    @Transactional
+    public AssetAllocationDto createAssetAllocation(UUID onboardingId, CreateAssetAllocationRequest request, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        OnboardingRecord record = onboardingRecordRepository.findByIdAndCompanyId(onboardingId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Onboarding record not found"));
+
+        AssetAllocationReference saved = assetAllocationRepository.save(AssetAllocationReference.builder()
+                .onboarding(record)
+                .company(record.getCompany())
+                .assetType(request.getAssetType().trim().toUpperCase(Locale.ROOT))
+                .assetName(request.getAssetName().trim())
+                .assetTag(request.getAssetTag())
+                .externalAssetId(request.getExternalAssetId())
+                .serialNumber(request.getSerialNumber())
+                .status(AssetAllocationStatus.ALLOCATED)
+                .allocatedBy(userRepository.findById(actor.getId()).orElse(null))
+                .allocatedAt(Instant.now())
+                .notes(request.getNotes())
+                .build());
+
+        onboardingService.createNotification(record.getCompany(), record, record.getCandidateUser(),
+                "Asset Allocated: " + saved.getAssetName(),
+                saved.getAssetType() + " (" + saved.getAssetName() + ") has been allocated to you. Please acknowledge receipt.",
+                "ASSET_ALLOCATED");
+        onboardingService.logActivity(record.getCompany(), record, actor.getId(), actor.getEmail(),
+                "ASSET_ALLOCATED", "ASSET_ALLOCATION", saved.getId().toString(),
+                "Allocated " + saved.getAssetType() + ": " + saved.getAssetName());
+        onboardingService.syncWorkflowTasks(record);
+        return toAssetDto(saved);
+    }
+
+    @Transactional
+    public AssetAllocationDto updateAssetStatus(UUID assetId, UpdateAssetStatusRequest request, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        AssetAllocationReference asset = assetAllocationRepository.findByIdAndCompanyId(assetId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Asset allocation not found"));
+        asset.setStatus(request.getStatus());
+        if (request.getAssetTag() != null) asset.setAssetTag(request.getAssetTag());
+        if (request.getSerialNumber() != null) asset.setSerialNumber(request.getSerialNumber());
+        if (request.getNotes() != null) asset.setNotes(request.getNotes());
+        if (request.getStatus() == AssetAllocationStatus.ACKNOWLEDGED && asset.getAcknowledgedAt() == null) {
+            asset.setAcknowledgedAt(Instant.now());
+        }
+        AssetAllocationReference saved = assetAllocationRepository.save(asset);
+        onboardingService.syncWorkflowTasks(saved.getOnboarding());
+        return toAssetDto(saved);
+    }
+
+    // =========================================================================
+    // Payroll & Bank Setup
+    // =========================================================================
+
+    @Transactional
+    public List<PayrollOnboardingDto> listPayrollDetails() {
+        UUID companyId = TenantContext.requireCompanyId();
+        onboardingRecordRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId)
+                .forEach(onboardingService::ensureOnboardingInitialized);
+        return payrollRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId)
+                .stream().map(this::toPayrollDto).toList();
+    }
+
+    @Transactional
+    public PayrollOnboardingDto updatePayrollDetails(UUID onboardingId, UpdatePayrollRequest request, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        OnboardingRecord record = onboardingRecordRepository.findByIdAndCompanyId(onboardingId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Onboarding record not found"));
+        PayrollOnboardingDetails payroll = payrollRepository.findByOnboardingIdAndCompanyId(onboardingId, companyId)
+                .orElseGet(() -> PayrollOnboardingDetails.builder()
+                        .onboarding(record)
+                        .company(record.getCompany())
+                        .offeredCtc(record.getOfferedCtc())
+                        .build());
+
+        applyPayrollUpdate(payroll, request);
+        PayrollOnboardingDetails saved = payrollRepository.save(payroll);
+        onboardingService.logActivity(record.getCompany(), record, actor.getId(), actor.getEmail(),
+                "PAYROLL_DETAILS_UPDATED", "PAYROLL_ONBOARDING", saved.getId().toString(),
+                "Updated payroll and bank setup");
+        return toPayrollDto(saved);
+    }
+
+    @Transactional
+    public PayrollOnboardingDto reviewPayrollDetails(UUID onboardingId, ReviewPayrollRequest request, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        PayrollOnboardingDetails payroll = payrollRepository.findByOnboardingIdAndCompanyId(onboardingId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Payroll details not found"));
+
+        if (request.getStatus() == PayrollSetupStatus.REJECTED && (request.getRejectionReason() == null || request.getRejectionReason().isBlank())) {
+            throw ApiException.badRequest("Rejection reason is required");
+        }
+        payroll.setStatus(request.getStatus());
+        payroll.setRejectionReason(request.getStatus() == PayrollSetupStatus.REJECTED ? request.getRejectionReason() : null);
+        payroll.setVerifiedBy(userRepository.findById(actor.getId()).orElse(null));
+        payroll.setVerifiedAt(Instant.now());
+
+        PayrollOnboardingDetails saved = payrollRepository.save(payroll);
+        onboardingService.logActivity(saved.getCompany(), saved.getOnboarding(), actor.getId(), actor.getEmail(),
+                "PAYROLL_" + request.getStatus().name(), "PAYROLL_ONBOARDING", saved.getId().toString(),
+                "Reviewed payroll setup -> " + request.getStatus().name());
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "PAYROLL_" + request.getStatus().name(), "PAYROLL_ONBOARDING", saved.getId().toString(),
+                "Payroll setup " + request.getStatus().name(), null);
+        onboardingService.syncWorkflowTasks(saved.getOnboarding());
+        return toPayrollDto(saved);
+    }
+
+    // =========================================================================
+    // Orientation & Training
+    // =========================================================================
+
+    @Transactional(readOnly = true)
+    public List<OrientationTemplateDto> listOrientationTemplates() {
+        UUID companyId = TenantContext.requireCompanyId();
+        return orientationTemplateRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId)
+                .stream().map(this::toOrientTplDto).toList();
+    }
+
+    @Transactional
+    public OrientationTemplateDto createOrientationTemplate(CreateOrientationTemplateRequest request) {
+        UUID companyId = TenantContext.requireCompanyId();
+        Company company = companyRepository.findById(companyId)
+                .orElseThrow(() -> ApiException.notFound("Company not found"));
+        return toOrientTplDto(orientationTemplateRepository.save(OrientationTemplate.builder()
+                .company(company)
+                .name(request.getName().trim())
+                .description(request.getDescription())
+                .defaultDurationMinutes(request.getDefaultDurationMinutes())
+                .agenda(request.getAgenda())
+                .materialsInfo(request.getMaterialsInfo())
+                .active(true)
+                .build()));
+    }
+
+    @Transactional
+    public void deleteOrientationTemplate(UUID id) {
+        UUID companyId = TenantContext.requireCompanyId();
+        OrientationTemplate tpl = orientationTemplateRepository.findByIdAndCompanyId(id, companyId)
+                .orElseThrow(() -> ApiException.notFound("Orientation template not found"));
+        orientationTemplateRepository.delete(tpl);
+    }
+
+    @Transactional(readOnly = true)
+    public List<OrientationSessionDto> listOrientationSessions(UUID onboardingId) {
+        UUID companyId = TenantContext.requireCompanyId();
+        List<OrientationSession> list = onboardingId != null
+                ? orientationSessionRepository.findAllByOnboardingIdAndCompanyIdOrderByScheduledAtAsc(onboardingId, companyId)
+                : orientationSessionRepository.findAllByCompanyIdOrderByScheduledAtAscCreatedAtDesc(companyId);
+        return list.stream().map(this::toOrientSessionDto).toList();
+    }
+
+    @Transactional
+    public OrientationSessionDto createOrientationSession(CreateOrientationSessionRequest request, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        OnboardingRecord record = onboardingRecordRepository.findByIdAndCompanyId(request.getOnboardingId(), companyId)
+                .orElseThrow(() -> ApiException.notFound("Onboarding record not found"));
+
+        OrientationTemplate tpl = request.getTemplateId() != null
+                ? orientationTemplateRepository.findByIdAndCompanyId(request.getTemplateId(), companyId).orElse(null)
+                : null;
+        User coord = request.getCoordinatorUserId() != null
+                ? userRepository.findById(request.getCoordinatorUserId()).orElse(null)
+                : record.getCoordinatorUser();
+
+        OrientationSession saved = orientationSessionRepository.save(OrientationSession.builder()
+                .onboarding(record)
+                .company(record.getCompany())
+                .template(tpl)
+                .sessionType(request.getSessionType())
+                .title(request.getTitle().trim())
+                .description(request.getDescription())
+                .coordinatorUser(coord)
+                .scheduledAt(request.getScheduledAt())
+                .durationMinutes(request.getDurationMinutes() > 0 ? request.getDurationMinutes() : 60)
+                .meetingLink(request.getMeetingLink())
+                .location(request.getLocation())
+                .materialsUrl(request.getMaterialsUrl())
+                .status(OrientationSessionStatus.SCHEDULED)
+                .attendanceStatus(AttendanceStatus.PENDING)
+                .build());
+
+        onboardingService.createNotification(record.getCompany(), record, record.getCandidateUser(),
+                "Orientation Scheduled: " + saved.getTitle(),
+                "You have an orientation session scheduled (" + saved.getSessionType() + ").",
+                "ORIENTATION_SCHEDULED");
+        onboardingService.logActivity(record.getCompany(), record, actor.getId(), actor.getEmail(),
+                "ORIENTATION_SCHEDULED", "ORIENTATION_SESSION", saved.getId().toString(),
+                "Scheduled " + saved.getSessionType() + ": " + saved.getTitle());
+        onboardingService.syncWorkflowTasks(record);
+        return toOrientSessionDto(saved);
+    }
+
+    @Transactional
+    public OrientationSessionDto updateOrientationSession(UUID sessionId, UpdateOrientationSessionRequest request, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        OrientationSession session = orientationSessionRepository.findByIdAndCompanyId(sessionId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Orientation session not found"));
+        if (request.getStatus() != null) session.setStatus(request.getStatus());
+        if (request.getAttendanceStatus() != null) session.setAttendanceStatus(request.getAttendanceStatus());
+        if (request.getScheduledAt() != null) session.setScheduledAt(request.getScheduledAt());
+        if (request.getMeetingLink() != null) session.setMeetingLink(request.getMeetingLink());
+        if (request.getLocation() != null) session.setLocation(request.getLocation());
+        if (request.getFeedback() != null) session.setFeedback(request.getFeedback());
+        if (request.getFeedbackRating() != null) session.setFeedbackRating(request.getFeedbackRating());
+        OrientationSession saved = orientationSessionRepository.save(session);
+        onboardingService.syncWorkflowTasks(saved.getOnboarding());
+        return toOrientSessionDto(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public List<TrainingAssignmentDto> listTrainingAssignments(UUID onboardingId) {
+        UUID companyId = TenantContext.requireCompanyId();
+        List<TrainingAssignment> list = onboardingId != null
+                ? trainingAssignmentRepository.findAllByOnboardingIdAndCompanyIdOrderByCreatedAtAsc(onboardingId, companyId)
+                : trainingAssignmentRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
+        return list.stream().map(this::toTrainingDto).toList();
+    }
+
+    @Transactional
+    public TrainingAssignmentDto createTrainingAssignment(CreateTrainingAssignmentRequest request) {
+        UUID companyId = TenantContext.requireCompanyId();
+        OnboardingRecord record = onboardingRecordRepository.findByIdAndCompanyId(request.getOnboardingId(), companyId)
+                .orElseThrow(() -> ApiException.notFound("Onboarding record not found"));
+        TrainingAssignment saved = trainingAssignmentRepository.save(TrainingAssignment.builder()
+                .onboarding(record)
+                .company(record.getCompany())
+                .title(request.getTitle().trim())
+                .description(request.getDescription())
+                .materialUrl(request.getMaterialUrl())
+                .dueDate(request.getDueDate())
+                .status("ASSIGNED")
+                .build());
+        return toTrainingDto(saved);
+    }
+
+    // =========================================================================
+    // Self-Service Onboarding (Candidate / New Hire scoped to principal.getId())
+    // =========================================================================
+
+    @Transactional
+    public List<SelfServiceOnboardingResponse> getMyOnboardings(UserPrincipal principal) {
+        List<OnboardingRecord> records = onboardingRecordRepository.findAllByCandidateUserIdOrderByCreatedAtDesc(principal.getId());
+        return records.stream().map(r -> {
+            onboardingService.ensureOnboardingInitialized(r);
+            List<OnboardingTask> tasks = onboardingTaskRepository.findAllByOnboardingIdOrderByCreatedAtAsc(r.getId());
+            EmployeeOnboardingProfile prof = employeeProfileRepository.findByOnboardingId(r.getId()).orElse(null);
+            List<OnboardingDocument> docs = documentRepository.findAllByOnboardingIdOrderByCreatedAtAsc(r.getId());
+            List<AgreementSignature> sigs = agreementSignatureRepository.findAllByOnboardingIdOrderByCreatedAtAsc(r.getId());
+            ITProvisioning it = itProvisioningRepository.findByOnboardingId(r.getId()).orElse(null);
+            List<AssetAllocationReference> assets = assetAllocationRepository.findAllByOnboardingIdOrderByCreatedAtAsc(r.getId());
+            PayrollOnboardingDetails payroll = payrollRepository.findByOnboardingId(r.getId()).orElse(null);
+            List<OrientationSession> sessions = orientationSessionRepository.findAllByOnboardingIdOrderByScheduledAtAsc(r.getId());
+            List<TrainingAssignment> trainings = trainingAssignmentRepository.findAllByOnboardingIdOrderByCreatedAtAsc(r.getId());
+            List<OnboardingNotification> notifs = notificationRepository.findTop30ByRecipientUserIdOrderByCreatedAtDesc(principal.getId());
+
+            return SelfServiceOnboardingResponse.builder()
+                    .record(onboardingService.toRecordResponse(r, tasks))
+                    .profile(prof != null ? toEmpProfileDto(prof) : null)
+                    .tasks(tasks.stream().map(onboardingService::toTaskResponse).toList())
+                    .documents(docs.stream().map(this::toDocDto).toList())
+                    .agreements(sigs.stream().map(this::toSignatureDto).toList())
+                    .itProvisioning(it != null ? toITDto(it) : null)
+                    .assets(assets.stream().map(this::toAssetDto).toList())
+                    .payroll(payroll != null ? toPayrollDto(payroll) : null)
+                    .orientationSessions(sessions.stream().map(this::toOrientSessionDto).toList())
+                    .trainings(trainings.stream().map(this::toTrainingDto).toList())
+                    .notifications(notifs.stream().map(this::toNotifDto).toList())
+                    .build();
+        }).toList();
+    }
+
+    @Transactional
+    public EmployeeOnboardingProfileDto updateMyProfile(UUID onboardingId, UpdateEmployeeProfileRequest request, UserPrincipal principal) {
+        OnboardingRecord record = onboardingRecordRepository.findByIdAndCandidateUserId(onboardingId, principal.getId())
+                .orElseThrow(() -> ApiException.notFound("Onboarding record not found"));
+        EmployeeOnboardingProfile prof = employeeProfileRepository.findByOnboardingId(onboardingId)
+                .orElseGet(() -> EmployeeOnboardingProfile.builder()
+                        .onboarding(record)
+                        .company(record.getCompany())
+                        .user(record.getCandidateUser())
+                        .build());
+
+        if (request.getPhone() != null) prof.setPhone(request.getPhone().trim());
+        if (request.getPersonalEmail() != null) prof.setPersonalEmail(request.getPersonalEmail().trim());
+        if (request.getDateOfBirth() != null) prof.setDateOfBirth(request.getDateOfBirth());
+        if (request.getAddress() != null) prof.setAddress(request.getAddress().trim());
+        if (request.getEmergencyContactName() != null) prof.setEmergencyContactName(request.getEmergencyContactName().trim());
+        if (request.getEmergencyContactPhone() != null) prof.setEmergencyContactPhone(request.getEmergencyContactPhone().trim());
+        if (request.getBloodGroup() != null) prof.setBloodGroup(request.getBloodGroup().trim());
+
+        return toEmpProfileDto(employeeProfileRepository.save(prof));
+    }
+
+    @Transactional
+    public OnboardingDocumentDto uploadMyDocument(UUID onboardingId, UUID documentId, String category, String documentName, MultipartFile file, UserPrincipal principal) {
+        OnboardingRecord record = onboardingRecordRepository.findByIdAndCandidateUserId(onboardingId, principal.getId())
+                .orElseThrow(() -> ApiException.notFound("Onboarding record not found"));
+        return saveUploadedDocument(record, documentId, category, documentName, file, principal);
+    }
+
+    @Transactional
+    public FilePayload downloadMyDocument(UUID documentId, UserPrincipal principal) {
+        OnboardingDocument doc = documentRepository.findByIdAndOnboardingCandidateUserId(documentId, principal.getId())
+                .orElseThrow(() -> ApiException.notFound("Document not found"));
+        if (doc.getFileData() == null || doc.getFileData().length == 0) {
+            throw ApiException.notFound("No file uploaded");
+        }
+        return new FilePayload(doc.getFileData(), doc.getFileName() != null ? doc.getFileName() : "document.pdf",
+                doc.getContentType() != null ? doc.getContentType() : "application/octet-stream");
+    }
+
+    @Transactional
+    public AgreementSignatureDto signMyAgreement(UUID signatureId, ESignatureRequest request, UserPrincipal principal) {
+        AgreementSignature sig = agreementSignatureRepository.findByIdAndOnboardingCandidateUserId(signatureId, principal.getId())
+                .orElseThrow(() -> ApiException.notFound("Agreement assignment not found"));
+
+        if (sig.getStatus() == AgreementSignatureStatus.SIGNED) {
+            return toSignatureDto(sig);
+        }
+
+        User signer = userRepository.findById(principal.getId()).orElse(null);
+        sig.setStatus(AgreementSignatureStatus.SIGNED);
+        sig.setProviderStatus("COMPLETED");
+        if (request != null && request.getExternalEnvelopeId() != null) {
+            sig.setExternalEnvelopeId(request.getExternalEnvelopeId());
+        } else if (sig.getExternalEnvelopeId() == null) {
+            sig.setExternalEnvelopeId("ENV-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase(Locale.ROOT));
+        }
+        sig.setSignedByUser(signer);
+        sig.setSignedAt(Instant.now());
+        sig.setSignatureMetadata(request != null ? request.getSignatureMetadata() : "Authenticated e-signature acceptance");
+
+        String receipt = "SIGNED AGREEMENT RECEIPT\n"
+                + "Agreement: " + sig.getAgreement().getTitle() + " (v" + sig.getAgreement().getVersion() + ")\n"
+                + "Signer: " + principal.getFullName() + " <" + principal.getEmail() + ">\n"
+                + "Provider: " + sig.getProviderName() + " | Envelope: " + sig.getExternalEnvelopeId() + "\n"
+                + "Signed At (UTC): " + sig.getSignedAt() + "\n\n"
+                + (sig.getAgreement().getContentText() != null ? sig.getAgreement().getContentText() : "");
+        sig.setSignedFileName(sig.getAgreement().getTitle().replaceAll("[^a-zA-Z0-9_-]+", "_") + "_Signed.txt");
+        sig.setSignedFileData(receipt.getBytes(StandardCharsets.UTF_8));
+
+        AgreementSignature saved = agreementSignatureRepository.save(sig);
+        onboardingService.logActivity(saved.getCompany(), saved.getOnboarding(), principal.getId(), principal.getEmail(),
+                "AGREEMENT_SIGNED", "AGREEMENT_SIGNATURE", saved.getId().toString(),
+                "Signed agreement " + saved.getAgreement().getTitle());
+        onboardingService.syncWorkflowTasks(saved.getOnboarding());
+        return toSignatureDto(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public FilePayload downloadMySignedAgreement(UUID signatureId, UserPrincipal principal) {
+        AgreementSignature sig = agreementSignatureRepository.findByIdAndOnboardingCandidateUserId(signatureId, principal.getId())
+                .orElseThrow(() -> ApiException.notFound("Agreement signature not found"));
+        return buildSignatureDownloadPayload(sig);
+    }
+
+    @Transactional
+    public PayrollOnboardingDto updateMyPayroll(UUID onboardingId, UpdatePayrollRequest request, UserPrincipal principal) {
+        OnboardingRecord record = onboardingRecordRepository.findByIdAndCandidateUserId(onboardingId, principal.getId())
+                .orElseThrow(() -> ApiException.notFound("Onboarding record not found"));
+        PayrollOnboardingDetails payroll = payrollRepository.findByOnboardingId(onboardingId)
+                .orElseGet(() -> PayrollOnboardingDetails.builder()
+                        .onboarding(record)
+                        .company(record.getCompany())
+                        .offeredCtc(record.getOfferedCtc())
+                        .build());
+        applyPayrollUpdate(payroll, request);
+        payroll.setStatus(PayrollSetupStatus.SUBMITTED);
+        PayrollOnboardingDetails saved = payrollRepository.save(payroll);
+        onboardingService.syncWorkflowTasks(record);
+        return toPayrollDto(saved);
+    }
+
+    @Transactional
+    public AssetAllocationDto acknowledgeMyAsset(UUID assetId, UserPrincipal principal) {
+        AssetAllocationReference asset = assetAllocationRepository.findByIdAndOnboardingCandidateUserId(assetId, principal.getId())
+                .orElseThrow(() -> ApiException.notFound("Asset allocation not found"));
+        asset.setStatus(AssetAllocationStatus.ACKNOWLEDGED);
+        asset.setAcknowledgedAt(Instant.now());
+        AssetAllocationReference saved = assetAllocationRepository.save(asset);
+        onboardingService.syncWorkflowTasks(saved.getOnboarding());
+        return toAssetDto(saved);
+    }
+
+    @Transactional
+    public OnboardingTaskResponse updateMyTaskStatus(UUID taskId, OnboardingTaskStatus status, UserPrincipal principal) {
+        OnboardingTask task = onboardingTaskRepository.findByIdAndOnboardingCandidateUserId(taskId, principal.getId())
+                .orElseThrow(() -> ApiException.notFound("Onboarding task not found"));
+        if (task.getAssignedDepartment() != OnboardingDepartment.EMPLOYEE
+                && !principal.getId().equals(task.getAssignedToUser() != null ? task.getAssignedToUser().getId() : null)) {
+            throw ApiException.forbidden("You can only update self-service tasks assigned to you");
+        }
+        if (status == OnboardingTaskStatus.COMPLETED && task.isApprovalRequired() && task.getApprovedAt() == null) {
+            throw ApiException.badRequest("This task requires HR/manager approval");
+        }
+        task.setStatus(status);
+        task.setCompletedAt(status == OnboardingTaskStatus.COMPLETED ? Instant.now() : null);
+        return onboardingService.toTaskResponse(onboardingTaskRepository.save(task));
+    }
+
+    @Transactional
+    public OrientationSessionDto submitMyOrientationFeedback(UUID sessionId, String feedback, Integer rating, UserPrincipal principal) {
+        OrientationSession session = orientationSessionRepository.findByIdAndOnboardingCandidateUserId(sessionId, principal.getId())
+                .orElseThrow(() -> ApiException.notFound("Orientation session not found"));
+        session.setFeedback(feedback);
+        session.setFeedbackRating(rating);
+        return toOrientSessionDto(orientationSessionRepository.save(session));
+    }
+
+    @Transactional
+    public TrainingAssignmentDto completeMyTraining(UUID trainingId, UserPrincipal principal) {
+        TrainingAssignment tr = trainingAssignmentRepository.findByIdAndOnboardingCandidateUserId(trainingId, principal.getId())
+                .orElseThrow(() -> ApiException.notFound("Training assignment not found"));
+        tr.setStatus("COMPLETED");
+        tr.setCompletedAt(Instant.now());
+        return toTrainingDto(trainingAssignmentRepository.save(tr));
+    }
+
+    @Transactional
+    public void markNotificationRead(UUID notificationId, UserPrincipal principal) {
+        OnboardingNotification n = notificationRepository.findByIdAndRecipientUserId(notificationId, principal.getId())
+                .orElseThrow(() -> ApiException.notFound("Notification not found"));
+        n.setRead(true);
+        n.setReadAt(Instant.now());
+        notificationRepository.save(n);
+    }
+
+    // =========================================================================
+    // Private Helpers
+    // =========================================================================
+
+    private OnboardingDocumentDto saveUploadedDocument(OnboardingRecord record, UUID documentId, String category, String documentName, MultipartFile file, UserPrincipal actor) {
+        validateFile(file);
+        User uploader = userRepository.findById(actor.getId()).orElse(null);
+
+        OnboardingDocument doc;
+        if (documentId != null) {
+            doc = documentRepository.findByIdAndCompanyId(documentId, record.getCompany().getId())
+                    .orElseThrow(() -> ApiException.notFound("Document placeholder not found"));
+            doc.setVersionNumber(doc.getVersionNumber() + 1);
+        } else {
+            doc = OnboardingDocument.builder()
+                    .onboarding(record)
+                    .company(record.getCompany())
+                    .category(category != null && !category.isBlank() ? category.trim().toUpperCase(Locale.ROOT) : "OTHER")
+                    .documentName(documentName != null && !documentName.isBlank() ? documentName.trim() : file.getOriginalFilename())
+                    .versionNumber(1)
+                    .build();
+        }
+
+        try {
+            doc.setFileData(file.getBytes());
+        } catch (IOException e) {
+            throw ApiException.badRequest("Failed to read uploaded file");
+        }
+        doc.setFileName(file.getOriginalFilename());
+        doc.setContentType(file.getContentType() != null ? file.getContentType() : "application/octet-stream");
+        doc.setFileSizeBytes(file.getSize());
+        doc.setStatus(OnboardingDocumentStatus.UPLOADED);
+        doc.setRejectionReason(null);
+        doc.setUploadedBy(uploader);
+        doc.setUploadedAt(Instant.now());
+
+        OnboardingDocument saved = documentRepository.save(doc);
+        verificationRepository.save(DocumentVerification.builder()
+                .document(saved)
+                .company(saved.getCompany())
+                .action("UPLOADED")
+                .remarks("Uploaded v" + saved.getVersionNumber() + ": " + saved.getFileName())
+                .actedBy(uploader)
+                .actedAt(Instant.now())
+                .build());
+
+        onboardingService.logActivity(saved.getCompany(), record, actor.getId(), actor.getEmail(),
+                "DOCUMENT_UPLOADED", "ONBOARDING_DOCUMENT", saved.getId().toString(),
+                "Uploaded " + saved.getDocumentName() + " (" + saved.getFileName() + ")");
+        onboardingService.syncWorkflowTasks(record);
+        return toDocDto(saved);
+    }
+
+    private void validateFile(MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw ApiException.badRequest("Please select a file to upload");
+        }
+        if (file.getSize() > MAX_DOC_SIZE_BYTES) {
+            throw ApiException.badRequest("File size must not exceed 10 MB");
+        }
+        String name = file.getOriginalFilename() != null ? file.getOriginalFilename().toLowerCase(Locale.ROOT) : "";
+        boolean ok = ALLOWED_DOC_EXTENSIONS.stream().anyMatch(name::endsWith);
+        if (!ok) {
+            throw ApiException.badRequest("Unsupported file type. Allowed: PDF, PNG, JPG, JPEG, DOC, DOCX");
+        }
+    }
+
+    private void applyPayrollUpdate(PayrollOnboardingDetails p, UpdatePayrollRequest r) {
+        if (r.getBankName() != null) p.setBankName(r.getBankName().trim());
+        if (r.getAccountHolderName() != null) p.setAccountHolderName(r.getAccountHolderName().trim());
+        if (r.getAccountNumber() != null && !r.getAccountNumber().isBlank()) {
+            String raw = r.getAccountNumber().trim();
+            String last4 = raw.length() > 4 ? raw.substring(raw.length() - 4) : raw;
+            p.setAccountNumberMasked("****" + last4);
+            p.setAccountNumberEncrypted(Base64.getEncoder().encodeToString(raw.getBytes(StandardCharsets.UTF_8)));
+        }
+        if (r.getIfscOrRoutingCode() != null) p.setIfscOrRoutingCode(r.getIfscOrRoutingCode().trim().toUpperCase(Locale.ROOT));
+        if (r.getPanNumber() != null) p.setPanNumber(r.getPanNumber().trim().toUpperCase(Locale.ROOT));
+        if (r.getPfUanNumber() != null) p.setPfUanNumber(r.getPfUanNumber().trim());
+        if (r.getTaxRegime() != null) p.setTaxRegime(r.getTaxRegime().trim());
+        if (r.getTaxDeclarations() != null) p.setTaxDeclarations(r.getTaxDeclarations());
+        if (r.getSalaryStructureConfirmed() != null) p.setSalaryStructureConfirmed(r.getSalaryStructureConfirmed());
+    }
+
+    private FilePayload buildSignatureDownloadPayload(AgreementSignature sig) {
+        if (sig.getSignedFileData() != null && sig.getSignedFileData().length > 0) {
+            return new FilePayload(sig.getSignedFileData(),
+                    sig.getSignedFileName() != null ? sig.getSignedFileName() : "signed_agreement.txt",
+                    "text/plain");
+        }
+        if (sig.getAgreement().getFileData() != null && sig.getAgreement().getFileData().length > 0) {
+            return new FilePayload(sig.getAgreement().getFileData(),
+                    sig.getAgreement().getFileName() != null ? sig.getAgreement().getFileName() : "agreement.pdf",
+                    sig.getAgreement().getContentType() != null ? sig.getAgreement().getContentType() : "application/octet-stream");
+        }
+        String text = (sig.getAgreement().getTitle() + "\n\n" + Optional.ofNullable(sig.getAgreement().getContentText()).orElse(""));
+        return new FilePayload(text.getBytes(StandardCharsets.UTF_8), "agreement.txt", "text/plain");
+    }
+
+    private DocumentConfigDto toDocConfigDto(OnboardingDocumentConfig c) {
+        return DocumentConfigDto.builder()
+                .id(c.getId()).category(c.getCategory()).documentName(c.getDocumentName())
+                .description(c.getDescription()).mandatory(c.isMandatory())
+                .verificationRequired(c.isVerificationRequired()).active(c.isActive()).build();
+    }
+
+    private OnboardingDocumentDto toDocDto(OnboardingDocument d) {
+        return OnboardingDocumentDto.builder()
+                .id(d.getId()).onboardingId(d.getOnboarding().getId())
+                .candidateName(d.getOnboarding().getCandidateUser().getFullName())
+                .configId(d.getConfig() != null ? d.getConfig().getId() : null)
+                .category(d.getCategory()).documentName(d.getDocumentName())
+                .fileName(d.getFileName()).contentType(d.getContentType()).fileSizeBytes(d.getFileSizeBytes())
+                .hasFile(d.getFileData() != null && d.getFileData().length > 0)
+                .status(d.getStatus()).rejectionReason(d.getRejectionReason())
+                .uploadedBy(d.getUploadedBy() != null ? d.getUploadedBy().getId() : null)
+                .uploadedByName(d.getUploadedBy() != null ? d.getUploadedBy().getFullName() : null)
+                .uploadedAt(d.getUploadedAt())
+                .verifiedBy(d.getVerifiedBy() != null ? d.getVerifiedBy().getId() : null)
+                .verifiedByName(d.getVerifiedBy() != null ? d.getVerifiedBy().getFullName() : null)
+                .verifiedAt(d.getVerifiedAt()).versionNumber(d.getVersionNumber()).build();
+    }
+
+    private AgreementDto toAgreementDto(Agreement a) {
+        return AgreementDto.builder()
+                .id(a.getId()).title(a.getTitle()).agreementType(a.getAgreementType())
+                .version(a.getVersion()).contentText(a.getContentText()).fileName(a.getFileName())
+                .hasFile(a.getFileData() != null && a.getFileData().length > 0)
+                .mandatory(a.isMandatory()).active(a.isActive()).expiryDays(a.getExpiryDays())
+                .createdAt(a.getCreatedAt()).build();
+    }
+
+    private AgreementSignatureDto toSignatureDto(AgreementSignature s) {
+        return AgreementSignatureDto.builder()
+                .id(s.getId()).onboardingId(s.getOnboarding().getId())
+                .candidateName(s.getOnboarding().getCandidateUser().getFullName())
+                .agreementId(s.getAgreement().getId()).agreementTitle(s.getAgreement().getTitle())
+                .agreementType(s.getAgreement().getAgreementType()).agreementVersion(s.getAgreement().getVersion())
+                .agreementContentText(s.getAgreement().getContentText())
+                .status(s.getStatus()).providerName(s.getProviderName())
+                .externalEnvelopeId(s.getExternalEnvelopeId()).providerStatus(s.getProviderStatus())
+                .signedByName(s.getSignedByUser() != null ? s.getSignedByUser().getFullName() : null)
+                .signedAt(s.getSignedAt()).expiresAt(s.getExpiresAt())
+                .signedFileName(s.getSignedFileName())
+                .hasSignedFile(s.getSignedFileData() != null && s.getSignedFileData().length > 0)
+                .versionNumber(s.getVersionNumber()).build();
+    }
+
+    private ITProvisioningDto toITDto(ITProvisioning it) {
+        return ITProvisioningDto.builder()
+                .id(it.getId()).onboardingId(it.getOnboarding().getId())
+                .candidateName(it.getOnboarding().getCandidateUser().getFullName())
+                .corporateEmail(it.getCorporateEmail()).emailStatus(it.getEmailStatus())
+                .ssoAccountId(it.getSsoAccountId()).ssoStatus(it.getSsoStatus())
+                .applicationAccess(it.getApplicationAccess()).idCardNumber(it.getIdCardNumber())
+                .idCardStatus(it.getIdCardStatus()).softwareLicenses(it.getSoftwareLicenses())
+                .notes(it.getNotes())
+                .provisionedByName(it.getProvisionedBy() != null ? it.getProvisionedBy().getFullName() : null)
+                .provisionedAt(it.getProvisionedAt()).build();
+    }
+
+    private AssetAllocationDto toAssetDto(AssetAllocationReference a) {
+        return AssetAllocationDto.builder()
+                .id(a.getId()).onboardingId(a.getOnboarding().getId())
+                .candidateName(a.getOnboarding().getCandidateUser().getFullName())
+                .assetType(a.getAssetType()).assetTag(a.getAssetTag()).assetName(a.getAssetName())
+                .externalAssetId(a.getExternalAssetId()).serialNumber(a.getSerialNumber())
+                .status(a.getStatus())
+                .allocatedByName(a.getAllocatedBy() != null ? a.getAllocatedBy().getFullName() : null)
+                .allocatedAt(a.getAllocatedAt()).acknowledgedAt(a.getAcknowledgedAt())
+                .notes(a.getNotes()).build();
+    }
+
+    private PayrollOnboardingDto toPayrollDto(PayrollOnboardingDetails p) {
+        return PayrollOnboardingDto.builder()
+                .id(p.getId()).onboardingId(p.getOnboarding().getId())
+                .candidateName(p.getOnboarding().getCandidateUser().getFullName())
+                .offeredCtc(p.getOfferedCtc()).bankName(p.getBankName())
+                .accountHolderName(p.getAccountHolderName()).accountNumberMasked(p.getAccountNumberMasked())
+                .ifscOrRoutingCode(p.getIfscOrRoutingCode()).panNumber(p.getPanNumber())
+                .pfUanNumber(p.getPfUanNumber()).taxRegime(p.getTaxRegime())
+                .taxDeclarations(p.getTaxDeclarations()).salaryStructureConfirmed(p.isSalaryStructureConfirmed())
+                .status(p.getStatus()).rejectionReason(p.getRejectionReason())
+                .verifiedByName(p.getVerifiedBy() != null ? p.getVerifiedBy().getFullName() : null)
+                .verifiedAt(p.getVerifiedAt()).build();
+    }
+
+    private OrientationTemplateDto toOrientTplDto(OrientationTemplate t) {
+        return OrientationTemplateDto.builder()
+                .id(t.getId()).name(t.getName()).description(t.getDescription())
+                .defaultDurationMinutes(t.getDefaultDurationMinutes()).agenda(t.getAgenda())
+                .materialsInfo(t.getMaterialsInfo()).active(t.isActive()).build();
+    }
+
+    private OrientationSessionDto toOrientSessionDto(OrientationSession s) {
+        return OrientationSessionDto.builder()
+                .id(s.getId()).onboardingId(s.getOnboarding().getId())
+                .candidateName(s.getOnboarding().getCandidateUser().getFullName())
+                .templateId(s.getTemplate() != null ? s.getTemplate().getId() : null)
+                .sessionType(s.getSessionType()).title(s.getTitle()).description(s.getDescription())
+                .coordinatorUserId(s.getCoordinatorUser() != null ? s.getCoordinatorUser().getId() : null)
+                .coordinatorName(s.getCoordinatorUser() != null ? s.getCoordinatorUser().getFullName() : null)
+                .scheduledAt(s.getScheduledAt()).durationMinutes(s.getDurationMinutes())
+                .meetingLink(s.getMeetingLink()).location(s.getLocation()).materialsUrl(s.getMaterialsUrl())
+                .status(s.getStatus()).attendanceStatus(s.getAttendanceStatus())
+                .feedback(s.getFeedback()).feedbackRating(s.getFeedbackRating()).build();
+    }
+
+    private TrainingAssignmentDto toTrainingDto(TrainingAssignment t) {
+        return TrainingAssignmentDto.builder()
+                .id(t.getId()).onboardingId(t.getOnboarding().getId())
+                .candidateName(t.getOnboarding().getCandidateUser().getFullName())
+                .title(t.getTitle()).description(t.getDescription()).materialUrl(t.getMaterialUrl())
+                .dueDate(t.getDueDate()).status(t.getStatus()).completedAt(t.getCompletedAt()).build();
+    }
+
+    private EmployeeOnboardingProfileDto toEmpProfileDto(EmployeeOnboardingProfile p) {
+        return EmployeeOnboardingProfileDto.builder()
+                .id(p.getId()).onboardingId(p.getOnboarding().getId())
+                .phone(p.getPhone()).personalEmail(p.getPersonalEmail()).dateOfBirth(p.getDateOfBirth())
+                .address(p.getAddress()).emergencyContactName(p.getEmergencyContactName())
+                .emergencyContactPhone(p.getEmergencyContactPhone()).bloodGroup(p.getBloodGroup()).build();
+    }
+
+    private OnboardingNotificationDto toNotifDto(OnboardingNotification n) {
+        return OnboardingNotificationDto.builder()
+                .id(n.getId()).onboardingId(n.getOnboarding() != null ? n.getOnboarding().getId() : null)
+                .title(n.getTitle()).message(n.getMessage()).notificationType(n.getNotificationType())
+                .read(n.isRead()).createdAt(n.getCreatedAt()).build();
+    }
+}

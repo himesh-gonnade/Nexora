@@ -10,4 +10,7 @@ public interface OnboardingRecordRepository extends JpaRepository<OnboardingReco
     List<OnboardingRecord> findAllByCompanyIdOrderByCreatedAtDesc(UUID companyId);
     Optional<OnboardingRecord> findByIdAndCompanyId(UUID id, UUID companyId);
     Optional<OnboardingRecord> findByOfferId(UUID offerId);
+    List<OnboardingRecord> findAllByCandidateUserIdOrderByCreatedAtDesc(UUID candidateUserId);
+    Optional<OnboardingRecord> findByIdAndCandidateUserId(UUID id, UUID candidateUserId);
+    boolean existsByOfferId(UUID offerId);
 }

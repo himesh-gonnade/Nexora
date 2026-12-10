@@ -2,6 +2,7 @@ package com.enterprise.platform.onboarding;
 
 import com.enterprise.platform.common.BaseEntity;
 import com.enterprise.platform.company.Company;
+import com.enterprise.platform.user.User;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -28,7 +29,7 @@ public class OnboardingTask extends BaseEntity {
     @Column(name = "title", nullable = false, length = 200)
     private String title;
 
-    @Column(name = "description")
+    @Column(name = "description", columnDefinition = "TEXT")
     private String description;
 
     @Enumerated(EnumType.STRING)
@@ -40,4 +41,47 @@ public class OnboardingTask extends BaseEntity {
 
     @Column(name = "completed_at")
     private Instant completedAt;
+
+    @Builder.Default
+    @Enumerated(EnumType.STRING)
+    @Column(name = "assigned_department", nullable = false, length = 50)
+    private OnboardingDepartment assignedDepartment = OnboardingDepartment.HR;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "assigned_to_user_id")
+    private User assignedToUser;
+
+    @Builder.Default
+    @Enumerated(EnumType.STRING)
+    @Column(name = "priority", nullable = false, length = 20)
+    private TaskPriority priority = TaskPriority.MEDIUM;
+
+    @Builder.Default
+    @Enumerated(EnumType.STRING)
+    @Column(name = "stage", nullable = false, length = 50)
+    private OnboardingLifecycleStage stage = OnboardingLifecycleStage.PRE_JOINING;
+
+    @Builder.Default
+    @Column(name = "approval_required", nullable = false)
+    private boolean approvalRequired = false;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "approved_by")
+    private User approvedBy;
+
+    @Column(name = "approved_at")
+    private Instant approvedAt;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "depends_on_task_id")
+    private OnboardingTask dependsOnTask;
+
+    @Column(name = "attachment_name", length = 255)
+    private String attachmentName;
+
+    @Column(name = "comments", columnDefinition = "TEXT")
+    private String comments;
+
+    @Column(name = "reminder_sent_at")
+    private Instant reminderSentAt;
 }

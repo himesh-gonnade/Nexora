@@ -8,7 +8,49 @@ export type InterviewMode = 'ONLINE' | 'OFFLINE';
 export type InterviewStatus = 'SCHEDULED' | 'IN_PROGRESS' | 'RESCHEDULED' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW';
 export type InterviewOutcome = 'PASSED' | 'FAILED';
 export type OfferStatus = 'PENDING' | 'ACCEPTED' | 'DECLINED' | 'REJECTED';
-export type OnboardingTaskStatus = 'PENDING' | 'IN_PROGRESS' | 'COMPLETED';
+export type OnboardingTaskStatus = 'PENDING' | 'IN_PROGRESS' | 'COMPLETED' | 'BLOCKED';
+export type OnboardingStatus = 'PENDING' | 'NOT_STARTED' | 'IN_PROGRESS' | 'COMPLETED' | 'ON_HOLD' | 'CANCELLED';
+export type OnboardingLifecycleStage =
+  | 'OFFER_ACCEPTED'
+  | 'PRE_JOINING'
+  | 'DOCUMENT_VERIFICATION'
+  | 'AGREEMENTS'
+  | 'DEPARTMENTAL_TASKS'
+  | 'JOINING_CONFIRMED'
+  | 'ORIENTATION'
+  | 'ACTIVATED';
+export type EmployeeActivationStatus = 'NOT_ACTIVATED' | 'READY_FOR_ACTIVATION' | 'ACTIVATED';
+export type OnboardingDepartment = 'HR' | 'IT' | 'FINANCE' | 'REPORTING_MANAGER' | 'EMPLOYEE' | 'OTHER';
+export type TaskPriority = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+export type OnboardingDocumentStatus =
+  | 'PENDING_UPLOAD'
+  | 'UPLOADED'
+  | 'UNDER_REVIEW'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'REUPLOAD_REQUESTED';
+export type AgreementType =
+  | 'EMPLOYMENT_AGREEMENT'
+  | 'NDA'
+  | 'EMPLOYEE_HANDBOOK'
+  | 'CODE_OF_CONDUCT'
+  | 'COMPANY_POLICY'
+  | 'CUSTOM';
+export type AgreementSignatureStatus = 'PENDING' | 'SENT_FOR_SIGNATURE' | 'VIEWED' | 'SIGNED' | 'DECLINED' | 'EXPIRED';
+export type AssetAllocationStatus = 'REQUESTED' | 'ALLOCATED' | 'ACKNOWLEDGED' | 'RETURNED';
+export type PayrollSetupStatus = 'PENDING' | 'SUBMITTED' | 'VERIFIED' | 'APPROVED' | 'REJECTED';
+export type OrientationSessionType =
+  | 'DAY_1_ORIENTATION'
+  | 'COMPANY_INTRO'
+  | 'POLICY_INTRO'
+  | 'DEPARTMENT_INTRO'
+  | 'MANAGER_INTRO'
+  | 'TRAINING'
+  | 'FOLLOWUP_DAY_7'
+  | 'FOLLOWUP_DAY_30'
+  | 'FOLLOWUP_DAY_90';
+export type OrientationSessionStatus = 'SCHEDULED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
+export type AttendanceStatus = 'PENDING' | 'ATTENDED' | 'ABSENT';
 
 export interface Company {
   id: string;
@@ -337,21 +379,380 @@ export interface OfferLetter {
 
 export interface OnboardingTask {
   id: string;
+  onboardingId: string;
+  candidateName?: string;
   title: string;
   description?: string;
   status: OnboardingTaskStatus;
   dueDate?: string;
   completedAt?: string;
+  assignedDepartment: OnboardingDepartment;
+  assignedToUserId?: string;
+  assignedToName?: string;
+  priority: TaskPriority;
+  stage: OnboardingLifecycleStage;
+  approvalRequired: boolean;
+  approvedBy?: string;
+  approvedByName?: string;
+  approvedAt?: string;
+  dependsOnTaskId?: string;
+  dependsOnTaskTitle?: string;
+  attachmentName?: string;
+  comments?: string;
+  overdue: boolean;
 }
 
 export interface OnboardingRecord {
   id: string;
+  companyId: string;
   candidateUserId: string;
   candidateName: string;
   candidateEmail: string;
+  candidatePhone?: string;
+  applicationId: string;
+  offerId: string;
   positionTitle: string;
+  departmentId?: string;
+  departmentName?: string;
+  templateId?: string;
+  templateName?: string;
+  coordinatorUserId?: string;
+  coordinatorName?: string;
+  reportingManagerId?: string;
+  reportingManagerName?: string;
+  offeredCtc?: string;
+  recruitmentSource?: string;
   startDate: string;
-  status: 'PENDING' | 'IN_PROGRESS' | 'COMPLETED';
+  status: OnboardingStatus;
+  lifecycleStage: OnboardingLifecycleStage;
+  activationStatus: EmployeeActivationStatus;
+  activatedAt?: string;
+  activatedMembershipId?: string;
+  joiningConfirmed: boolean;
+  joiningConfirmedAt?: string;
+  holdReason?: string;
+  cancellationReason?: string;
+  progressPercent: number;
+  completedTaskCount: number;
+  totalTaskCount: number;
   tasks: OnboardingTask[];
   createdAt: string;
+  completedAt?: string;
+}
+
+export interface OnboardingDashboard {
+  totalInOnboarding: number;
+  notStarted: number;
+  inProgress: number;
+  completed: number;
+  onHold: number;
+  cancelled: number;
+  delayedOnboarding: number;
+  upcomingJoiningDates: number;
+  pendingHrApprovals: number;
+  pendingDocuments: number;
+  overdueTasks: number;
+  totalTasks: number;
+  completedTasks: number;
+  upcomingJoinings: Array<{
+    onboardingId: string;
+    candidateName: string;
+    positionTitle: string;
+    departmentName: string;
+    startDate: string;
+    status: OnboardingStatus;
+    joiningConfirmed: boolean;
+  }>;
+  departmentProgress: Array<{
+    departmentName: string;
+    totalHires: number;
+    completedHires: number;
+    inProgressHires: number;
+    averageProgressPercent: number;
+  }>;
+  recentActivities: OnboardingActivityLog[];
+}
+
+export interface OnboardingActivityLog {
+  id: string;
+  onboardingId?: string;
+  actorEmail?: string;
+  action: string;
+  entityType: string;
+  entityId?: string;
+  details?: string;
+  createdAt: string;
+}
+
+export interface OnboardingDocumentConfig {
+  id: string;
+  category: string;
+  documentName: string;
+  description?: string;
+  mandatory: boolean;
+  verificationRequired: boolean;
+  active: boolean;
+}
+
+export interface OnboardingDocument {
+  id: string;
+  onboardingId: string;
+  candidateName?: string;
+  configId?: string;
+  category: string;
+  documentName: string;
+  fileName?: string;
+  contentType?: string;
+  fileSizeBytes?: number;
+  hasFile: boolean;
+  status: OnboardingDocumentStatus;
+  rejectionReason?: string;
+  uploadedByName?: string;
+  uploadedAt?: string;
+  verifiedByName?: string;
+  verifiedAt?: string;
+  versionNumber: number;
+}
+
+export interface DocumentVerificationLog {
+  id: string;
+  documentId: string;
+  action: string;
+  remarks?: string;
+  actedByName?: string;
+  actedAt: string;
+}
+
+export interface Agreement {
+  id: string;
+  title: string;
+  agreementType: AgreementType;
+  version: string;
+  contentText?: string;
+  fileName?: string;
+  hasFile: boolean;
+  mandatory: boolean;
+  active: boolean;
+  expiryDays?: number;
+  createdAt: string;
+}
+
+export interface AgreementSignature {
+  id: string;
+  onboardingId: string;
+  candidateName?: string;
+  agreementId: string;
+  agreementTitle: string;
+  agreementType: AgreementType;
+  agreementVersion: string;
+  agreementContentText?: string;
+  status: AgreementSignatureStatus;
+  providerName: string;
+  externalEnvelopeId?: string;
+  providerStatus?: string;
+  signedByName?: string;
+  signedAt?: string;
+  expiresAt?: string;
+  signedFileName?: string;
+  hasSignedFile: boolean;
+  versionNumber: number;
+}
+
+export interface ITProvisioning {
+  id: string;
+  onboardingId: string;
+  candidateName?: string;
+  corporateEmail?: string;
+  emailStatus: string;
+  ssoAccountId?: string;
+  ssoStatus: string;
+  applicationAccess?: string;
+  idCardNumber?: string;
+  idCardStatus: string;
+  softwareLicenses?: string;
+  notes?: string;
+  provisionedByName?: string;
+  provisionedAt?: string;
+}
+
+export interface AssetAllocation {
+  id: string;
+  onboardingId: string;
+  candidateName?: string;
+  assetType: string;
+  assetTag?: string;
+  assetName: string;
+  externalAssetId?: string;
+  serialNumber?: string;
+  status: AssetAllocationStatus;
+  allocatedByName?: string;
+  allocatedAt?: string;
+  acknowledgedAt?: string;
+  notes?: string;
+}
+
+export interface PayrollOnboarding {
+  id: string;
+  onboardingId: string;
+  candidateName?: string;
+  offeredCtc?: string;
+  bankName?: string;
+  accountHolderName?: string;
+  accountNumberMasked?: string;
+  ifscOrRoutingCode?: string;
+  panNumber?: string;
+  pfUanNumber?: string;
+  taxRegime?: string;
+  taxDeclarations?: string;
+  salaryStructureConfirmed: boolean;
+  status: PayrollSetupStatus;
+  rejectionReason?: string;
+  verifiedByName?: string;
+  verifiedAt?: string;
+}
+
+export interface OrientationTemplate {
+  id: string;
+  name: string;
+  description?: string;
+  defaultDurationMinutes: number;
+  agenda?: string;
+  materialsInfo?: string;
+  active: boolean;
+}
+
+export interface OrientationSession {
+  id: string;
+  onboardingId: string;
+  candidateName?: string;
+  templateId?: string;
+  sessionType: OrientationSessionType;
+  title: string;
+  description?: string;
+  coordinatorUserId?: string;
+  coordinatorName?: string;
+  scheduledAt?: string;
+  durationMinutes: number;
+  meetingLink?: string;
+  location?: string;
+  materialsUrl?: string;
+  status: OrientationSessionStatus;
+  attendanceStatus: AttendanceStatus;
+  feedback?: string;
+  feedbackRating?: number;
+}
+
+export interface TrainingAssignment {
+  id: string;
+  onboardingId: string;
+  candidateName?: string;
+  title: string;
+  description?: string;
+  materialUrl?: string;
+  dueDate?: string;
+  status: string;
+  completedAt?: string;
+}
+
+export interface OnboardingTemplateTask {
+  id?: string;
+  title: string;
+  description?: string;
+  assignedDepartment: OnboardingDepartment;
+  defaultOwnerRole?: string;
+  priority: TaskPriority;
+  dueDaysOffset: number;
+  approvalRequired: boolean;
+  dependencyOrder?: number;
+  stage: OnboardingLifecycleStage;
+  conditionExpression?: string;
+  sortOrder: number;
+}
+
+export interface OnboardingTemplate {
+  id: string;
+  name: string;
+  description?: string;
+  departmentId?: string;
+  departmentName?: string;
+  designation?: string;
+  employmentType?: EmploymentType;
+  defaultTemplate: boolean;
+  active: boolean;
+  tasks: OnboardingTemplateTask[];
+  createdAt: string;
+}
+
+export interface OnboardingSettings {
+  id: string;
+  autoStartOnOfferAccept: boolean;
+  allowActivationWithNonCriticalTasks: boolean;
+  defaultDueDaysOffset: number;
+  emailNotificationsEnabled: boolean;
+  inAppNotificationsEnabled: boolean;
+  taskAssignmentAlerts: boolean;
+  dueDateReminders: boolean;
+  overdueNotifications: boolean;
+  reminderDaysBeforeDue: number;
+  defaultHrOwnerId?: string;
+  defaultItOwnerId?: string;
+  defaultFinanceOwnerId?: string;
+  eSignatureProvider: string;
+}
+
+export interface OnboardingReports {
+  totalOnboardings: number;
+  completedOnboardings: number;
+  activatedEmployees: number;
+  averageCompletionDays: number;
+  statusBreakdown: Record<string, number>;
+  documentStatusBreakdown: Record<string, number>;
+  taskStatusBreakdown: Record<string, number>;
+  overdueTaskCount: number;
+  itProvisionedCount: number;
+  itPendingCount: number;
+  departmentReports: Array<{
+    departmentName: string;
+    totalHires: number;
+    completedHires: number;
+    inProgressHires: number;
+    averageProgressPercent: number;
+  }>;
+  employeeReports: OnboardingRecord[];
+}
+
+export interface EmployeeOnboardingProfile {
+  id: string;
+  onboardingId: string;
+  phone?: string;
+  personalEmail?: string;
+  dateOfBirth?: string;
+  address?: string;
+  emergencyContactName?: string;
+  emergencyContactPhone?: string;
+  bloodGroup?: string;
+}
+
+export interface OnboardingNotification {
+  id: string;
+  onboardingId?: string;
+  title: string;
+  message: string;
+  notificationType: string;
+  read: boolean;
+  createdAt: string;
+}
+
+export interface SelfServiceOnboarding {
+  record: OnboardingRecord;
+  profile?: EmployeeOnboardingProfile;
+  tasks: OnboardingTask[];
+  documents: OnboardingDocument[];
+  agreements: AgreementSignature[];
+  itProvisioning?: ITProvisioning;
+  assets: AssetAllocation[];
+  payroll?: PayrollOnboarding;
+  orientationSessions: OrientationSession[];
+  trainings: TrainingAssignment[];
+  notifications: OnboardingNotification[];
 }

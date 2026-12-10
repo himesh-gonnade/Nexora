@@ -21,15 +21,44 @@ import type {
   JobStatus,
   MembershipStatus,
   OfferLetter,
+  OnboardingActivityLog,
+  OnboardingDashboard,
+  OnboardingDepartment,
+  OnboardingDocument,
+  OnboardingDocumentConfig,
+  OnboardingDocumentStatus,
+  OnboardingLifecycleStage,
   OnboardingRecord,
+  OnboardingReports,
+  OnboardingSettings,
+  OnboardingStatus,
   OnboardingTask,
   OnboardingTaskStatus,
+  OnboardingTemplate,
+  OrientationSession,
+  OrientationSessionStatus,
+  OrientationSessionType,
+  OrientationTemplate,
   PageResponse,
+  PayrollOnboarding,
+  PayrollSetupStatus,
   Permission,
   PipelineStageConfig,
   PlatformModule,
   PlatformStats,
   Role,
+  SelfServiceOnboarding,
+  TaskPriority,
+  TrainingAssignment,
+  Agreement,
+  AgreementSignature,
+  AgreementType,
+  AssetAllocation,
+  AssetAllocationStatus,
+  AttendanceStatus,
+  DocumentVerificationLog,
+  EmployeeOnboardingProfile,
+  ITProvisioning,
 } from '../types/platform';
 
 export const platformApi = {
@@ -270,11 +299,326 @@ export const platformApi = {
   }) => (await apiClient.post<ApiResponse<OfferLetter>>('/api/v1/hiring/offers', payload)).data.data,
 
   // Onboarding
+  getOnboardingDashboard: async (params?: {
+    departmentId?: string;
+    designation?: string;
+    status?: OnboardingStatus;
+    fromDate?: string;
+    toDate?: string;
+  }) => (await apiClient.get<ApiResponse<OnboardingDashboard>>('/api/v1/company/onboarding/dashboard', { params })).data.data,
+  getOnboardingReports: async (params?: { fromDate?: string; toDate?: string; departmentId?: string }) =>
+    (await apiClient.get<ApiResponse<OnboardingReports>>('/api/v1/company/onboarding/reports', { params })).data.data,
+  exportOnboardingReportCsv: async (params?: { fromDate?: string; toDate?: string; departmentId?: string }) =>
+    (await apiClient.get<Blob>('/api/v1/company/onboarding/reports/export', { params, responseType: 'blob' })).data,
   listOnboardings: async () =>
     (await apiClient.get<ApiResponse<OnboardingRecord[]>>('/api/v1/company/onboarding')).data.data,
+  getOnboarding: async (onboardingId: string) =>
+    (await apiClient.get<ApiResponse<OnboardingRecord>>(`/api/v1/company/onboarding/${onboardingId}`)).data.data,
+  listAcceptedOffersPendingOnboarding: async () =>
+    (await apiClient.get<ApiResponse<Array<{
+      offerId: string;
+      applicationId: string;
+      candidateName: string;
+      candidateEmail: string;
+      positionTitle: string;
+      salaryOffered: string;
+      startDate: string;
+    }>>>('/api/v1/company/onboarding/accepted-offers-pending')).data.data,
+  importOnboardingFromOffer: async (payload: {
+    offerId: string;
+    templateId?: string;
+    coordinatorUserId?: string;
+    reportingManagerId?: string;
+  }) => (await apiClient.post<ApiResponse<OnboardingRecord>>('/api/v1/company/onboarding/import-offer', payload)).data.data,
+  updateOnboardingHire: async (
+    onboardingId: string,
+    payload: {
+      startDate?: string;
+      departmentId?: string;
+      templateId?: string;
+      coordinatorUserId?: string;
+      reportingManagerId?: string;
+      status?: OnboardingStatus;
+      lifecycleStage?: OnboardingLifecycleStage;
+      reason?: string;
+      joiningConfirmed?: boolean;
+    }
+  ) => (await apiClient.put<ApiResponse<OnboardingRecord>>(`/api/v1/company/onboarding/${onboardingId}`, payload)).data.data,
+  activateEmployee: async (onboardingId: string) =>
+    (await apiClient.post<ApiResponse<OnboardingRecord>>(`/api/v1/company/onboarding/${onboardingId}/activate`)).data.data,
+  deleteOnboarding: async (onboardingId: string) =>
+    (await apiClient.delete<ApiResponse<void>>(`/api/v1/company/onboarding/${onboardingId}`)).data,
+  getOnboardingHistory: async (onboardingId: string) =>
+    (await apiClient.get<ApiResponse<OnboardingActivityLog[]>>(`/api/v1/company/onboarding/${onboardingId}/history`)).data.data,
+
+  // Onboarding Tasks
+  listOnboardingTasks: async (params?: {
+    onboardingId?: string;
+    department?: OnboardingDepartment;
+    status?: OnboardingTaskStatus;
+  }) => (await apiClient.get<ApiResponse<OnboardingTask[]>>('/api/v1/company/onboarding/tasks', { params })).data.data,
+  addOnboardingTask: async (
+    onboardingId: string,
+    payload: {
+      title: string;
+      description?: string;
+      dueDate?: string;
+      assignedDepartment?: OnboardingDepartment;
+      assignedToUserId?: string;
+      priority?: TaskPriority;
+      stage?: OnboardingLifecycleStage;
+      approvalRequired?: boolean;
+      dependsOnTaskId?: string;
+      comments?: string;
+    }
+  ) => (await apiClient.post<ApiResponse<OnboardingTask>>(`/api/v1/company/onboarding/${onboardingId}/tasks`, payload)).data.data,
+  updateOnboardingTask: async (
+    taskId: string,
+    payload: {
+      title?: string;
+      description?: string;
+      dueDate?: string;
+      assignedDepartment?: OnboardingDepartment;
+      assignedToUserId?: string;
+      priority?: TaskPriority;
+      stage?: OnboardingLifecycleStage;
+      status?: OnboardingTaskStatus;
+      approvalRequired?: boolean;
+      comments?: string;
+    }
+  ) => (await apiClient.put<ApiResponse<OnboardingTask>>(`/api/v1/company/onboarding/tasks/${taskId}`, payload)).data.data,
   updateOnboardingTaskStatus: async (taskId: string, status: OnboardingTaskStatus) =>
     (await apiClient.put<ApiResponse<OnboardingTask>>(`/api/v1/company/onboarding/tasks/${taskId}/status`, { status }))
       .data.data,
+  approveOnboardingTask: async (taskId: string) =>
+    (await apiClient.post<ApiResponse<OnboardingTask>>(`/api/v1/company/onboarding/tasks/${taskId}/approve`)).data.data,
+  deleteOnboardingTask: async (taskId: string) =>
+    (await apiClient.delete<ApiResponse<void>>(`/api/v1/company/onboarding/tasks/${taskId}`)).data,
+
+  // Onboarding Documents
+  listDocumentConfigs: async () =>
+    (await apiClient.get<ApiResponse<OnboardingDocumentConfig[]>>('/api/v1/company/onboarding/documents/configs')).data.data,
+  createDocumentConfig: async (payload: {
+    category: string;
+    documentName: string;
+    description?: string;
+    mandatory?: boolean;
+    verificationRequired?: boolean;
+  }) => (await apiClient.post<ApiResponse<OnboardingDocumentConfig>>('/api/v1/company/onboarding/documents/configs', payload)).data.data,
+  deleteDocumentConfig: async (configId: string) =>
+    (await apiClient.delete<ApiResponse<void>>(`/api/v1/company/onboarding/documents/configs/${configId}`)).data,
+  listOnboardingDocuments: async (onboardingId?: string) =>
+    (await apiClient.get<ApiResponse<OnboardingDocument[]>>('/api/v1/company/onboarding/documents', { params: { onboardingId } })).data.data,
+  uploadOnboardingDocument: async (
+    onboardingId: string,
+    file: File,
+    opts?: { documentId?: string; category?: string; documentName?: string }
+  ) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    if (opts?.documentId) formData.append('documentId', opts.documentId);
+    if (opts?.category) formData.append('category', opts.category);
+    if (opts?.documentName) formData.append('documentName', opts.documentName);
+    return (
+      await apiClient.post<ApiResponse<OnboardingDocument>>(
+        `/api/v1/company/onboarding/${onboardingId}/documents/upload`,
+        formData,
+        { headers: { 'Content-Type': 'multipart/form-data' } }
+      )
+    ).data.data;
+  },
+  reviewOnboardingDocument: async (documentId: string, status: OnboardingDocumentStatus, remarks?: string) =>
+    (await apiClient.post<ApiResponse<OnboardingDocument>>(`/api/v1/company/onboarding/documents/${documentId}/review`, { status, remarks })).data.data,
+  getDocumentHistory: async (documentId: string) =>
+    (await apiClient.get<ApiResponse<DocumentVerificationLog[]>>(`/api/v1/company/onboarding/documents/${documentId}/history`)).data.data,
+  downloadOnboardingDocument: async (documentId: string) =>
+    (await apiClient.get<Blob>(`/api/v1/company/onboarding/documents/${documentId}/download`, { responseType: 'blob' })).data,
+
+  // Agreements & E-Signatures
+  listAgreements: async () =>
+    (await apiClient.get<ApiResponse<Agreement[]>>('/api/v1/company/onboarding/agreements')).data.data,
+  createAgreement: async (payload: {
+    title: string;
+    agreementType: AgreementType;
+    version?: string;
+    contentText?: string;
+    mandatory?: boolean;
+    expiryDays?: number;
+  }) => (await apiClient.post<ApiResponse<Agreement>>('/api/v1/company/onboarding/agreements/json', payload)).data.data,
+  deleteAgreement: async (agreementId: string) =>
+    (await apiClient.delete<ApiResponse<void>>(`/api/v1/company/onboarding/agreements/${agreementId}`)).data,
+  listAgreementSignatures: async (onboardingId?: string) =>
+    (await apiClient.get<ApiResponse<AgreementSignature[]>>('/api/v1/company/onboarding/agreements/signatures', { params: { onboardingId } })).data.data,
+  assignAgreement: async (onboardingId: string, agreementId: string, providerName?: string) =>
+    (await apiClient.post<ApiResponse<AgreementSignature>>(`/api/v1/company/onboarding/${onboardingId}/agreements/assign`, { agreementId, providerName })).data.data,
+  downloadSignedAgreement: async (signatureId: string) =>
+    (await apiClient.get<Blob>(`/api/v1/company/onboarding/agreements/signatures/${signatureId}/download`, { responseType: 'blob' })).data,
+
+  // IT & Asset Allocation
+  listITProvisionings: async () =>
+    (await apiClient.get<ApiResponse<ITProvisioning[]>>('/api/v1/company/onboarding/it')).data.data,
+  updateITProvisioning: async (onboardingId: string, payload: Partial<ITProvisioning>) =>
+    (await apiClient.put<ApiResponse<ITProvisioning>>(`/api/v1/company/onboarding/${onboardingId}/it`, payload)).data.data,
+  listAssetAllocations: async (onboardingId?: string) =>
+    (await apiClient.get<ApiResponse<AssetAllocation[]>>('/api/v1/company/onboarding/assets', { params: { onboardingId } })).data.data,
+  createAssetAllocation: async (
+    onboardingId: string,
+    payload: { assetType: string; assetName: string; assetTag?: string; serialNumber?: string; notes?: string }
+  ) => (await apiClient.post<ApiResponse<AssetAllocation>>(`/api/v1/company/onboarding/${onboardingId}/assets`, payload)).data.data,
+  updateAssetStatus: async (
+    assetId: string,
+    payload: { status: AssetAllocationStatus; assetTag?: string; serialNumber?: string; notes?: string }
+  ) => (await apiClient.put<ApiResponse<AssetAllocation>>(`/api/v1/company/onboarding/assets/${assetId}`, payload)).data.data,
+
+  // Payroll & Bank Setup
+  listPayrollDetails: async () =>
+    (await apiClient.get<ApiResponse<PayrollOnboarding[]>>('/api/v1/company/onboarding/payroll')).data.data,
+  updatePayrollDetails: async (
+    onboardingId: string,
+    payload: {
+      bankName?: string;
+      accountHolderName?: string;
+      accountNumber?: string;
+      ifscOrRoutingCode?: string;
+      panNumber?: string;
+      pfUanNumber?: string;
+      taxRegime?: string;
+      taxDeclarations?: string;
+      salaryStructureConfirmed?: boolean;
+    }
+  ) => (await apiClient.put<ApiResponse<PayrollOnboarding>>(`/api/v1/company/onboarding/${onboardingId}/payroll`, payload)).data.data,
+  reviewPayrollDetails: async (onboardingId: string, status: PayrollSetupStatus, rejectionReason?: string) =>
+    (await apiClient.post<ApiResponse<PayrollOnboarding>>(`/api/v1/company/onboarding/${onboardingId}/payroll/review`, { status, rejectionReason })).data.data,
+
+  // Orientation & Training
+  listOrientationTemplates: async () =>
+    (await apiClient.get<ApiResponse<OrientationTemplate[]>>('/api/v1/company/onboarding/orientation/templates')).data.data,
+  createOrientationTemplate: async (payload: {
+    name: string;
+    description?: string;
+    defaultDurationMinutes?: number;
+    agenda?: string;
+    materialsInfo?: string;
+  }) => (await apiClient.post<ApiResponse<OrientationTemplate>>('/api/v1/company/onboarding/orientation/templates', payload)).data.data,
+  deleteOrientationTemplate: async (id: string) =>
+    (await apiClient.delete<ApiResponse<void>>(`/api/v1/company/onboarding/orientation/templates/${id}`)).data,
+  listOrientationSessions: async (onboardingId?: string) =>
+    (await apiClient.get<ApiResponse<OrientationSession[]>>('/api/v1/company/onboarding/orientation/sessions', { params: { onboardingId } })).data.data,
+  createOrientationSession: async (payload: {
+    onboardingId: string;
+    templateId?: string;
+    sessionType: OrientationSessionType;
+    title: string;
+    description?: string;
+    coordinatorUserId?: string;
+    scheduledAt?: string;
+    durationMinutes?: number;
+    meetingLink?: string;
+    location?: string;
+    materialsUrl?: string;
+  }) => (await apiClient.post<ApiResponse<OrientationSession>>('/api/v1/company/onboarding/orientation/sessions', payload)).data.data,
+  updateOrientationSession: async (
+    sessionId: string,
+    payload: {
+      status?: OrientationSessionStatus;
+      attendanceStatus?: AttendanceStatus;
+      scheduledAt?: string;
+      meetingLink?: string;
+      location?: string;
+    }
+  ) => (await apiClient.put<ApiResponse<OrientationSession>>(`/api/v1/company/onboarding/orientation/sessions/${sessionId}`, payload)).data.data,
+  listTrainings: async (onboardingId?: string) =>
+    (await apiClient.get<ApiResponse<TrainingAssignment[]>>('/api/v1/company/onboarding/training', { params: { onboardingId } })).data.data,
+  createTraining: async (payload: {
+    onboardingId: string;
+    title: string;
+    description?: string;
+    materialUrl?: string;
+    dueDate?: string;
+  }) => (await apiClient.post<ApiResponse<TrainingAssignment>>('/api/v1/company/onboarding/training', payload)).data.data,
+
+  // Templates & Settings
+  listOnboardingTemplates: async () =>
+    (await apiClient.get<ApiResponse<OnboardingTemplate[]>>('/api/v1/company/onboarding/templates')).data.data,
+  createOnboardingTemplate: async (payload: {
+    name: string;
+    description?: string;
+    departmentId?: string;
+    designation?: string;
+    employmentType?: EmploymentType;
+    defaultTemplate?: boolean;
+    tasks?: Array<{
+      title: string;
+      description?: string;
+      assignedDepartment: OnboardingDepartment;
+      priority: TaskPriority;
+      dueDaysOffset: number;
+      approvalRequired: boolean;
+      stage: OnboardingLifecycleStage;
+      sortOrder: number;
+    }>;
+  }) => (await apiClient.post<ApiResponse<OnboardingTemplate>>('/api/v1/company/onboarding/templates', payload)).data.data,
+  duplicateOnboardingTemplate: async (templateId: string) =>
+    (await apiClient.post<ApiResponse<OnboardingTemplate>>(`/api/v1/company/onboarding/templates/${templateId}/duplicate`)).data.data,
+  deleteOnboardingTemplate: async (templateId: string) =>
+    (await apiClient.delete<ApiResponse<void>>(`/api/v1/company/onboarding/templates/${templateId}`)).data,
+  getOnboardingSettings: async () =>
+    (await apiClient.get<ApiResponse<OnboardingSettings>>('/api/v1/company/onboarding/settings')).data.data,
+  updateOnboardingSettings: async (payload: Partial<OnboardingSettings>) =>
+    (await apiClient.put<ApiResponse<OnboardingSettings>>('/api/v1/company/onboarding/settings', payload)).data.data,
+
+  // Self-Service Onboarding (Candidate / New Hire)
+  getMyOnboardings: async () =>
+    (await apiClient.get<ApiResponse<SelfServiceOnboarding[]>>('/api/v1/candidate/onboarding')).data.data,
+  updateMyOnboardingProfile: async (onboardingId: string, payload: Partial<EmployeeOnboardingProfile>) =>
+    (await apiClient.put<ApiResponse<EmployeeOnboardingProfile>>(`/api/v1/candidate/onboarding/${onboardingId}/profile`, payload)).data.data,
+  uploadMyOnboardingDocument: async (
+    onboardingId: string,
+    file: File,
+    opts?: { documentId?: string; category?: string; documentName?: string }
+  ) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    if (opts?.documentId) formData.append('documentId', opts.documentId);
+    if (opts?.category) formData.append('category', opts.category);
+    if (opts?.documentName) formData.append('documentName', opts.documentName);
+    return (
+      await apiClient.post<ApiResponse<OnboardingDocument>>(
+        `/api/v1/candidate/onboarding/${onboardingId}/documents/upload`,
+        formData,
+        { headers: { 'Content-Type': 'multipart/form-data' } }
+      )
+    ).data.data;
+  },
+  downloadMyOnboardingDocument: async (documentId: string) =>
+    (await apiClient.get<Blob>(`/api/v1/candidate/onboarding/documents/${documentId}/download`, { responseType: 'blob' })).data,
+  signMyAgreement: async (signatureId: string, signatureMetadata?: string) =>
+    (await apiClient.post<ApiResponse<AgreementSignature>>(`/api/v1/candidate/onboarding/agreements/${signatureId}/sign`, { signatureMetadata })).data.data,
+  downloadMyAgreement: async (signatureId: string) =>
+    (await apiClient.get<Blob>(`/api/v1/candidate/onboarding/agreements/${signatureId}/download`, { responseType: 'blob' })).data,
+  updateMyPayroll: async (
+    onboardingId: string,
+    payload: {
+      bankName?: string;
+      accountHolderName?: string;
+      accountNumber?: string;
+      ifscOrRoutingCode?: string;
+      panNumber?: string;
+      pfUanNumber?: string;
+      taxRegime?: string;
+      taxDeclarations?: string;
+    }
+  ) => (await apiClient.put<ApiResponse<PayrollOnboarding>>(`/api/v1/candidate/onboarding/${onboardingId}/payroll`, payload)).data.data,
+  acknowledgeMyAsset: async (assetId: string) =>
+    (await apiClient.post<ApiResponse<AssetAllocation>>(`/api/v1/candidate/onboarding/assets/${assetId}/acknowledge`)).data.data,
+  updateMyOnboardingTaskStatus: async (taskId: string, status: OnboardingTaskStatus) =>
+    (await apiClient.put<ApiResponse<OnboardingTask>>(`/api/v1/candidate/onboarding/tasks/${taskId}/status`, { status })).data.data,
+  submitMyOrientationFeedback: async (sessionId: string, feedback: string, rating: number) =>
+    (await apiClient.post<ApiResponse<OrientationSession>>(`/api/v1/candidate/onboarding/orientation/${sessionId}/feedback`, { feedback, rating })).data.data,
+  completeMyTraining: async (trainingId: string) =>
+    (await apiClient.post<ApiResponse<TrainingAssignment>>(`/api/v1/candidate/onboarding/training/${trainingId}/complete`)).data.data,
+  markOnboardingNotificationRead: async (notificationId: string) =>
+    (await apiClient.post<ApiResponse<void>>(`/api/v1/candidate/onboarding/notifications/${notificationId}/read`)).data,
 
   // Candidate
   getCandidateProfile: async () =>

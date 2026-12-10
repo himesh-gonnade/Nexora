@@ -2,10 +2,13 @@ package com.enterprise.platform.onboarding;
 
 import com.enterprise.platform.common.BaseEntity;
 import com.enterprise.platform.company.Company;
+import com.enterprise.platform.company.CompanyMembership;
+import com.enterprise.platform.company.Department;
 import com.enterprise.platform.user.User;
 import jakarta.persistence.*;
 import lombok.*;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.UUID;
 
@@ -41,4 +44,59 @@ public class OnboardingRecord extends BaseEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 50)
     private OnboardingStatus status;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "template_id")
+    private OnboardingTemplate template;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "department_id")
+    private Department department;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "coordinator_user_id")
+    private User coordinatorUser;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "reporting_manager_id")
+    private User reportingManager;
+
+    @Column(name = "offered_ctc", length = 100)
+    private String offeredCtc;
+
+    @Column(name = "recruitment_source", length = 150)
+    private String recruitmentSource;
+
+    @Builder.Default
+    @Enumerated(EnumType.STRING)
+    @Column(name = "lifecycle_stage", nullable = false, length = 50)
+    private OnboardingLifecycleStage lifecycleStage = OnboardingLifecycleStage.OFFER_ACCEPTED;
+
+    @Builder.Default
+    @Enumerated(EnumType.STRING)
+    @Column(name = "activation_status", nullable = false, length = 50)
+    private EmployeeActivationStatus activationStatus = EmployeeActivationStatus.NOT_ACTIVATED;
+
+    @Column(name = "activated_at")
+    private Instant activatedAt;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "activated_membership_id")
+    private CompanyMembership activatedMembership;
+
+    @Builder.Default
+    @Column(name = "joining_confirmed", nullable = false)
+    private boolean joiningConfirmed = false;
+
+    @Column(name = "joining_confirmed_at")
+    private Instant joiningConfirmedAt;
+
+    @Column(name = "hold_reason", columnDefinition = "TEXT")
+    private String holdReason;
+
+    @Column(name = "cancellation_reason", columnDefinition = "TEXT")
+    private String cancellationReason;
+
+    @Column(name = "completed_at")
+    private Instant completedAt;
 }
