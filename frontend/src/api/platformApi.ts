@@ -64,6 +64,15 @@ import type {
   MatchingRun,
   MatchingRunResults,
   MatchingWeights,
+  CandidateRecord,
+  CandidateDetail,
+  ParsedResume,
+  TalentPool,
+  TalentPoolMatchResult,
+  ImportUploadResponse,
+  ImportPreviewResponse,
+  ImportSummaryResponse,
+  ImportJob,
 } from '../types/platform';
 
 export const platformApi = {
@@ -650,6 +659,79 @@ export const platformApi = {
     matchId: string,
     payload: { overrideDecision: string; overrideReason: string }
   ) => (await apiClient.post<ApiResponse<CandidateMatch>>(`/api/v1/hiring/matching/matches/${matchId}/override`, payload)).data.data,
+
+  // Centralized Candidates & Talent Pools
+  searchCandidates: async (params: Record<string, string | number | undefined>) =>
+    (await apiClient.get<ApiResponse<PageResponse<CandidateRecord>>>('/api/v1/hiring/candidates', { params })).data.data,
+  exportCandidatesCsv: async () =>
+    (await apiClient.get<Blob>('/api/v1/hiring/candidates/export', { responseType: 'blob' })).data,
+  parseResumeForCandidate: async (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return (await apiClient.post<ApiResponse<ParsedResume>>('/api/v1/hiring/candidates/parse-resume', fd, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })).data.data;
+  },
+  createCandidateRecord: async (payload: Partial<CandidateRecord> & { stagedResumeToken?: string; tags?: string[]; projects?: import('../types/platform').CandidateProjectItem[] }) =>
+    (await apiClient.post<ApiResponse<CandidateRecord>>('/api/v1/hiring/candidates', payload)).data.data,
+  getCandidateDetail: async (candidateId: string) =>
+    (await apiClient.get<ApiResponse<CandidateDetail>>(`/api/v1/hiring/candidates/${candidateId}`)).data.data,
+  updateCandidateRecord: async (candidateId: string, payload: Partial<CandidateRecord> & { projects?: import('../types/platform').CandidateProjectItem[] }) =>
+    (await apiClient.put<ApiResponse<CandidateRecord>>(`/api/v1/hiring/candidates/${candidateId}`, payload)).data.data,
+  archiveCandidateRecord: async (candidateId: string) =>
+    (await apiClient.post<ApiResponse<CandidateRecord>>(`/api/v1/hiring/candidates/${candidateId}/archive`)).data.data,
+  bulkAssignRecruiter: async (candidateIds: string[], recruiterId: string) =>
+    (await apiClient.post<ApiResponse<void>>('/api/v1/hiring/candidates/bulk-assign', { candidateIds, recruiterId })).data,
+  uploadCandidateRecordResume: async (candidateId: string, file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return (await apiClient.post<ApiResponse<{ id: string; fileName: string }>>(`/api/v1/hiring/candidates/${candidateId}/resumes`, fd, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })).data.data;
+  },
+  downloadCandidateRecordResume: async (resumeId: string) =>
+    (await apiClient.get<Blob>(`/api/v1/hiring/candidates/resumes/${resumeId}/download`, { responseType: 'blob' })).data,
+  addCandidateNote: async (candidateId: string, noteText: string) =>
+    (await apiClient.post<ApiResponse<{ id: string }>>(`/api/v1/hiring/candidates/${candidateId}/notes`, { noteText })).data.data,
+  addCandidateTag: async (candidateId: string, tagName: string) =>
+    (await apiClient.post<ApiResponse<string[]>>(`/api/v1/hiring/candidates/${candidateId}/tags`, { tagName })).data.data,
+  associateCandidateWithJob: async (candidateId: string, jobId: string, coverLetter?: string) =>
+    (await apiClient.post<ApiResponse<{ applicationId: string }>>(`/api/v1/hiring/candidates/${candidateId}/associate-job`, { jobId, coverLetter })).data.data,
+
+  // Talent Pools
+  listTalentPools: async () =>
+    (await apiClient.get<ApiResponse<TalentPool[]>>('/api/v1/hiring/candidates/talent-pools')).data.data,
+  createTalentPool: async (payload: { name: string; description?: string; specialization?: string }) =>
+    (await apiClient.post<ApiResponse<TalentPool>>('/api/v1/hiring/candidates/talent-pools', payload)).data.data,
+  addCandidateToPool: async (poolId: string, candidateId: string) =>
+    (await apiClient.post<ApiResponse<void>>(`/api/v1/hiring/candidates/talent-pools/${poolId}/candidates/${candidateId}`)).data,
+  removeCandidateFromPool: async (poolId: string, candidateId: string) =>
+    (await apiClient.delete<ApiResponse<void>>(`/api/v1/hiring/candidates/talent-pools/${poolId}/candidates/${candidateId}`)).data,
+  analyzeTalentPoolForJob: async (jobId: string, talentPoolId?: string) =>
+    (await apiClient.post<ApiResponse<TalentPoolMatchResult[]>>('/api/v1/hiring/candidates/talent-pool-match', null, {
+      params: { jobId, talentPoolId },
+    })).data.data,
+
+  // Bulk Import
+  downloadImportTemplate: async (format: 'csv' | 'xlsx') =>
+    (await apiClient.get<Blob>('/api/v1/hiring/candidates/import/template', { params: { format }, responseType: 'blob' })).data,
+  uploadImportFile: async (file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return (await apiClient.post<ApiResponse<ImportUploadResponse>>('/api/v1/hiring/candidates/import/upload', fd, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })).data.data;
+  },
+  validateImportMapping: async (importJobId: string, columnMapping: Record<string, string>) =>
+    (await apiClient.post<ApiResponse<ImportPreviewResponse>>(`/api/v1/hiring/candidates/import/${importJobId}/validate`, { columnMapping })).data.data,
+  updateImportRow: async (importJobId: string, rowId: string, mappedData: Record<string, string>) =>
+    (await apiClient.put<ApiResponse<ImportPreviewResponse>>(`/api/v1/hiring/candidates/import/${importJobId}/rows/${rowId}`, { mappedData })).data.data,
+  executeImport: async (importJobId: string) =>
+    (await apiClient.post<ApiResponse<ImportSummaryResponse>>(`/api/v1/hiring/candidates/import/${importJobId}/execute`)).data.data,
+  downloadImportErrors: async (importJobId: string) =>
+    (await apiClient.get<Blob>(`/api/v1/hiring/candidates/import/${importJobId}/errors`, { responseType: 'blob' })).data,
+  listImportHistory: async () =>
+    (await apiClient.get<ApiResponse<ImportJob[]>>('/api/v1/hiring/candidates/import/history')).data.data,
 
   // Candidate
   getCandidateProfile: async () =>

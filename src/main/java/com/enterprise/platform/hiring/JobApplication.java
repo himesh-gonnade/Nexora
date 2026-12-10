@@ -2,6 +2,7 @@ package com.enterprise.platform.hiring;
 
 import com.enterprise.platform.common.BaseEntity;
 import com.enterprise.platform.company.Company;
+import com.enterprise.platform.hiring.candidates.Candidate;
 import com.enterprise.platform.user.User;
 import jakarta.persistence.*;
 import lombok.*;
@@ -31,6 +32,10 @@ public class JobApplication extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "candidate_id", nullable = false)
     private User candidate;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "candidate_record_id")
+    private Candidate candidateRecord;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "stage", nullable = false, length = 50)

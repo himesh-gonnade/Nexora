@@ -9,7 +9,7 @@ Nexora is a modular, multi-tenant Enterprise Management & HRMS SaaS platform bui
 | Layer | Technology |
 | --- | --- |
 | **Backend** | Java 21, Spring Boot 4.2.0, Spring Security, Spring Data JPA, AspectJ (`@RequiresModule`), OpenAPI / Swagger (`springdoc-openapi` 2.8.5) |
-| **Database & Migrations** | PostgreSQL 16 (H2 in-memory for tests), Flyway (`V1`–`V8`) |
+| **Database & Migrations** | PostgreSQL 16 (H2 in-memory for tests), Flyway (`V1`–`V15`) |
 | **Authentication** | JWT (`jjwt` 0.12.6) access tokens + SHA-256 refresh token rotation with reuse detection |
 | **API Gateway** | Kong 3.8 (declarative config in `kong/kong.yml`) |
 | **Frontend** | React 18, TypeScript, React Router 7, Tailwind CSS 3, Axios, Lucide Icons, Vite 6 |
@@ -50,10 +50,21 @@ Nexora is a modular, multi-tenant Enterprise Management & HRMS SaaS platform bui
   - Dedicated **Interview Details** page (`/dashboard/hr/interviews/:interviewId`) with **Mark as Completed** (rating & feedback), **Reschedule** (updates existing record), **Cancel**, and **Delete** (with confirmation modal), synchronized with ATS.
 - **Offer Letters:**
   - Editable **Offer Letter Template Generator** pre-populated with Company Name, Candidate Name, Job Role, Salary, Start Date, Work Location, and Employment Type, with **Sync Fields to Letter**, **Preview Letter** mode, and expandable sent-letter viewer.
+  - Enforces single active offer acceptance per candidate within a company.
+- **Candidates & Talent Pools (`/dashboard/hr` → `Candidates`):**
+  - Centralized tenant-scoped candidate database independent of job applications; one candidate profile can be associated with multiple job openings without duplicating profiles.
+  - **All Candidates Listing:** Search, pagination, sorting, column visibility, advanced filters, bulk recruiter assignment, and CSV export.
+  - **Manual Creation & Resume Parsing:** Upload PDF/DOCX resumes to auto-extract contact details, experience, skills, education, and projects for HR review, plus **Projects** and dynamic **Custom Fields** (`key`/`value` pairs) on both add and edit forms.
+  - **Bulk Excel/CSV Import:** 5-step import workflow (downloadable `.xlsx`/`.csv` sample templates, upload, automatic/manual column mapping + custom fields, validation & duplicate detection, preview, partial import, downloadable error report, and import history).
+  - **Candidate Profile Drawer:** 9 tabs (`Overview`, `Personal`, `Experience`, `Projects`, `Skills`, `Education`, `Resume`, `Applications`, `Activity`), plus notes, tags, recruiter assignment, talent pool membership, multi-job association, and archiving.
+  - **Talent Pools & AI Pool Matching:** Create specialized talent pools (e.g., Java Developers, Immediate Joiners), view pool members, and run AI compatibility analysis against any job opening before explicitly creating ATS applications.
+- **AI Candidate Matching:**
+  - Weighted deterministic + semantic scoring engine across technical skills, relevant experience, education, projects, responsibilities, preferred skills, and notice period (with separate salary compatibility indicator).
+  - Supports candidate ranking, detailed evidence-backed breakdown, multi-candidate comparison, analysis version history, and HR shortlisting/override actions with mandatory reason.
 
 ### 4. Candidate Portal & Employee Onboarding
 - **Candidate Portal (`/dashboard/candidate`):** Profile & resume upload/management, job discovery, dynamic job application form submission, application status tracking, interview details, and offer acceptance/decline.
-- **Employee Onboarding (`ONBOARDING`):** Automatically creates onboarding records and checklist tasks when a candidate accepts an offer letter.
+- **Employee Onboarding (`ONBOARDING`):** Full 10-submodule onboarding lifecycle (`Dashboard`, `New Hires`, `Document Verification`, `Agreements & E-Signatures`, `Onboarding Tasks`, `IT & Asset Allocation`, `Payroll & Bank Setup`, `Orientation & Training`, `Onboarding Settings`, `Onboarding Reports`) automatically triggered upon offer acceptance.
 
 ---
 
@@ -68,9 +79,10 @@ Nexora/
 │   ├── company/            # Companies, memberships, departments, company admin APIs
 │   ├── config/             # Security, JWT, OpenAPI, SuperAdminBootstrap
 │   ├── exception/          # ApiException, ErrorCode, GlobalExceptionHandler
-│   ├── hiring/             # JobOpening, JobApplication, Interview, OfferLetter, CandidateProfile
+│   ├── hiring/             # JobOpening, JobApplication, Interview, OfferLetter, CandidateProfile,
+│   │                       # candidates/ (centralized candidates, talent pools, import), matching/ (AI matching)
 │   ├── modulemanagement/   # Platform modules & @RequiresModule AOP enforcement
-│   ├── onboarding/         # Onboarding records & checklist tasks
+│   ├── onboarding/         # Onboarding lifecycle, templates, tasks, docs, agreements, IT, payroll, orientation
 │   ├── permission/         # Granular permission entities & repositories
 │   ├── role/               # Company-scoped dynamic roles
 │   ├── security/           # JwtAuthenticationFilter, JwtTokenProvider, UserPrincipal
@@ -84,11 +96,19 @@ Nexora/
 │   ├── V5__job_application_dynamic_form.sql
 │   ├── V6__job_opening_details_fields.sql
 │   ├── V7__interview_mode_location_instructions.sql
-│   └── V8__flexible_selection_pipeline.sql
+│   ├── V8__flexible_selection_pipeline.sql
+│   ├── V9__pipeline_enforcement_and_offer_workflow.sql
+│   ├── V10__candidate_profile_advanced_fields.sql
+│   ├── V11__onboarding_module_full_schema.sql
+│   ├── V12__grant_hr_manager_onboarding_perms.sql
+│   ├── V13__ai_candidate_matching_schema.sql
+│   ├── V14__candidates_submodule_schema.sql
+│   └── V15__candidate_projects_table.sql
 ├── frontend/src/
 │   ├── api/                # Axios client & platform/auth API modules
 │   ├── components/         # AppShell, JobOpeningsList, HiringAtsPanel, InterviewsPanel,
-│   │                       # OfferLettersPanel, JobFormBuilder, PipelineBuilder, ConfirmDeleteModal
+│   │                       # OfferLettersPanel, CandidatesSubmodulePanel, AiCandidateMatchingPanel,
+│   │                       # onboarding/*, JobFormBuilder, PipelineBuilder, ConfirmDeleteModal
 │   ├── context/            # AuthContext
 │   ├── pages/              # SuperAdminDashboard, CompanyAdminDashboard, HrDashboard,
 │   │                       # CandidateDashboard, JobDetailsPage, CreateJobOpeningPage,

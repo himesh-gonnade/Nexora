@@ -36,6 +36,9 @@ export function buildHrNavItems(
     if (hasPerm('hiring.jobs.view') || hasPerm('hiring.jobs.create')) {
       hiringChildren.push({ id: 'hiring.jobs', label: 'Job Openings', icon: <Briefcase className="h-3.5 w-3.5" /> });
     }
+    if (hasPerm('hiring.candidates.view')) {
+      hiringChildren.push({ id: 'hiring.candidates', label: 'Candidates', icon: <UserCheck className="h-3.5 w-3.5" /> });
+    }
     if (hasPerm('hiring.applications.view') || hasPerm('hiring.applications.manage')) {
       hiringChildren.push({ id: 'hiring.applications', label: 'Application Tracking (ATS)', icon: <Users className="h-3.5 w-3.5" /> });
     }

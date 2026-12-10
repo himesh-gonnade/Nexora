@@ -10,6 +10,7 @@ import { JobOpeningsList } from '../components/JobOpeningsList';
 import { InterviewsPanel } from '../components/InterviewsPanel';
 import { OfferLettersPanel } from '../components/OfferLettersPanel';
 import { AiCandidateMatchingPanel } from '../components/AiCandidateMatchingPanel';
+import { CandidatesSubmodulePanel } from '../components/CandidatesSubmodulePanel';
 import { OnboardingModuleWorkspace } from '../components/onboarding/OnboardingModuleWorkspace';
 import { platformApi } from '../api/platformApi';
 import { useAuth } from '../context/AuthContext';
@@ -219,6 +220,16 @@ export const HrDashboard: React.FC = () => {
           error={jobsError}
           canCreate={hasPerm('hiring.jobs.create')}
           onRetry={loadData}
+        />
+      )}
+
+      {/* 2. Hiring & Recruitment -> Centralized Candidates */}
+      {activeTab === 'hiring.candidates' && (
+        <CandidatesSubmodulePanel
+          jobs={jobs}
+          hasPerm={hasPerm}
+          onRefreshHiring={loadData}
+          onNotify={(type, text) => setToast({ type, text })}
         />
       )}
 

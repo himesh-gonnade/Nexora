@@ -853,3 +853,206 @@ export interface MatchingRunResults {
   run: MatchingRun;
   matches: CandidateMatch[];
 }
+
+// Centralized Candidates & Talent Pools
+export interface CandidateRecord {
+  id: string;
+  userId?: string;
+  fullName: string;
+  email: string;
+  phone?: string;
+  currentCompany?: string;
+  currentDesignation?: string;
+  totalExperienceYears?: number;
+  relevantExperienceYears?: number;
+  skillsSummary?: string;
+  currentCtc?: number;
+  expectedCtc?: number;
+  ctcNegotiable?: boolean;
+  noticePeriod?: string;
+  noticePeriodDays?: number;
+  highestEducation?: string;
+  specialization?: string;
+  location?: string;
+  linkedinUrl?: string;
+  portfolioUrl?: string;
+  previousCompany?: string;
+  employmentType?: string;
+  source: string;
+  status: string;
+  assignedRecruiterId?: string;
+  assignedRecruiterName?: string;
+  summary?: string;
+  customFields?: Record<string, string>;
+  hasResume: boolean;
+  primaryResumeId?: string;
+  primaryResumeFileName?: string;
+  createdByName?: string;
+  createdAt: string;
+  updatedAt: string;
+  tags: string[];
+  talentPoolIds: string[];
+  applicationCount: number;
+}
+
+export interface CandidateProjectItem {
+  id?: string;
+  title: string;
+  role?: string;
+  techStack?: string;
+  duration?: string;
+  projectUrl?: string;
+  description?: string;
+}
+
+export interface CandidateDetail {
+  candidate: CandidateRecord;
+  experiences: Array<{
+    id: string;
+    companyName: string;
+    designation: string;
+    startDate?: string;
+    endDate?: string;
+    current: boolean;
+    description?: string;
+  }>;
+  educations: Array<{
+    id: string;
+    degree: string;
+    institution?: string;
+    specialization?: string;
+    graduationYear?: number;
+    grade?: string;
+  }>;
+  projects: CandidateProjectItem[];
+  skills: Array<{
+    id: string;
+    skillName: string;
+    proficiency?: string;
+    yearsOfExperience?: number;
+    primary: boolean;
+  }>;
+  resumes: Array<{
+    id: string;
+    fileName: string;
+    contentType?: string;
+    fileSizeBytes?: number;
+    primary: boolean;
+    uploadedByName?: string;
+    uploadedAt: string;
+  }>;
+  notes: Array<{ id: string; noteText: string; createdByName?: string; createdAt: string }>;
+  activityLogs: Array<{ id: string; actorEmail?: string; action: string; details?: string; createdAt: string }>;
+  applications: Array<{
+    applicationId: string;
+    jobId: string;
+    jobTitle: string;
+    stage: ApplicationStage;
+    currentStageKey?: string;
+    appliedAt: string;
+  }>;
+  talentPools: TalentPool[];
+}
+
+export interface ParsedResume {
+  stagedResumeToken: string;
+  fileName: string;
+  fullName?: string;
+  email?: string;
+  phone?: string;
+  currentCompany?: string;
+  currentDesignation?: string;
+  totalExperienceYears?: number;
+  skillsSummary?: string;
+  currentCtc?: number;
+  expectedCtc?: number;
+  noticePeriod?: string;
+  noticePeriodDays?: number;
+  highestEducation?: string;
+  location?: string;
+  linkedinUrl?: string;
+  portfolioUrl?: string;
+  summary?: string;
+  projects?: CandidateProjectItem[];
+  extractedTextPreview?: string;
+}
+
+export interface TalentPool {
+  id: string;
+  name: string;
+  description?: string;
+  specialization?: string;
+  candidateCount: number;
+  createdAt: string;
+}
+
+export interface TalentPoolMatchResult {
+  candidateId: string;
+  fullName: string;
+  email: string;
+  currentDesignation?: string;
+  totalExperienceYears?: number;
+  skillsSummary?: string;
+  expectedCtc?: number;
+  noticePeriod?: string;
+  overallScore: number;
+  matchCategory: string;
+  salaryCompatibility: string;
+  noticePeriodCompatibility: string;
+  matchedSkills: string[];
+  missingMandatorySkills: string[];
+  evidence: EvidenceItem[];
+  aiExplanation?: string;
+  alreadyAppliedToJob: boolean;
+}
+
+export interface ImportUploadResponse {
+  importJobId: string;
+  fileName: string;
+  fileType: string;
+  totalRows: number;
+  detectedHeaders: string[];
+  suggestedMapping: Record<string, string>;
+}
+
+export interface ImportPreviewResponse {
+  importJobId: string;
+  fileName: string;
+  status: string;
+  totalRows: number;
+  validRows: number;
+  invalidRows: number;
+  duplicateRows: number;
+  rows: Array<{
+    rowId: string;
+    rowNumber: number;
+    rowStatus: 'VALID' | 'INVALID' | 'DUPLICATE' | 'IMPORTED';
+    errorMessage?: string;
+    mappedData: Record<string, string>;
+  }>;
+}
+
+export interface ImportSummaryResponse {
+  importJobId: string;
+  fileName: string;
+  status: string;
+  totalRows: number;
+  importedRows: number;
+  invalidRows: number;
+  duplicateRows: number;
+  createdAt: string;
+}
+
+export interface ImportJob {
+  id: string;
+  fileName: string;
+  fileType: string;
+  status: string;
+  totalRows: number;
+  validRows: number;
+  invalidRows: number;
+  duplicateRows: number;
+  importedRows: number;
+  createdByName?: string;
+  createdAt: string;
+}

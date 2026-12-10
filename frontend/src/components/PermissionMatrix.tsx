@@ -31,6 +31,7 @@ const FEATURE_LABELS: Record<string, string> = {
   departments: 'Departments',
   audit: 'Audit Logs',
   jobs: 'Job Openings',
+  candidates: 'Candidates & Talent Pools',
   applications: 'Candidate Applications',
   interviews: 'Interviews',
   offers: 'Offer Letters',
