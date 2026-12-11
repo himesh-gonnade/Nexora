@@ -84,6 +84,13 @@ public class OnboardingRecord extends BaseEntity {
     @JoinColumn(name = "activated_membership_id")
     private CompanyMembership activatedMembership;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "employee_user_id")
+    private User employeeUser;
+
+    @Column(name = "employee_id_code", length = 50)
+    private String employeeIdCode;
+
     @Builder.Default
     @Column(name = "joining_confirmed", nullable = false)
     private boolean joiningConfirmed = false;

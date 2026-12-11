@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Briefcase, ListChecks, Plus, X, Send, Save } from 'lucide-react';
+import { ArrowLeft, Briefcase, ListChecks, Plus, X, Send, Save, ChevronDown, ChevronUp, GitBranch } from 'lucide-react';
 import { AppShell, type NavItem, type ToastMessage } from '../components/AppShell';
 import { JobFormBuilder } from '../components/JobFormBuilder';
 import { DEFAULT_PIPELINE_STAGES, PipelineBuilder } from '../components/PipelineBuilder';
@@ -121,11 +121,13 @@ export const CreateJobOpeningPage: React.FC = () => {
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   // Section B: Candidate Application Form Configuration
+  const [showApplicationFormConfig, setShowApplicationFormConfig] = useState(false);
   const [applicationFormFields, setApplicationFormFields] = useState<ApplicationFormField[]>(
     DEFAULT_APPLICATION_FIELDS
   );
 
   // Selection Process Pipeline
+  const [showPipelineConfig, setShowPipelineConfig] = useState(false);
   const [pipelineStages, setPipelineStages] = useState<PipelineStageConfig[]>(
     DEFAULT_PIPELINE_STAGES
   );
@@ -585,21 +587,68 @@ export const CreateJobOpeningPage: React.FC = () => {
 
         {/* Section B: Candidate Application Form Configuration */}
         <section className="bg-white rounded-xl border border-slate-200 p-6 space-y-4">
-          <div className="border-b border-slate-100 pb-3">
-            <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-              <ListChecks className="h-4 w-4 text-brand-600" /> Section B: Candidate Application Form Configuration
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Customize the fields and questions candidates must submit when applying for this specific job opening.
-            </p>
+          <div className={`flex flex-wrap items-center justify-between gap-3 ${showApplicationFormConfig ? 'border-b border-slate-100 pb-3' : ''}`}>
+            <div>
+              <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+                <ListChecks className="h-4 w-4 text-brand-600" /> Section B: Candidate Application Form Configuration
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Customize the fields and questions candidates must submit ({applicationFormFields.length} fields configured).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowApplicationFormConfig((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition"
+            >
+              {showApplicationFormConfig ? (
+                <>
+                  <ChevronUp className="h-4 w-4" /> Hide Application Form
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="h-4 w-4" /> Configure Application Form
+                </>
+              )}
+            </button>
           </div>
 
-          <JobFormBuilder fields={applicationFormFields} onChange={setApplicationFormFields} />
+          {showApplicationFormConfig && (
+            <JobFormBuilder fields={applicationFormFields} onChange={setApplicationFormFields} />
+          )}
         </section>
 
         {/* Section C: Selection Process Pipeline */}
         <section className="bg-white rounded-xl border border-slate-200 p-6 space-y-4">
-          <PipelineBuilder stages={pipelineStages} onChange={setPipelineStages} />
+          <div className={`flex flex-wrap items-center justify-between gap-3 ${showPipelineConfig ? 'border-b border-slate-100 pb-3' : ''}`}>
+            <div>
+              <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+                <GitBranch className="h-4 w-4 text-brand-600" /> Selection Process Pipeline
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Configure interview rounds and hiring stages ({pipelineStages.length} stages configured).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowPipelineConfig((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition"
+            >
+              {showPipelineConfig ? (
+                <>
+                  <ChevronUp className="h-4 w-4" /> Hide Selection Pipeline
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="h-4 w-4" /> Configure Selection Pipeline
+                </>
+              )}
+            </button>
+          </div>
+
+          {showPipelineConfig && (
+            <PipelineBuilder stages={pipelineStages} onChange={setPipelineStages} />
+          )}
         </section>
 
         {/* Form Actions */}

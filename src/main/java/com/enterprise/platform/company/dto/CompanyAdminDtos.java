@@ -11,6 +11,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -40,6 +41,10 @@ public class CompanyAdminDtos {
     public static class UpdateCompanyUserRequest {
         private UUID departmentId;
         private List<UUID> roleIds;
+        private UUID reportingManagerId;
+        private String designation;
+        private String employmentType;
+        private String workLocation;
     }
 
     @Data
@@ -64,6 +69,18 @@ public class CompanyAdminDtos {
         private Set<String> roles;
         private List<UUID> roleIds;
         private Instant joinedAt;
+        private String employeeId;
+        private String designation;
+        private String employmentType;
+        private String workLocation;
+        private LocalDate joiningDate;
+        private String personalEmail;
+        private String address;
+        private UUID reportingManagerId;
+        private String reportingManagerName;
+        private String accountActivationStatus;
+        private String employmentStatus;
+        private UUID sourceOfferId;
     }
 
     @Data

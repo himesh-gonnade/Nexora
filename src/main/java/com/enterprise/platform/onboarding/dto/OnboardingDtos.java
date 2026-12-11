@@ -135,6 +135,10 @@ public class OnboardingDtos {
         private String attachmentName;
         private String comments;
         private boolean overdue;
+        private boolean requiresManagerApproval;
+        private Boolean managerApproved;
+        private Instant managerApprovedAt;
+        private String managerApprovalNotes;
     }
 
     @Data
@@ -167,6 +171,10 @@ public class OnboardingDtos {
         private EmployeeActivationStatus activationStatus;
         private Instant activatedAt;
         private UUID activatedMembershipId;
+        private UUID employeeUserId;
+        private String employeeId;
+        private String officialEmail;
+        private String employmentStatus;
         private boolean joiningConfirmed;
         private Instant joiningConfirmedAt;
         private String holdReason;
@@ -177,6 +185,35 @@ public class OnboardingDtos {
         private List<OnboardingTaskResponse> tasks;
         private Instant createdAt;
         private Instant completedAt;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class ManagerTeamMemberDto {
+        private UUID membershipId;
+        private UUID employeeUserId;
+        private String employeeId;
+        private String fullName;
+        private String officialEmail;
+        private String designation;
+        private String departmentName;
+        private LocalDate joiningDate;
+        private String accountActivationStatus;
+        private String employmentStatus;
+        private UUID onboardingId;
+        private OnboardingStatus onboardingStatus;
+        private int completionPercentage;
+        private long pendingTasksCount;
+        private long completedTasksCount;
+        private long pendingApprovalsCount;
+    }
+
+    @Data
+    public static class ManagerApprovalDecisionRequest {
+        private boolean approved;
+        private String notes;
     }
 
     @Data

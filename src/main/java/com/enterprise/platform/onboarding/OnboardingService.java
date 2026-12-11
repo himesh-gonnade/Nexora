@@ -937,7 +937,7 @@ public class OnboardingService {
         }
     }
 
-    private void recalculateRecordStatus(OnboardingRecord record, UUID companyId) {
+    public void recalculateRecordStatus(OnboardingRecord record, UUID companyId) {
         if (record.getStatus() == OnboardingStatus.ON_HOLD || record.getStatus() == OnboardingStatus.CANCELLED) {
             return;
         }
@@ -952,8 +952,16 @@ public class OnboardingService {
             if (record.getCompletedAt() == null) {
                 record.setCompletedAt(Instant.now());
             }
+            if (record.getActivatedMembership() != null) {
+                record.getActivatedMembership().setEmploymentStatus("ACTIVE");
+                membershipRepository.save(record.getActivatedMembership());
+            }
         } else if (anyStarted) {
             record.setStatus(OnboardingStatus.IN_PROGRESS);
+            if (record.getActivatedMembership() != null && "PRE_ONBOARDING".equals(record.getActivatedMembership().getEmploymentStatus())) {
+                record.getActivatedMembership().setEmploymentStatus("ONBOARDING");
+                membershipRepository.save(record.getActivatedMembership());
+            }
         } else {
             record.setStatus(OnboardingStatus.NOT_STARTED);
         }
@@ -1344,6 +1352,12 @@ public class OnboardingService {
                 .activationStatus(r.getActivationStatus())
                 .activatedAt(r.getActivatedAt())
                 .activatedMembershipId(r.getActivatedMembership() != null ? r.getActivatedMembership().getId() : null)
+                .employeeUserId(r.getEmployeeUser() != null ? r.getEmployeeUser().getId() : null)
+                .employeeId(r.getEmployeeIdCode() != null ? r.getEmployeeIdCode()
+                        : (r.getActivatedMembership() != null ? r.getActivatedMembership().getEmployeeId() : null))
+                .officialEmail(r.getEmployeeUser() != null ? r.getEmployeeUser().getEmail()
+                        : (r.getActivatedMembership() != null ? r.getActivatedMembership().getUser().getEmail() : null))
+                .employmentStatus(r.getActivatedMembership() != null ? r.getActivatedMembership().getEmploymentStatus() : null)
                 .joiningConfirmed(r.isJoiningConfirmed())
                 .joiningConfirmedAt(r.getJoiningConfirmedAt())
                 .holdReason(r.getHoldReason())
@@ -1382,6 +1396,10 @@ public class OnboardingService {
                 .attachmentName(t.getAttachmentName())
                 .comments(t.getComments())
                 .overdue(overdue)
+                .requiresManagerApproval(t.isRequiresManagerApproval())
+                .managerApproved(t.getManagerApproved())
+                .managerApprovedAt(t.getManagerApprovedAt())
+                .managerApprovalNotes(t.getManagerApprovalNotes())
                 .build();
     }
 

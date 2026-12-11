@@ -214,11 +214,11 @@ export const NewHiresPanel: React.FC<Props> = ({
         <table className="w-full text-left text-sm">
           <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
             <tr>
-              <th className="px-4 py-3">New Hire</th>
+              <th className="px-4 py-3">Employee / New Hire</th>
               <th className="px-4 py-3">Designation & Dept</th>
+              <th className="px-4 py-3">Reporting Manager</th>
               <th className="px-4 py-3">Joining Date</th>
-              <th className="px-4 py-3">Coordinator</th>
-              <th className="px-4 py-3">Progress</th>
+              <th className="px-4 py-3">Onboarding Progress</th>
               <th className="px-4 py-3">Status</th>
               <th className="px-4 py-3">Activation</th>
               <th className="px-4 py-3 text-right">Actions</th>
@@ -232,24 +232,36 @@ export const NewHiresPanel: React.FC<Props> = ({
                 </td>
               </tr>
             ) : (
-              filtered.map((rec) => (
+              filtered.map((rec) => {
+                const pendingCount = Math.max(0, rec.totalTaskCount - rec.completedTaskCount);
+                return (
                 <tr key={rec.id} className="hover:bg-slate-50/70">
                   <td className="px-4 py-3">
-                    <div className="font-medium text-slate-900">{rec.candidateName}</div>
-                    <div className="text-xs text-slate-500">{rec.candidateEmail}</div>
+                    <div className="font-medium text-slate-900 flex items-center gap-1.5">
+                      <span>{rec.candidateName}</span>
+                      {rec.employeeId && (
+                        <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                          {rec.employeeId}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-slate-500">{rec.officialEmail || rec.candidateEmail}</div>
                   </td>
                   <td className="px-4 py-3">
                     <div className="text-slate-900">{rec.positionTitle}</div>
                     <div className="text-xs text-slate-500">{rec.departmentName || 'Unassigned'} · {rec.offeredCtc || 'N/A'}</div>
                   </td>
+                  <td className="px-4 py-3 text-xs text-slate-600">{rec.reportingManagerName || 'Unassigned'}</td>
                   <td className="px-4 py-3 text-slate-700">{rec.startDate}</td>
-                  <td className="px-4 py-3 text-xs text-slate-600">{rec.coordinatorName || 'Unassigned'}</td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
                       <div className="w-20 h-1.5 bg-slate-100 rounded-full overflow-hidden">
                         <div className="h-full bg-brand-600" style={{ width: `${rec.progressPercent}%` }} />
                       </div>
-                      <span className="text-xs text-slate-600">{rec.progressPercent}%</span>
+                      <span className="text-xs font-semibold text-slate-700">{rec.progressPercent}%</span>
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      {rec.completedTaskCount} done · {pendingCount} pending
                     </div>
                   </td>
                   <td className="px-4 py-3">
@@ -280,7 +292,8 @@ export const NewHiresPanel: React.FC<Props> = ({
                     )}
                   </td>
                 </tr>
-              ))
+                );
+              })
             )}
           </tbody>
         </table>

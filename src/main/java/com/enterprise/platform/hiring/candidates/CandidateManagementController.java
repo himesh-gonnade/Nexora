@@ -63,12 +63,36 @@ public class CandidateManagementController {
 
     @GetMapping("/export")
     @PreAuthorize("hasAuthority('hiring.candidates.export')")
-    @Operation(summary = "Export company candidates as CSV")
-    public ResponseEntity<byte[]> exportCandidates() {
+    @Operation(summary = "Export selected or filtered company candidates as CSV")
+    public ResponseEntity<byte[]> exportCandidates(
+            @RequestParam(required = false) List<UUID> candidateIds,
+            @RequestParam(defaultValue = "createdAt") String sortBy,
+            @RequestParam(defaultValue = "desc") String sortDir,
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) String designation,
+            @RequestParam(required = false) String skills,
+            @RequestParam(required = false) Double minExperience,
+            @RequestParam(required = false) Double maxExperience,
+            @RequestParam(required = false) String currentCompany,
+            @RequestParam(required = false) Double minCurrentCtc,
+            @RequestParam(required = false) Double maxCurrentCtc,
+            @RequestParam(required = false) Double minExpectedCtc,
+            @RequestParam(required = false) Double maxExpectedCtc,
+            @RequestParam(required = false) String noticePeriod,
+            @RequestParam(required = false) String location,
+            @RequestParam(required = false) String education,
+            @RequestParam(required = false) String source,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) UUID talentPoolId
+    ) {
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"candidates_export.csv\"")
                 .contentType(MediaType.parseMediaType("text/csv"))
-                .body(candidateService.exportCandidatesCsv());
+                .body(candidateService.exportCandidatesCsv(
+                        candidateIds, sortBy, sortDir, search, designation, skills,
+                        minExperience, maxExperience, currentCompany, minCurrentCtc, maxCurrentCtc,
+                        minExpectedCtc, maxExpectedCtc, noticePeriod, location, education, source, status, talentPoolId
+                ));
     }
 
     @PostMapping(value = "/parse-resume", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -147,6 +171,25 @@ public class CandidateManagementController {
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + resume.getFileName().replace("\"", "") + "\"")
                 .contentType(MediaType.parseMediaType(resume.getContentType() != null ? resume.getContentType() : "application/octet-stream"))
+                .body(resume.getFileData());
+    }
+
+    @GetMapping("/resumes/{resumeId}/view")
+    @PreAuthorize("hasAuthority('hiring.candidates.view')")
+    @Operation(summary = "Preview a candidate resume inline")
+    public ResponseEntity<byte[]> viewResume(@PathVariable UUID resumeId) {
+        CandidateResume resume = candidateService.downloadResume(resumeId);
+        String contentType = resume.getContentType();
+        if (contentType == null || contentType.isBlank() || "application/octet-stream".equalsIgnoreCase(contentType)) {
+            if (resume.getFileName() != null && resume.getFileName().toLowerCase().endsWith(".pdf")) {
+                contentType = "application/pdf";
+            } else {
+                contentType = "application/octet-stream";
+            }
+        }
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + resume.getFileName().replace("\"", "") + "\"")
+                .contentType(MediaType.parseMediaType(contentType))
                 .body(resume.getFileData());
     }
 

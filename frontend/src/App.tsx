@@ -14,6 +14,7 @@ import { CandidateDetailsPage } from './pages/CandidateDetailsPage';
 import { InterviewDetailsPage } from './pages/InterviewDetailsPage';
 import { GenerateOfferLetterPage } from './pages/GenerateOfferLetterPage';
 import { CandidateDashboard } from './pages/CandidateDashboard';
+import { ActivateAccountPage } from './pages/ActivateAccountPage';
 
 const DashboardRedirect: React.FC = () => {
   const { user, requiresCompanySelection } = useAuth();
@@ -27,6 +28,7 @@ export const App: React.FC = () => {
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register/candidate" element={<RegisterCandidatePage />} />
+          <Route path="/activate-account" element={<ActivateAccountPage />} />
           <Route path="/select-company" element={<CompanySelectPage />} />
 
           <Route

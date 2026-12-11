@@ -127,6 +127,18 @@ export const platformApi = {
     departmentId?: string;
     roleIds?: string[];
   }) => (await apiClient.post<ApiResponse<CompanyUser>>('/api/v1/company/users/invite', payload)).data.data,
+  updateCompanyUser: async (
+    membershipId: string,
+    payload: {
+      departmentId?: string;
+      roleIds?: string[];
+      reportingManagerId?: string;
+      designation?: string;
+      employmentType?: string;
+      workLocation?: string;
+    }
+  ) =>
+    (await apiClient.put<ApiResponse<CompanyUser>>(`/api/v1/company/users/${membershipId}`, payload)).data.data,
   updateCompanyUserStatus: async (membershipId: string, status: MembershipStatus) =>
     (await apiClient.put<ApiResponse<CompanyUser>>(`/api/v1/company/users/${membershipId}/status`, { status })).data
       .data,
@@ -663,8 +675,8 @@ export const platformApi = {
   // Centralized Candidates & Talent Pools
   searchCandidates: async (params: Record<string, string | number | undefined>) =>
     (await apiClient.get<ApiResponse<PageResponse<CandidateRecord>>>('/api/v1/hiring/candidates', { params })).data.data,
-  exportCandidatesCsv: async () =>
-    (await apiClient.get<Blob>('/api/v1/hiring/candidates/export', { responseType: 'blob' })).data,
+  exportCandidatesCsv: async (params?: Record<string, string | number | undefined>) =>
+    (await apiClient.get<Blob>('/api/v1/hiring/candidates/export', { params, responseType: 'blob' })).data,
   parseResumeForCandidate: async (file: File) => {
     const fd = new FormData();
     fd.append('file', file);
@@ -691,6 +703,8 @@ export const platformApi = {
   },
   downloadCandidateRecordResume: async (resumeId: string) =>
     (await apiClient.get<Blob>(`/api/v1/hiring/candidates/resumes/${resumeId}/download`, { responseType: 'blob' })).data,
+  viewCandidateRecordResume: async (resumeId: string) =>
+    (await apiClient.get<Blob>(`/api/v1/hiring/candidates/resumes/${resumeId}/view`, { responseType: 'blob' })).data,
   addCandidateNote: async (candidateId: string, noteText: string) =>
     (await apiClient.post<ApiResponse<{ id: string }>>(`/api/v1/hiring/candidates/${candidateId}/notes`, { noteText })).data.data,
   addCandidateTag: async (candidateId: string, tagName: string) =>
@@ -776,4 +790,22 @@ export const platformApi = {
   declineOffer: async (offerId: string, rejectionReason: string) =>
     (await apiClient.post<ApiResponse<OfferLetter>>(`/api/v1/candidate/offers/${offerId}/decline`, { rejectionReason }))
       .data.data,
+
+  // Employee Conversion (HR)
+  listConversionCandidates: async () =>
+    (await apiClient.get<ApiResponse<import('../types/platform').ConversionCandidateSummary[]>>('/api/v1/hiring/conversions')).data.data,
+  getConversionCandidate: async (offerId: string) =>
+    (await apiClient.get<ApiResponse<import('../types/platform').ConversionCandidateSummary>>(`/api/v1/hiring/conversions/${offerId}`)).data.data,
+  convertCandidateToEmployee: async (offerId: string, payload: import('../types/platform').ConvertCandidatePayload) =>
+    (await apiClient.post<ApiResponse<import('../types/platform').ConvertCandidateResult>>(`/api/v1/hiring/conversions/${offerId}/convert`, payload)).data.data,
+  resendEmployeeActivation: async (offerId: string) =>
+    (await apiClient.post<ApiResponse<import('../types/platform').ConvertCandidateResult>>(`/api/v1/hiring/conversions/${offerId}/resend-activation`)).data.data,
+
+  // Reporting Manager Team & Approvals
+  getManagerTeam: async () =>
+    (await apiClient.get<ApiResponse<import('../types/platform').ManagerTeamMember[]>>('/api/v1/company/onboarding/manager/team')).data.data,
+  getManagerApprovals: async () =>
+    (await apiClient.get<ApiResponse<import('../types/platform').OnboardingTask[]>>('/api/v1/company/onboarding/manager/approvals')).data.data,
+  decideManagerApproval: async (taskId: string, approved: boolean, notes?: string) =>
+    (await apiClient.post<ApiResponse<import('../types/platform').OnboardingTask>>(`/api/v1/company/onboarding/manager/approvals/${taskId}`, { approved, notes })).data.data,
 };

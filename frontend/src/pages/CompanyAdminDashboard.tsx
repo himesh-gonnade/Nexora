@@ -301,9 +301,10 @@ export const CompanyAdminDashboard: React.FC = () => {
                   <table className="w-full text-sm text-left">
                     <thead className="text-xs text-slate-500 border-b border-slate-100">
                       <tr>
-                        <th className="px-4 py-2 font-medium">Name</th>
+                        <th className="px-4 py-2 font-medium">Employee</th>
                         <th className="px-4 py-2 font-medium">Email</th>
                         <th className="px-4 py-2 font-medium">Department</th>
+                        <th className="px-4 py-2 font-medium">Reporting Manager</th>
                         <th className="px-4 py-2 font-medium">Status</th>
                         <th className="px-4 py-2 font-medium">Action</th>
                       </tr>
@@ -311,10 +312,51 @@ export const CompanyAdminDashboard: React.FC = () => {
                     <tbody className="divide-y divide-slate-100">
                       {members.map((u) => (
                         <tr key={`${role.id}-${u.membershipId}`}>
-                          <td className="px-4 py-2.5 font-medium text-slate-900">{u.fullName}</td>
+                          <td className="px-4 py-2.5">
+                            <div className="font-medium text-slate-900 flex items-center gap-1.5">
+                              <span>{u.fullName}</span>
+                              {u.employeeId && (
+                                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                                  {u.employeeId}
+                                </span>
+                              )}
+                            </div>
+                            {u.designation && <div className="text-xs text-slate-500">{u.designation}</div>}
+                          </td>
                           <td className="px-4 py-2.5 text-slate-600">{u.email}</td>
                           <td className="px-4 py-2.5 text-slate-600">{u.departmentName || '—'}</td>
-                          <td className="px-4 py-2.5 text-xs font-semibold">{u.status}</td>
+                          <td className="px-4 py-2.5">
+                            <select
+                              value={u.reportingManagerId || ''}
+                              onChange={(e) => {
+                                const mgrId = e.target.value;
+                                if (!mgrId) return;
+                                void platformApi
+                                  .updateCompanyUser(u.membershipId, { reportingManagerId: mgrId })
+                                  .then(() => {
+                                    setToast({ type: 'success', text: 'Reporting manager updated' });
+                                    void loadData();
+                                  })
+                                  .catch(() => setToast({ type: 'error', text: 'Failed to update reporting manager' }));
+                              }}
+                              className="rounded border border-slate-200 px-2 py-1 text-xs bg-white text-slate-700"
+                            >
+                              <option value="">{u.reportingManagerName || '— Unassigned —'}</option>
+                              {users
+                                .filter((cand) => cand.userId !== u.userId)
+                                .map((cand) => (
+                                  <option key={cand.userId} value={cand.userId}>
+                                    {cand.fullName}
+                                  </option>
+                                ))}
+                            </select>
+                          </td>
+                          <td className="px-4 py-2.5 text-xs font-semibold">
+                            <div>{u.status}</div>
+                            {u.accountActivationStatus && u.accountActivationStatus !== 'ACTIVATED' && (
+                              <div className="text-[10px] text-amber-700">{u.accountActivationStatus}</div>
+                            )}
+                          </td>
                           <td className="px-4 py-2.5">
                             <button
                               onClick={() =>

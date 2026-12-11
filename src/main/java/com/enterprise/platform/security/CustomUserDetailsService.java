@@ -92,6 +92,10 @@ public class CustomUserDetailsService implements UserDetailsService {
                     authorities.add(new SimpleGrantedAuthority(permission.getCode()));
                 }
             }
+            for (Permission permission : membership.getExtraPermissions()) {
+                permissionCodes.add(permission.getCode());
+                authorities.add(new SimpleGrantedAuthority(permission.getCode()));
+            }
         }
 
         return new UserPrincipal(user, validatedCompanyId, roleCodes, permissionCodes, authorities);

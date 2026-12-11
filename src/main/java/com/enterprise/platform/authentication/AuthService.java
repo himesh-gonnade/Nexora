@@ -1,6 +1,7 @@
 package com.enterprise.platform.authentication;
 
 import com.enterprise.platform.audit.AuditService;
+import com.enterprise.platform.authentication.dto.ActivationDtos.*;
 import com.enterprise.platform.authentication.dto.AuthResponse;
 import com.enterprise.platform.authentication.dto.CandidateRegisterRequest;
 import com.enterprise.platform.authentication.dto.CurrentUserResponse;
@@ -12,7 +13,14 @@ import com.enterprise.platform.company.Company;
 import com.enterprise.platform.company.CompanyMembership;
 import com.enterprise.platform.company.CompanyMembershipRepository;
 import com.enterprise.platform.company.CompanyStatus;
+import com.enterprise.platform.company.EmployeeActivationToken;
+import com.enterprise.platform.company.EmployeeActivationTokenRepository;
 import com.enterprise.platform.company.MembershipStatus;
+import com.enterprise.platform.onboarding.EmployeeActivationStatus;
+import com.enterprise.platform.onboarding.OnboardingLifecycleStage;
+import com.enterprise.platform.onboarding.OnboardingRecord;
+import com.enterprise.platform.onboarding.OnboardingRecordRepository;
+import com.enterprise.platform.onboarding.OnboardingStatus;
 import com.enterprise.platform.config.JwtProperties;
 import com.enterprise.platform.exception.ApiException;
 import com.enterprise.platform.exception.ErrorCode;
@@ -49,6 +57,8 @@ public class AuthService {
     private final UserRepository userRepository;
     private final CompanyMembershipRepository membershipRepository;
     private final RefreshTokenRepository refreshTokenRepository;
+    private final EmployeeActivationTokenRepository activationTokenRepository;
+    private final OnboardingRecordRepository onboardingRecordRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtTokenProvider jwtTokenProvider;
     private final JwtProperties jwtProperties;
@@ -318,6 +328,94 @@ public class AuthService {
                 .companySlug(membership.getCompany().getSlug())
                 .defaultCompany(membership.isDefaultCompany())
                 .roles(membership.getRoles().stream().map(Role::getCode).collect(Collectors.toSet()))
+                .build();
+    }
+
+    @Transactional(readOnly = true)
+    public ActivationTokenInfoResponse validateActivationToken(String rawToken) {
+        if (rawToken == null || rawToken.isBlank()) {
+            throw ApiException.badRequest("Activation token is required");
+        }
+        EmployeeActivationToken token = activationTokenRepository.findByTokenHash(sha256(rawToken.trim()))
+                .orElseThrow(() -> ApiException.badRequest("Invalid activation link"));
+        if (token.getUsedAt() != null) {
+            throw ApiException.badRequest("This activation link has already been used");
+        }
+        if (token.getExpiresAt().isBefore(Instant.now())) {
+            throw ApiException.badRequest("This activation link has expired. Please contact HR for a new activation link.");
+        }
+        return ActivationTokenInfoResponse.builder()
+                .valid(true)
+                .officialEmail(token.getUser().getEmail())
+                .fullName(token.getUser().getFullName())
+                .employeeId(token.getMembership().getEmployeeId())
+                .companyName(token.getCompany().getName())
+                .designation(token.getMembership().getDesignation())
+                .expiresAt(token.getExpiresAt())
+                .build();
+    }
+
+    @Transactional
+    public ActivateAccountResponse activateAccount(ActivateAccountRequest request, String ipAddress) {
+        EmployeeActivationToken token = activationTokenRepository.findByTokenHash(sha256(request.getToken().trim()))
+                .orElseThrow(() -> ApiException.badRequest("Invalid activation link"));
+        if (token.getUsedAt() != null) {
+            throw ApiException.badRequest("This activation link has already been used");
+        }
+        Instant now = Instant.now();
+        if (token.getExpiresAt().isBefore(now)) {
+            throw ApiException.badRequest("This activation link has expired. Please contact HR for a new activation link.");
+        }
+
+        User user = token.getUser();
+        user.setPasswordHash(passwordEncoder.encode(request.getPassword()));
+        user.setStatus(UserStatus.ACTIVE);
+        user.setEmailVerified(true);
+        userRepository.save(user);
+
+        CompanyMembership membership = token.getMembership();
+        membership.setAccountActivationStatus("ACTIVATED");
+        membership.setStatus(MembershipStatus.ACTIVE);
+        if (membership.getJoinedAt() == null) {
+            membership.setJoinedAt(now);
+        }
+        membershipRepository.save(membership);
+
+        List<OnboardingRecord> onboardings = onboardingRecordRepository.findAllByOwnerUserIdOrderByCreatedAtDesc(user.getId());
+        for (OnboardingRecord rec : onboardings) {
+            rec.setActivationStatus(EmployeeActivationStatus.ACTIVATED);
+            if (rec.getActivatedAt() == null) {
+                rec.setActivatedAt(now);
+            }
+            if (rec.getLifecycleStage() == OnboardingLifecycleStage.OFFER_ACCEPTED) {
+                rec.setLifecycleStage(OnboardingLifecycleStage.PRE_JOINING);
+            }
+            if (rec.getStatus() == OnboardingStatus.NOT_STARTED) {
+                rec.setStatus(OnboardingStatus.IN_PROGRESS);
+            }
+            onboardingRecordRepository.save(rec);
+        }
+
+        token.setUsedAt(now);
+        activationTokenRepository.save(token);
+
+        auditService.log(
+                token.getCompany().getId(),
+                user.getId(),
+                user.getEmail(),
+                "EMPLOYEE_ACCOUNT_ACTIVATED",
+                "USER",
+                user.getId().toString(),
+                "Employee activated official account (" + membership.getEmployeeId() + ")",
+                ipAddress
+        );
+
+        return ActivateAccountResponse.builder()
+                .officialEmail(user.getEmail())
+                .fullName(user.getFullName())
+                .employeeId(membership.getEmployeeId())
+                .companyName(token.getCompany().getName())
+                .activatedAt(now)
                 .build();
     }
 

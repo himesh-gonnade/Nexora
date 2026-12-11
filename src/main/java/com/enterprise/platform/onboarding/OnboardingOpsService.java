@@ -2,6 +2,8 @@ package com.enterprise.platform.onboarding;
 
 import com.enterprise.platform.audit.AuditService;
 import com.enterprise.platform.company.Company;
+import com.enterprise.platform.company.CompanyMembership;
+import com.enterprise.platform.company.CompanyMembershipRepository;
 import com.enterprise.platform.company.CompanyRepository;
 import com.enterprise.platform.exception.ApiException;
 import com.enterprise.platform.onboarding.dto.OnboardingDtos.*;
@@ -44,6 +46,7 @@ public class OnboardingOpsService {
     private final TrainingAssignmentRepository trainingAssignmentRepository;
     private final OnboardingNotificationRepository notificationRepository;
     private final CompanyRepository companyRepository;
+    private final CompanyMembershipRepository membershipRepository;
     private final UserRepository userRepository;
     private final AuditService auditService;
 
@@ -589,9 +592,19 @@ public class OnboardingOpsService {
     // Self-Service Onboarding (Candidate / New Hire scoped to principal.getId())
     // =========================================================================
 
+    private boolean isOnboardingOwner(OnboardingRecord record, UUID userId) {
+        return record.getCandidateUser().getId().equals(userId)
+                || (record.getEmployeeUser() != null && record.getEmployeeUser().getId().equals(userId));
+    }
+
+    private OnboardingRecord requireOwnedOnboarding(UUID onboardingId, UUID userId) {
+        return onboardingRecordRepository.findByIdAndOwnerUserId(onboardingId, userId)
+                .orElseThrow(() -> ApiException.notFound("Onboarding record not found"));
+    }
+
     @Transactional
     public List<SelfServiceOnboardingResponse> getMyOnboardings(UserPrincipal principal) {
-        List<OnboardingRecord> records = onboardingRecordRepository.findAllByCandidateUserIdOrderByCreatedAtDesc(principal.getId());
+        List<OnboardingRecord> records = onboardingRecordRepository.findAllByOwnerUserIdOrderByCreatedAtDesc(principal.getId());
         return records.stream().map(r -> {
             onboardingService.ensureOnboardingInitialized(r);
             List<OnboardingTask> tasks = onboardingTaskRepository.findAllByOnboardingIdOrderByCreatedAtAsc(r.getId());
@@ -623,8 +636,7 @@ public class OnboardingOpsService {
 
     @Transactional
     public EmployeeOnboardingProfileDto updateMyProfile(UUID onboardingId, UpdateEmployeeProfileRequest request, UserPrincipal principal) {
-        OnboardingRecord record = onboardingRecordRepository.findByIdAndCandidateUserId(onboardingId, principal.getId())
-                .orElseThrow(() -> ApiException.notFound("Onboarding record not found"));
+        OnboardingRecord record = requireOwnedOnboarding(onboardingId, principal.getId());
         EmployeeOnboardingProfile prof = employeeProfileRepository.findByOnboardingId(onboardingId)
                 .orElseGet(() -> EmployeeOnboardingProfile.builder()
                         .onboarding(record)
@@ -645,14 +657,14 @@ public class OnboardingOpsService {
 
     @Transactional
     public OnboardingDocumentDto uploadMyDocument(UUID onboardingId, UUID documentId, String category, String documentName, MultipartFile file, UserPrincipal principal) {
-        OnboardingRecord record = onboardingRecordRepository.findByIdAndCandidateUserId(onboardingId, principal.getId())
-                .orElseThrow(() -> ApiException.notFound("Onboarding record not found"));
+        OnboardingRecord record = requireOwnedOnboarding(onboardingId, principal.getId());
         return saveUploadedDocument(record, documentId, category, documentName, file, principal);
     }
 
     @Transactional
     public FilePayload downloadMyDocument(UUID documentId, UserPrincipal principal) {
-        OnboardingDocument doc = documentRepository.findByIdAndOnboardingCandidateUserId(documentId, principal.getId())
+        OnboardingDocument doc = documentRepository.findById(documentId)
+                .filter(d -> isOnboardingOwner(d.getOnboarding(), principal.getId()))
                 .orElseThrow(() -> ApiException.notFound("Document not found"));
         if (doc.getFileData() == null || doc.getFileData().length == 0) {
             throw ApiException.notFound("No file uploaded");
@@ -663,7 +675,8 @@ public class OnboardingOpsService {
 
     @Transactional
     public AgreementSignatureDto signMyAgreement(UUID signatureId, ESignatureRequest request, UserPrincipal principal) {
-        AgreementSignature sig = agreementSignatureRepository.findByIdAndOnboardingCandidateUserId(signatureId, principal.getId())
+        AgreementSignature sig = agreementSignatureRepository.findById(signatureId)
+                .filter(s -> isOnboardingOwner(s.getOnboarding(), principal.getId()))
                 .orElseThrow(() -> ApiException.notFound("Agreement assignment not found"));
 
         if (sig.getStatus() == AgreementSignatureStatus.SIGNED) {
@@ -701,15 +714,15 @@ public class OnboardingOpsService {
 
     @Transactional(readOnly = true)
     public FilePayload downloadMySignedAgreement(UUID signatureId, UserPrincipal principal) {
-        AgreementSignature sig = agreementSignatureRepository.findByIdAndOnboardingCandidateUserId(signatureId, principal.getId())
+        AgreementSignature sig = agreementSignatureRepository.findById(signatureId)
+                .filter(s -> isOnboardingOwner(s.getOnboarding(), principal.getId()))
                 .orElseThrow(() -> ApiException.notFound("Agreement signature not found"));
         return buildSignatureDownloadPayload(sig);
     }
 
     @Transactional
     public PayrollOnboardingDto updateMyPayroll(UUID onboardingId, UpdatePayrollRequest request, UserPrincipal principal) {
-        OnboardingRecord record = onboardingRecordRepository.findByIdAndCandidateUserId(onboardingId, principal.getId())
-                .orElseThrow(() -> ApiException.notFound("Onboarding record not found"));
+        OnboardingRecord record = requireOwnedOnboarding(onboardingId, principal.getId());
         PayrollOnboardingDetails payroll = payrollRepository.findByOnboardingId(onboardingId)
                 .orElseGet(() -> PayrollOnboardingDetails.builder()
                         .onboarding(record)
@@ -725,7 +738,8 @@ public class OnboardingOpsService {
 
     @Transactional
     public AssetAllocationDto acknowledgeMyAsset(UUID assetId, UserPrincipal principal) {
-        AssetAllocationReference asset = assetAllocationRepository.findByIdAndOnboardingCandidateUserId(assetId, principal.getId())
+        AssetAllocationReference asset = assetAllocationRepository.findById(assetId)
+                .filter(a -> isOnboardingOwner(a.getOnboarding(), principal.getId()))
                 .orElseThrow(() -> ApiException.notFound("Asset allocation not found"));
         asset.setStatus(AssetAllocationStatus.ACKNOWLEDGED);
         asset.setAcknowledgedAt(Instant.now());
@@ -736,23 +750,27 @@ public class OnboardingOpsService {
 
     @Transactional
     public OnboardingTaskResponse updateMyTaskStatus(UUID taskId, OnboardingTaskStatus status, UserPrincipal principal) {
-        OnboardingTask task = onboardingTaskRepository.findByIdAndOnboardingCandidateUserId(taskId, principal.getId())
+        OnboardingTask task = onboardingTaskRepository.findById(taskId)
+                .filter(t -> isOnboardingOwner(t.getOnboarding(), principal.getId()))
                 .orElseThrow(() -> ApiException.notFound("Onboarding task not found"));
         if (task.getAssignedDepartment() != OnboardingDepartment.EMPLOYEE
                 && !principal.getId().equals(task.getAssignedToUser() != null ? task.getAssignedToUser().getId() : null)) {
             throw ApiException.forbidden("You can only update self-service tasks assigned to you");
         }
-        if (status == OnboardingTaskStatus.COMPLETED && task.isApprovalRequired() && task.getApprovedAt() == null) {
+        if (status == OnboardingTaskStatus.COMPLETED && (task.isApprovalRequired() || task.isRequiresManagerApproval()) && task.getApprovedAt() == null && !Boolean.TRUE.equals(task.getManagerApproved())) {
             throw ApiException.badRequest("This task requires HR/manager approval");
         }
         task.setStatus(status);
         task.setCompletedAt(status == OnboardingTaskStatus.COMPLETED ? Instant.now() : null);
-        return onboardingService.toTaskResponse(onboardingTaskRepository.save(task));
+        OnboardingTask saved = onboardingTaskRepository.save(task);
+        onboardingService.recalculateRecordStatus(saved.getOnboarding(), saved.getCompany().getId());
+        return onboardingService.toTaskResponse(saved);
     }
 
     @Transactional
     public OrientationSessionDto submitMyOrientationFeedback(UUID sessionId, String feedback, Integer rating, UserPrincipal principal) {
-        OrientationSession session = orientationSessionRepository.findByIdAndOnboardingCandidateUserId(sessionId, principal.getId())
+        OrientationSession session = orientationSessionRepository.findById(sessionId)
+                .filter(s -> isOnboardingOwner(s.getOnboarding(), principal.getId()))
                 .orElseThrow(() -> ApiException.notFound("Orientation session not found"));
         session.setFeedback(feedback);
         session.setFeedbackRating(rating);
@@ -761,11 +779,120 @@ public class OnboardingOpsService {
 
     @Transactional
     public TrainingAssignmentDto completeMyTraining(UUID trainingId, UserPrincipal principal) {
-        TrainingAssignment tr = trainingAssignmentRepository.findByIdAndOnboardingCandidateUserId(trainingId, principal.getId())
+        TrainingAssignment tr = trainingAssignmentRepository.findById(trainingId)
+                .filter(t -> isOnboardingOwner(t.getOnboarding(), principal.getId()))
                 .orElseThrow(() -> ApiException.notFound("Training assignment not found"));
         tr.setStatus("COMPLETED");
         tr.setCompletedAt(Instant.now());
         return toTrainingDto(trainingAssignmentRepository.save(tr));
+    }
+
+    // =========================================================================
+    // Reporting Manager Team & Approvals
+    // =========================================================================
+
+    @Transactional(readOnly = true)
+    public List<ManagerTeamMemberDto> getManagerTeam(UserPrincipal principal) {
+        UUID companyId = TenantContext.requireCompanyId();
+        List<CompanyMembership> reports = membershipRepository.findAllByCompanyIdAndReportingManagerId(companyId, principal.getId());
+        List<OnboardingRecord> managerOnboardings = onboardingRecordRepository.findAllByCompanyIdAndReportingManagerIdOrderByCreatedAtDesc(companyId, principal.getId());
+
+        Map<UUID, OnboardingRecord> onboardingByUserId = new HashMap<>();
+        for (OnboardingRecord rec : managerOnboardings) {
+            if (rec.getEmployeeUser() != null) {
+                onboardingByUserId.putIfAbsent(rec.getEmployeeUser().getId(), rec);
+            }
+            onboardingByUserId.putIfAbsent(rec.getCandidateUser().getId(), rec);
+        }
+
+        List<ManagerTeamMemberDto> result = new ArrayList<>();
+        for (CompanyMembership m : reports) {
+            OnboardingRecord rec = onboardingByUserId.get(m.getUser().getId());
+            if (rec == null && m.getSourceCandidateUser() != null) {
+                rec = onboardingByUserId.get(m.getSourceCandidateUser().getId());
+            }
+            List<OnboardingTask> tasks = rec != null
+                    ? onboardingTaskRepository.findAllByOnboardingIdAndCompanyIdOrderByCreatedAtAsc(rec.getId(), companyId)
+                    : List.of();
+            long completedCount = tasks.stream().filter(t -> t.getStatus() == OnboardingTaskStatus.COMPLETED).count();
+            long pendingCount = tasks.size() - completedCount;
+            long pendingApprovals = tasks.stream()
+                    .filter(t -> (t.isRequiresManagerApproval() || t.isApprovalRequired()) && !Boolean.TRUE.equals(t.getManagerApproved()) && t.getApprovedAt() == null)
+                    .count();
+            int pct = tasks.isEmpty()
+                    ? (rec != null && rec.getStatus() == OnboardingStatus.COMPLETED ? 100 : 0)
+                    : (int) Math.round((completedCount * 100.0) / tasks.size());
+
+            result.add(ManagerTeamMemberDto.builder()
+                    .membershipId(m.getId())
+                    .employeeUserId(m.getUser().getId())
+                    .employeeId(m.getEmployeeId())
+                    .fullName(m.getUser().getFullName())
+                    .officialEmail(m.getUser().getEmail())
+                    .designation(m.getDesignation())
+                    .departmentName(m.getDepartment() != null ? m.getDepartment().getName() : null)
+                    .joiningDate(m.getJoiningDate())
+                    .accountActivationStatus(m.getAccountActivationStatus())
+                    .employmentStatus(m.getEmploymentStatus())
+                    .onboardingId(rec != null ? rec.getId() : null)
+                    .onboardingStatus(rec != null ? rec.getStatus() : null)
+                    .completionPercentage(pct)
+                    .pendingTasksCount(pendingCount)
+                    .completedTasksCount(completedCount)
+                    .pendingApprovalsCount(pendingApprovals)
+                    .build());
+        }
+        return result;
+    }
+
+    @Transactional(readOnly = true)
+    public List<OnboardingTaskResponse> getManagerApprovals(UserPrincipal principal) {
+        UUID companyId = TenantContext.requireCompanyId();
+        List<OnboardingRecord> teamOnboardings = onboardingRecordRepository
+                .findAllByCompanyIdAndReportingManagerIdOrderByCreatedAtDesc(companyId, principal.getId());
+        List<OnboardingTaskResponse> approvals = new ArrayList<>();
+        for (OnboardingRecord rec : teamOnboardings) {
+            List<OnboardingTask> tasks = onboardingTaskRepository.findAllByOnboardingIdAndCompanyIdOrderByCreatedAtAsc(rec.getId(), companyId);
+            for (OnboardingTask t : tasks) {
+                if (t.isRequiresManagerApproval() || t.isApprovalRequired()) {
+                    approvals.add(onboardingService.toTaskResponse(t));
+                }
+            }
+        }
+        return approvals;
+    }
+
+    @Transactional
+    public OnboardingTaskResponse decideManagerApproval(UUID taskId, boolean approved, String notes, UserPrincipal principal) {
+        UUID companyId = TenantContext.requireCompanyId();
+        OnboardingTask task = onboardingTaskRepository.findByIdAndCompanyId(taskId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Onboarding task not found"));
+        OnboardingRecord rec = task.getOnboarding();
+        if (rec.getReportingManager() == null || !rec.getReportingManager().getId().equals(principal.getId())) {
+            throw ApiException.forbidden("You can only approve onboarding tasks for your direct reports");
+        }
+        User manager = userRepository.findById(principal.getId()).orElse(null);
+        Instant now = Instant.now();
+        task.setManagerApproved(approved);
+        task.setManagerApprovedBy(manager);
+        task.setManagerApprovedAt(now);
+        task.setManagerApprovalNotes(notes);
+        if (approved) {
+            task.setApprovedBy(manager);
+            task.setApprovedAt(now);
+            task.setStatus(OnboardingTaskStatus.COMPLETED);
+            task.setCompletedAt(now);
+        } else {
+            task.setStatus(OnboardingTaskStatus.PENDING);
+            task.setCompletedAt(null);
+        }
+        OnboardingTask saved = onboardingTaskRepository.save(task);
+        onboardingService.recalculateRecordStatus(rec, companyId);
+        onboardingService.logActivity(rec.getCompany(), rec, principal.getId(), principal.getEmail(),
+                approved ? "MANAGER_TASK_APPROVED" : "MANAGER_TASK_REJECTED",
+                "ONBOARDING_TASK", saved.getId().toString(),
+                "Manager " + (approved ? "approved" : "rejected") + " task: " + saved.getTitle());
+        return onboardingService.toTaskResponse(saved);
     }
 
     @Transactional

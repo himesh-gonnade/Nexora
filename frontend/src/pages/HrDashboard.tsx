@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
@@ -11,6 +11,9 @@ import { InterviewsPanel } from '../components/InterviewsPanel';
 import { OfferLettersPanel } from '../components/OfferLettersPanel';
 import { AiCandidateMatchingPanel } from '../components/AiCandidateMatchingPanel';
 import { CandidatesSubmodulePanel } from '../components/CandidatesSubmodulePanel';
+import { EmployeeConversionPanel } from '../components/EmployeeConversionPanel';
+import { ManagerTeamPanel } from '../components/ManagerTeamPanel';
+import { CandidateOnboardingPanel } from '../components/onboarding/CandidateOnboardingPanel';
 import { OnboardingModuleWorkspace } from '../components/onboarding/OnboardingModuleWorkspace';
 import { platformApi } from '../api/platformApi';
 import { useAuth } from '../context/AuthContext';
@@ -27,8 +30,7 @@ import type {
 export const HrDashboard: React.FC = () => {
   const { user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialTab = searchParams.get('tab') || 'dashboard';
-  const [activeTab, setActiveTabState] = useState(initialTab);
+  const activeTab = searchParams.get('tab') || 'dashboard';
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
   const [companyModules, setCompanyModules] = useState<CompanyModule[]>([]);
@@ -42,7 +44,6 @@ export const HrDashboard: React.FC = () => {
 
   const setActiveTab = useCallback(
     (tab: string) => {
-      setActiveTabState(tab);
       if (tab === 'dashboard') {
         setSearchParams({}, { replace: true });
       } else {
@@ -51,13 +52,6 @@ export const HrDashboard: React.FC = () => {
     },
     [setSearchParams]
   );
-
-  useEffect(() => {
-    const paramTab = searchParams.get('tab');
-    if (paramTab && paramTab !== activeTab) {
-      setActiveTabState(paramTab);
-    }
-  }, [searchParams, activeTab]);
 
   // Send Offer preselection from ATS
   const [offerAppId, setOfferAppId] = useState(searchParams.get('offerAppId') || '');
@@ -121,9 +115,27 @@ export const HrDashboard: React.FC = () => {
     }
   }, [hasPerm, offerAppId]);
 
+  const didAutoRedirectRef = useRef(false);
+
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  // Auto-redirect newly converted/activated employees with active onboarding to My Onboarding on initial landing
+  useEffect(() => {
+    if (didAutoRedirectRef.current) return;
+    if (searchParams.get('tab')) return;
+    if (!hasPerm('onboarding.self.view') || hasPerm('hiring.conversion.view')) return;
+    didAutoRedirectRef.current = true;
+    void platformApi.getMyOnboardings().then((list) => {
+      const hasPending = list.some(
+        (o) => o.record.status !== 'COMPLETED' && o.record.status !== 'CANCELLED'
+      );
+      if (hasPending) {
+        setActiveTab('onboarding.my');
+      }
+    }).catch(() => {});
+  }, [hasPerm, searchParams, setActiveTab]);
 
   // Build structured navigation: 1) Dashboard, 2) Modules -> Features
   const navItems: NavItem[] = useMemo(
@@ -219,7 +231,9 @@ export const HrDashboard: React.FC = () => {
           loading={jobsLoading}
           error={jobsError}
           canCreate={hasPerm('hiring.jobs.create')}
+          canDelete={hasPerm('hiring.jobs.delete')}
           onRetry={loadData}
+          onNotify={(type, text) => setToast({ type, text })}
         />
       )}
 
@@ -276,6 +290,15 @@ export const HrDashboard: React.FC = () => {
         />
       )}
 
+      {/* 2. Hiring & Recruitment -> Employee Conversion */}
+      {activeTab === 'hiring.conversion' && (
+        <EmployeeConversionPanel
+          hasPerm={hasPerm}
+          onRefreshHiring={loadData}
+          onNotify={(type, text) => setToast({ type, text })}
+        />
+      )}
+
       {/* 2. Hiring & Recruitment -> AI Candidate Matching */}
       {activeTab === 'hiring.matching' && (
         <AiCandidateMatchingPanel
@@ -286,14 +309,29 @@ export const HrDashboard: React.FC = () => {
         />
       )}
 
+      {/* 2. Employee Self-Service Onboarding */}
+      {activeTab === 'onboarding.my' && (
+        <CandidateOnboardingPanel
+          onNotify={(type, text) => setToast({ type, text })}
+        />
+      )}
+
       {/* 2. Employee Onboarding (10 submodules) */}
-      {activeTab.startsWith('onboarding.') && (
+      {activeTab.startsWith('onboarding.') && activeTab !== 'onboarding.my' && (
         <OnboardingModuleWorkspace
           activeTab={activeTab}
           onboards={onboardings}
           hasPerm={hasPerm}
           onRefresh={loadData}
           onNavigateTab={setActiveTab}
+          onNotify={(type, text) => setToast({ type, text })}
+        />
+      )}
+
+      {/* 2. Reporting Manager Team & Approvals */}
+      {activeTab === 'manager.team' && (
+        <ManagerTeamPanel
+          hasPerm={hasPerm}
           onNotify={(type, text) => setToast({ type, text })}
         />
       )}

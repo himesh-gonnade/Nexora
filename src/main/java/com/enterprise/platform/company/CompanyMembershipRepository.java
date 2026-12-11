@@ -15,6 +15,7 @@ public interface CompanyMembershipRepository extends JpaRepository<CompanyMember
         JOIN FETCH m.company c
         LEFT JOIN FETCH m.roles r
         LEFT JOIN FETCH r.permissions p
+        LEFT JOIN FETCH m.extraPermissions ep
         WHERE m.user.id = :userId AND m.status = :status AND c.status = :companyStatus
         """)
     List<CompanyMembership> findActiveMembershipsWithRoles(
@@ -28,6 +29,7 @@ public interface CompanyMembershipRepository extends JpaRepository<CompanyMember
         JOIN FETCH m.company c
         LEFT JOIN FETCH m.roles r
         LEFT JOIN FETCH r.permissions p
+        LEFT JOIN FETCH m.extraPermissions ep
         WHERE m.user.id = :userId AND m.company.id = :companyId
         """)
     Optional<CompanyMembership> findByUserIdAndCompanyIdWithRoles(
@@ -37,4 +39,9 @@ public interface CompanyMembershipRepository extends JpaRepository<CompanyMember
 
     List<CompanyMembership> findAllByCompanyId(UUID companyId);
     Optional<CompanyMembership> findByIdAndCompanyId(UUID id, UUID companyId);
+    List<CompanyMembership> findAllByCompanyIdAndReportingManagerId(UUID companyId, UUID reportingManagerId);
+    boolean existsByCompanyIdAndEmployeeIdIgnoreCase(UUID companyId, String employeeId);
+    boolean existsBySourceOfferId(UUID sourceOfferId);
+    Optional<CompanyMembership> findBySourceOfferId(UUID sourceOfferId);
+    long countByCompanyId(UUID companyId);
 }

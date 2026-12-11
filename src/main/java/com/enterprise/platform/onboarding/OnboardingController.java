@@ -571,6 +571,39 @@ public class OnboardingController {
         return ResponseEntity.ok(ApiResponse.ok("Settings updated", onboardingService.updateSettings(request, principal)));
     }
 
+    // =========================================================================
+    // 10. Reporting Manager Team & Approvals
+    // =========================================================================
+
+    @GetMapping("/manager/team")
+    @PreAuthorize("hasAuthority('manager.team.view')")
+    public ResponseEntity<ApiResponse<List<ManagerTeamMemberDto>>> getManagerTeam(
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(opsService.getManagerTeam(principal)));
+    }
+
+    @GetMapping("/manager/approvals")
+    @PreAuthorize("hasAuthority('manager.approvals.manage')")
+    public ResponseEntity<ApiResponse<List<OnboardingTaskResponse>>> getManagerApprovals(
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(opsService.getManagerApprovals(principal)));
+    }
+
+    @PostMapping("/manager/approvals/{taskId}")
+    @PreAuthorize("hasAuthority('manager.approvals.manage')")
+    public ResponseEntity<ApiResponse<OnboardingTaskResponse>> decideManagerApproval(
+            @PathVariable UUID taskId,
+            @RequestBody ManagerApprovalDecisionRequest request,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                request.isApproved() ? "Task approved" : "Task returned for updates",
+                opsService.decideManagerApproval(taskId, request.isApproved(), request.getNotes(), principal)
+        ));
+    }
+
     private String csv(String v) {
         if (v == null) return "";
         return "\"" + v.replace("\"", "\"\"") + "\"";

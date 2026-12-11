@@ -243,4 +243,34 @@ class CandidatesSubmoduleIntegrationTests {
                         .header("Authorization", "Bearer " + tokenHrA))
                 .andExpect(status().isOk());
     }
+
+    @Test
+    void candidatePortalResumeUploadAutoFillsProfileFields() throws Exception {
+        User candUser = userRepository.save(User.builder()
+                .email("portal.cand@example.com")
+                .passwordHash(passwordEncoder.encode("Pass@123!"))
+                .fullName("Portal Candidate")
+                .userType(UserType.CANDIDATE)
+                .status(UserStatus.ACTIVE)
+                .emailVerified(true)
+                .build());
+        String candToken = jwtTokenProvider.generateAccessToken(candUser.getId(), candUser.getEmail(), candUser.getUserType(), null);
+
+        String resumeContent = "Portal Candidate\nportal.cand@example.com\n+1 555-777-8888\n"
+                + "Current Role: Senior Java Engineer\nCurrent Company: Acme Tech\n"
+                + "6 years of experience\nSkills: Java, Spring Boot, React\n"
+                + "Education: B.Tech Computer Science\nNotice Period: 30 days\nLocation: Bengaluru\n";
+        MockMultipartFile resumeFile = new MockMultipartFile("file", "portal_resume.pdf", "application/pdf",
+                resumeContent.getBytes(StandardCharsets.UTF_8));
+
+        mockMvc.perform(multipart("/api/v1/candidate/profile/resume")
+                        .file(resumeFile)
+                        .header("Authorization", "Bearer " + candToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.hasUploadedResume").value(true))
+                .andExpect(jsonPath("$.data.currentDesignation").value("Senior Java Engineer"))
+                .andExpect(jsonPath("$.data.currentCompany").value("Acme Tech"))
+                .andExpect(jsonPath("$.data.experienceYears").value(6))
+                .andExpect(jsonPath("$.data.noticePeriod").value("30 days"));
+    }
 }

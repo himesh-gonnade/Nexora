@@ -7,6 +7,8 @@ import com.enterprise.platform.company.CompanyRepository;
 import com.enterprise.platform.company.Department;
 import com.enterprise.platform.company.DepartmentRepository;
 import com.enterprise.platform.exception.ApiException;
+import com.enterprise.platform.hiring.candidates.ResumeParserService;
+import com.enterprise.platform.hiring.candidates.dto.CandidateDtos.ParsedResumeResponse;
 import com.enterprise.platform.hiring.dto.HiringDtos.*;
 import com.enterprise.platform.onboarding.OnboardingService;
 import com.enterprise.platform.security.UserPrincipal;
@@ -26,6 +28,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -43,6 +46,7 @@ public class HiringService {
     private final DepartmentRepository departmentRepository;
     private final UserRepository userRepository;
     private final OnboardingService onboardingService;
+    private final ResumeParserService resumeParserService;
     private final AuditService auditService;
     private final EntityManager entityManager;
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -51,10 +55,47 @@ public class HiringService {
     // HR / Company-Scoped Operations
     // =========================================================================
 
-    @Transactional(readOnly = true)
+    public boolean isDeadlineExpired(LocalDate deadline) {
+        return deadline != null && deadline.isBefore(LocalDate.now(ZoneOffset.UTC));
+    }
+
+    @Transactional
+    public int closeExpiredPublishedJobs() {
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        List<JobOpening> expired = jobOpeningRepository.findAllByStatusAndApplicationDeadlineBefore(JobStatus.PUBLISHED, today);
+        if (expired.isEmpty()) {
+            return 0;
+        }
+        Instant now = Instant.now();
+        for (JobOpening job : expired) {
+            job.setStatus(JobStatus.CLOSED);
+            if (job.getClosedAt() == null) {
+                job.setClosedAt(now);
+            }
+            auditService.log(job.getCompany().getId(), null, "SYSTEM_SCHEDULER", "JOB_AUTO_CLOSED", "JOB_OPENING",
+                    job.getId().toString(), "Automatically closed job past application deadline (" + job.getApplicationDeadline() + ")", null);
+        }
+        jobOpeningRepository.saveAll(expired);
+        return expired.size();
+    }
+
+    private void closeIfExpired(JobOpening job) {
+        if (job.getStatus() == JobStatus.PUBLISHED && isDeadlineExpired(job.getApplicationDeadline())) {
+            job.setStatus(JobStatus.CLOSED);
+            if (job.getClosedAt() == null) {
+                job.setClosedAt(Instant.now());
+            }
+            jobOpeningRepository.save(job);
+            auditService.log(job.getCompany().getId(), null, "SYSTEM_SCHEDULER", "JOB_AUTO_CLOSED", "JOB_OPENING",
+                    job.getId().toString(), "Automatically closed job past application deadline (" + job.getApplicationDeadline() + ")", null);
+        }
+    }
+
+    @Transactional
     public List<JobResponse> listCompanyJobs() {
         UUID companyId = TenantContext.requireCompanyId();
         List<JobOpening> jobs = jobOpeningRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
+        jobs.forEach(this::closeIfExpired);
         List<JobApplication> apps = applicationRepository.findAllByCompanyIdOrderByAppliedAtDesc(companyId);
         Map<UUID, List<JobApplication>> appsByJob = apps.stream()
                 .collect(Collectors.groupingBy(a -> a.getJob().getId()));
@@ -63,11 +104,12 @@ public class HiringService {
                 .toList();
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public JobResponse getCompanyJob(UUID jobId) {
         UUID companyId = TenantContext.requireCompanyId();
         JobOpening job = jobOpeningRepository.findByIdAndCompanyId(jobId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Job opening not found"));
+        closeIfExpired(job);
         List<JobApplication> apps = applicationRepository.findAllByCompanyIdOrderByAppliedAtDesc(companyId).stream()
                 .filter(a -> a.getJob().getId().equals(jobId))
                 .toList();
@@ -89,7 +131,13 @@ public class HiringService {
         }
 
         JobStatus initialStatus = request.getStatus() == JobStatus.PUBLISHED ? JobStatus.PUBLISHED : JobStatus.DRAFT;
+        if (initialStatus == JobStatus.PUBLISHED && isDeadlineExpired(request.getApplicationDeadline())) {
+            throw ApiException.badRequest("Application deadline cannot be in the past for a published job");
+        }
 
+        if (request.getPipelineStages() != null && !request.getPipelineStages().isEmpty()) {
+            validatePipelineStages(request.getPipelineStages());
+        }
         JobOpening job = jobOpeningRepository.save(JobOpening.builder()
                 .company(company)
                 .department(dept)
@@ -130,6 +178,9 @@ public class HiringService {
                     .orElseThrow(() -> ApiException.badRequest("Department does not belong to your company"));
         }
 
+        if (job.getStatus() == JobStatus.PUBLISHED && isDeadlineExpired(request.getApplicationDeadline())) {
+            throw ApiException.badRequest("Application deadline cannot be in the past for an active published job. Please choose a future deadline or close the job.");
+        }
         job.setDepartment(dept);
         job.setTitle(request.getTitle().trim());
         job.setDescription(request.getDescription().trim());
@@ -166,9 +217,16 @@ public class HiringService {
         JobOpening job = jobOpeningRepository.findByIdAndCompanyId(jobId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Job opening not found"));
 
+        if (status == JobStatus.PUBLISHED && isDeadlineExpired(job.getApplicationDeadline())) {
+            throw ApiException.badRequest("Cannot reopen or publish this job because its application deadline (" + job.getApplicationDeadline() + ") has passed. Please update the deadline first.");
+        }
+
         job.setStatus(status);
-        if (status == JobStatus.PUBLISHED && job.getPublishedAt() == null) {
-            job.setPublishedAt(Instant.now());
+        if (status == JobStatus.PUBLISHED) {
+            if (job.getPublishedAt() == null) {
+                job.setPublishedAt(Instant.now());
+            }
+            job.setClosedAt(null);
         } else if (status == JobStatus.CLOSED) {
             job.setClosedAt(Instant.now());
         }
@@ -616,7 +674,8 @@ public class HiringService {
             throw ApiException.badRequest("Selection pipeline must contain at least 2 stages");
         }
         Set<String> keys = new HashSet<>();
-        for (PipelineStageConfig st : stages) {
+        for (int i = 0; i < stages.size(); i++) {
+            PipelineStageConfig st = stages.get(i);
             if (st.getKey() == null || st.getKey().isBlank()) {
                 throw ApiException.badRequest("Each pipeline stage must have a non-empty key");
             }
@@ -628,6 +687,18 @@ public class HiringService {
             }
             if (!keys.add(st.getKey().trim())) {
                 throw ApiException.badRequest("Duplicate pipeline stage key: " + st.getKey());
+            }
+            if (i == 0 && st.getMappedStage() != ApplicationStage.APPLIED) {
+                throw ApiException.badRequest("Applied must always remain the first stage in the selection pipeline");
+            }
+            if (i == stages.size() - 1 && st.getMappedStage() != ApplicationStage.HIRED) {
+                throw ApiException.badRequest("Hired must always remain the last stage in the selection pipeline");
+            }
+            if (i > 0 && st.getMappedStage() == ApplicationStage.APPLIED) {
+                throw ApiException.badRequest("Applied must always remain the first stage and cannot be moved or duplicated");
+            }
+            if (i < stages.size() - 1 && st.getMappedStage() == ApplicationStage.HIRED) {
+                throw ApiException.badRequest("Hired must always remain the last stage and cannot be moved or duplicated");
             }
         }
     }
@@ -944,6 +1015,10 @@ public class HiringService {
         Interview interview = interviewRepository.findByIdAndCompanyId(interviewId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Interview not found"));
 
+        if (request.getRating() != null && (request.getRating() < 1 || request.getRating() > 10)) {
+            throw ApiException.badRequest("Interview rating must be between 1 and 10");
+        }
+
         if (request.getStatus() == InterviewStatus.COMPLETED) {
             if (request.getFeedback() == null || request.getFeedback().isBlank()) {
                 throw ApiException.badRequest("Evaluation feedback is required when marking an interview as completed");
@@ -1105,11 +1180,13 @@ public class HiringService {
         CandidateProfile profile = candidateProfileRepository.findByUserId(user.getId())
                 .orElseGet(() -> CandidateProfile.builder().user(user).build());
 
+        byte[] fileBytes;
         try {
-            profile.setResumeData(file.getBytes());
+            fileBytes = file.getBytes();
         } catch (IOException e) {
             throw ApiException.badRequest("Failed to read uploaded resume file");
         }
+        profile.setResumeData(fileBytes);
         profile.setResumeFilename(originalFilename);
         profile.setResumeContentType(
                 file.getContentType() != null ? file.getContentType() : "application/octet-stream"
@@ -1117,8 +1194,76 @@ public class HiringService {
         profile.setResumeSizeBytes(file.getSize());
         profile.setResumeUploadedAt(Instant.now());
 
+        // Auto-fill any empty profile fields from the uploaded resume so the candidate does not have to re-enter them
+        applyParsedResumeToProfile(user, profile, originalFilename, fileBytes);
+
+        userRepository.save(user);
         CandidateProfile saved = candidateProfileRepository.save(profile);
         return toCandidateProfileResponse(user, saved);
+    }
+
+    private void applyParsedResumeToProfile(User user, CandidateProfile profile, String filename, byte[] fileBytes) {
+        ParsedResumeResponse parsed;
+        try {
+            parsed = resumeParserService.parseBytes(filename, fileBytes);
+        } catch (Exception ignored) {
+            return;
+        }
+        if (parsed == null) {
+            return;
+        }
+        if (isBlank(user.getFullName()) && !isBlank(parsed.getFullName())) {
+            user.setFullName(parsed.getFullName().trim());
+        }
+        if (isBlank(user.getPhone()) && !isBlank(parsed.getPhone())) {
+            user.setPhone(parsed.getPhone().trim());
+        }
+        if (isBlank(profile.getCurrentDesignation()) && !isBlank(parsed.getCurrentDesignation())) {
+            profile.setCurrentDesignation(parsed.getCurrentDesignation().trim());
+        }
+        if (isBlank(profile.getHeadline()) && !isBlank(parsed.getCurrentDesignation())) {
+            profile.setHeadline(parsed.getCurrentDesignation().trim());
+        }
+        if (isBlank(profile.getCurrentCompany()) && !isBlank(parsed.getCurrentCompany())) {
+            profile.setCurrentCompany(parsed.getCurrentCompany().trim());
+        }
+        if (profile.getExperienceYears() == null && parsed.getTotalExperienceYears() != null) {
+            profile.setExperienceYears((int) Math.round(parsed.getTotalExperienceYears()));
+        }
+        if (isBlank(profile.getSkills()) && !isBlank(parsed.getSkillsSummary())) {
+            profile.setSkills(parsed.getSkillsSummary().trim());
+        }
+        if (isBlank(profile.getPrimarySkills()) && !isBlank(parsed.getSkillsSummary())) {
+            profile.setPrimarySkills(parsed.getSkillsSummary().trim());
+        }
+        if (profile.getCurrentCtc() == null && parsed.getCurrentCtc() != null) {
+            profile.setCurrentCtc(parsed.getCurrentCtc());
+        }
+        if (profile.getExpectedCtc() == null && parsed.getExpectedCtc() != null) {
+            profile.setExpectedCtc(parsed.getExpectedCtc());
+        }
+        if (isBlank(profile.getNoticePeriod()) && !isBlank(parsed.getNoticePeriod())) {
+            profile.setNoticePeriod(parsed.getNoticePeriod().trim());
+        }
+        if (profile.getNoticePeriodDays() == null && parsed.getNoticePeriodDays() != null) {
+            profile.setNoticePeriodDays(parsed.getNoticePeriodDays());
+        }
+        if (isBlank(profile.getEducationalQualification()) && !isBlank(parsed.getHighestEducation())) {
+            profile.setEducationalQualification(parsed.getHighestEducation().trim());
+        }
+        if (isBlank(profile.getLocation()) && !isBlank(parsed.getLocation())) {
+            profile.setLocation(parsed.getLocation().trim());
+        }
+        if (isBlank(profile.getLinkedinUrl()) && !isBlank(parsed.getLinkedinUrl())) {
+            profile.setLinkedinUrl(parsed.getLinkedinUrl().trim());
+        }
+        if (isBlank(profile.getSummary()) && !isBlank(parsed.getSummary())) {
+            profile.setSummary(parsed.getSummary().trim());
+        }
+    }
+
+    private boolean isBlank(String val) {
+        return val == null || val.isBlank();
     }
 
     @Transactional
@@ -1172,8 +1317,9 @@ public class HiringService {
         );
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public List<JobResponse> listPublishedJobs() {
+        closeExpiredPublishedJobs();
         return jobOpeningRepository.findAllByStatusOrderByPublishedAtDesc(JobStatus.PUBLISHED).stream()
                 .map(this::toJobResponse)
                 .toList();
@@ -1183,6 +1329,10 @@ public class HiringService {
     public ApplicationResponse applyForJob(UUID jobId, ApplyJobRequest request, UserPrincipal principal) {
         JobOpening job = jobOpeningRepository.findById(jobId)
                 .orElseThrow(() -> ApiException.notFound("Job opening not found"));
+        if (isDeadlineExpired(job.getApplicationDeadline())) {
+            closeIfExpired(job);
+            throw ApiException.badRequest("This job opening is closed because the application deadline has passed");
+        }
         if (job.getStatus() != JobStatus.PUBLISHED) {
             throw ApiException.badRequest("This job opening is not accepting applications");
         }
@@ -1377,6 +1527,17 @@ public class HiringService {
                     offer.getId(),
                     offer.getPositionTitle(),
                     offer.getStartDate()
+            );
+
+            // Notify HR (offer issuer) that the candidate accepted the offer and is ready for Employee Conversion
+            onboardingService.createNotification(
+                    offer.getCompany(),
+                    null,
+                    offer.getIssuedBy(),
+                    "Offer Accepted — Ready for Employee Conversion",
+                    app.getCandidate().getFullName() + " accepted the offer for " + offer.getPositionTitle()
+                            + ". Open Employee Conversion to create their official employee account.",
+                    "OFFER_ACCEPTED"
             );
         }
 

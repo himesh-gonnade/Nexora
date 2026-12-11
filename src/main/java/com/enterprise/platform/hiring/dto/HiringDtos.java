@@ -1,6 +1,8 @@
 package com.enterprise.platform.hiring.dto;
 
 import com.enterprise.platform.hiring.*;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import lombok.AllArgsConstructor;
@@ -291,6 +293,8 @@ public class HiringDtos {
         @NotNull(message = "Status is required")
         private InterviewStatus status;
         private String feedback;
+        @Min(value = 1, message = "Rating must be between 1 and 10")
+        @Max(value = 10, message = "Rating must be between 1 and 10")
         private Integer rating;
         private InterviewOutcome outcome;
     }

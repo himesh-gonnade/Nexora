@@ -1,5 +1,6 @@
 package com.enterprise.platform.authentication;
 
+import com.enterprise.platform.authentication.dto.ActivationDtos.*;
 import com.enterprise.platform.authentication.dto.AuthResponse;
 import com.enterprise.platform.authentication.dto.CandidateRegisterRequest;
 import com.enterprise.platform.authentication.dto.CurrentUserResponse;
@@ -20,6 +21,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -70,6 +72,26 @@ public class AuthController {
     ) {
         authService.logout(request, principal, resolveClientIp(httpRequest));
         return ResponseEntity.ok(ApiResponse.ok("Logged out successfully", null));
+    }
+
+    @GetMapping("/activate/validate")
+    @Operation(summary = "Validate an employee account activation link token")
+    public ResponseEntity<ApiResponse<ActivationTokenInfoResponse>> validateActivationToken(
+            @RequestParam("token") String token
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(authService.validateActivationToken(token)));
+    }
+
+    @PostMapping("/activate")
+    @Operation(summary = "Activate an employee account and set initial password")
+    public ResponseEntity<ApiResponse<ActivateAccountResponse>> activateAccount(
+            @Valid @RequestBody ActivateAccountRequest request,
+            HttpServletRequest httpRequest
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Account activated successfully. You can now log in with your official company email.",
+                authService.activateAccount(request, resolveClientIp(httpRequest))
+        ));
     }
 
     @GetMapping("/me")

@@ -48,6 +48,9 @@ export function buildHrNavItems(
     if (hasPerm('hiring.offers.send') || hasPerm('hiring.applications.view')) {
       hiringChildren.push({ id: 'hiring.offers', label: 'Offer Letters', icon: <FileCheck className="h-3.5 w-3.5" /> });
     }
+    if (hasPerm('hiring.conversion.view') || hasPerm('hiring.conversion.manage')) {
+      hiringChildren.push({ id: 'hiring.conversion', label: 'Employee Conversion', icon: <UserCheck className="h-3.5 w-3.5" /> });
+    }
     if (hasPerm('hiring.matching.view') || hasPerm('hiring.matching.run')) {
       hiringChildren.push({ id: 'hiring.matching', label: 'AI Candidate Matching', icon: <Sparkles className="h-3.5 w-3.5" /> });
     }
@@ -64,6 +67,9 @@ export function buildHrNavItems(
 
   if (enabledModules.has('ONBOARDING')) {
     const onboardingChildren = [];
+    if (hasPerm('onboarding.self.view')) {
+      onboardingChildren.push({ id: 'onboarding.my', label: 'My Onboarding', icon: <ClipboardList className="h-3.5 w-3.5" /> });
+    }
     if (hasPerm('onboarding.dashboard.view') || hasPerm('onboarding.tasks.view')) {
       onboardingChildren.push({ id: 'onboarding.dashboard', label: 'Onboarding Dashboard', icon: <LayoutDashboard className="h-3.5 w-3.5" /> });
     }
@@ -104,6 +110,18 @@ export function buildHrNavItems(
         children: onboardingChildren,
       });
     }
+  }
+
+  if (hasPerm('manager.team.view') || hasPerm('manager.approvals.manage')) {
+    items.push({
+      id: 'mod.manager',
+      label: 'Team & Approvals',
+      section: 'Assigned Modules',
+      icon: <Users className="h-4 w-4" />,
+      children: [
+        { id: 'manager.team', label: 'My Team & Approvals', icon: <Users className="h-3.5 w-3.5" /> },
+      ],
+    });
   }
 
   if (enabledModules.has('FINANCE') && (hasPerm('finance.records.view') || hasPerm('finance.records.manage'))) {

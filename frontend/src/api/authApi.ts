@@ -44,4 +44,32 @@ export const authApi = {
     const res = await apiClient.get<ApiResponse<CurrentUser>>('/api/v1/auth/me');
     return res.data.data;
   },
+
+  validateActivationToken: async (token: string) => {
+    const res = await apiClient.get<
+      ApiResponse<{
+        valid: boolean;
+        officialEmail: string;
+        fullName: string;
+        employeeId: string;
+        companyName: string;
+        designation?: string;
+        expiresAt: string;
+      }>
+    >('/api/v1/auth/activate/validate', { params: { token } });
+    return res.data.data;
+  },
+
+  activateAccount: async (token: string, password: string) => {
+    const res = await apiClient.post<
+      ApiResponse<{
+        officialEmail: string;
+        fullName: string;
+        employeeId: string;
+        companyName: string;
+        activatedAt: string;
+      }>
+    >('/api/v1/auth/activate', { token, password });
+    return res.data.data;
+  },
 };

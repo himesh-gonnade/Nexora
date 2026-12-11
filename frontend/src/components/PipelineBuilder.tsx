@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowDown, ArrowUp, GitBranch, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, GitBranch, Lock, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import type { ApplicationStage, PipelineStageConfig } from '../types/platform';
 
 export const DEFAULT_PIPELINE_STAGES: PipelineStageConfig[] = [
@@ -51,15 +51,21 @@ export const PipelineBuilder: React.FC<PipelineBuilderProps> = ({ stages, onChan
   const [customLabel, setCustomLabel] = useState('');
   const [customPhase, setCustomPhase] = useState<ApplicationStage>('INTERVIEW');
 
-  const insertBeforeSelected = (newStage: PipelineStageConfig) => {
+  const isMandatoryFirst = (stage: PipelineStageConfig, idx: number) =>
+    idx === 0 && stage.mappedStage === 'APPLIED';
+
+  const isMandatoryLast = (stage: PipelineStageConfig, idx: number) =>
+    idx === stages.length - 1 && stage.mappedStage === 'HIRED';
+
+  const insertBetweenFixedEnds = (newStage: PipelineStageConfig) => {
     const selectedIdx = stages.findIndex((s) => s.mappedStage === 'SELECTED');
-    if (selectedIdx === -1) {
-      onChange([...stages, newStage]);
-    } else {
-      const next = [...stages];
-      next.splice(selectedIdx, 0, newStage);
-      onChange(next);
-    }
+    const hiredIdx = stages.findIndex((s) => s.mappedStage === 'HIRED');
+    const maxInsertIdx = hiredIdx !== -1 ? hiredIdx : stages.length;
+    const rawIdx = selectedIdx !== -1 ? Math.min(selectedIdx, maxInsertIdx) : maxInsertIdx;
+    const insertIdx = Math.max(1, rawIdx);
+    const next = [...stages];
+    next.splice(insertIdx, 0, newStage);
+    onChange(next);
   };
 
   const makeUniqueKey = (baseLabel: string): string => {
@@ -74,7 +80,7 @@ export const PipelineBuilder: React.FC<PipelineBuilderProps> = ({ stages, onChan
 
   const handleAddPreset = (preset: { label: string; mappedStage: ApplicationStage }) => {
     const key = makeUniqueKey(preset.label);
-    insertBeforeSelected({
+    insertBetweenFixedEnds({
       key,
       label: preset.label,
       mappedStage: preset.mappedStage,
@@ -85,7 +91,7 @@ export const PipelineBuilder: React.FC<PipelineBuilderProps> = ({ stages, onChan
     if (!customLabel.trim()) return;
     const label = customLabel.trim();
     const key = makeUniqueKey(label);
-    insertBeforeSelected({
+    insertBetweenFixedEnds({
       key,
       label,
       mappedStage: customPhase,
@@ -94,8 +100,10 @@ export const PipelineBuilder: React.FC<PipelineBuilderProps> = ({ stages, onChan
   };
 
   const handleMove = (index: number, delta: -1 | 1) => {
+    const stage = stages[index];
+    if (isMandatoryFirst(stage, index) || isMandatoryLast(stage, index)) return;
     const target = index + delta;
-    if (target < 0 || target >= stages.length) return;
+    if (target <= 0 || target >= stages.length - 1) return;
     const next = [...stages];
     const [item] = next.splice(index, 1);
     next.splice(target, 0, item);
@@ -108,6 +116,10 @@ export const PipelineBuilder: React.FC<PipelineBuilderProps> = ({ stages, onChan
 
   const handleRemove = (key: string) => {
     if (stages.length <= 2) return;
+    const idx = stages.findIndex((s) => s.key === key);
+    if (idx === -1) return;
+    const stage = stages[idx];
+    if (isMandatoryFirst(stage, idx) || isMandatoryLast(stage, idx)) return;
     onChange(stages.filter((s) => s.key !== key));
   };
 
@@ -160,56 +172,72 @@ export const PipelineBuilder: React.FC<PipelineBuilderProps> = ({ stages, onChan
           Pipeline Sequence ({stages.length} steps)
         </div>
         <div className="space-y-2">
-          {stages.map((stage, idx) => (
-            <div
-              key={stage.key}
-              className="flex flex-wrap items-center justify-between gap-2 bg-white px-3 py-2 rounded-lg border border-slate-200 text-xs"
-            >
-              <div className="flex items-center gap-2.5 flex-1 min-w-[200px]">
-                <span className="h-5 w-5 rounded-full bg-slate-100 text-slate-600 font-semibold flex items-center justify-center text-[11px] shrink-0">
-                  {idx + 1}
-                </span>
-                <input
-                  value={stage.label}
-                  onChange={(e) => handleRename(stage.key, e.target.value)}
-                  className="font-semibold text-slate-900 bg-transparent border-b border-transparent focus:border-brand-500 focus:outline-none px-1 py-0.5 flex-1 min-w-0"
-                />
-                <span className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${PHASE_BADGE[stage.mappedStage]}`}>
-                  {stage.mappedStage}
-                </span>
-              </div>
+          {stages.map((stage, idx) => {
+            const fixedFirst = isMandatoryFirst(stage, idx);
+            const fixedLast = isMandatoryLast(stage, idx);
+            const isFixed = fixedFirst || fixedLast;
+            const canMoveUp = !isFixed && idx > 1;
+            const canMoveDown = !isFixed && idx < stages.length - 2;
 
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  disabled={idx === 0}
-                  onClick={() => handleMove(idx, -1)}
-                  title="Move earlier"
-                  className="p-1 rounded text-slate-500 hover:bg-slate-100 disabled:opacity-30"
-                >
-                  <ArrowUp className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  disabled={idx === stages.length - 1}
-                  onClick={() => handleMove(idx, 1)}
-                  title="Move later"
-                  className="p-1 rounded text-slate-500 hover:bg-slate-100 disabled:opacity-30"
-                >
-                  <ArrowDown className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  disabled={stages.length <= 2}
-                  onClick={() => handleRemove(stage.key)}
-                  title="Remove stage"
-                  className="p-1 rounded text-red-500 hover:bg-red-50 disabled:opacity-30"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+            return (
+              <div
+                key={stage.key}
+                className={`flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs ${
+                  isFixed ? 'bg-slate-50 border-slate-300' : 'bg-white border-slate-200'
+                }`}
+              >
+                <div className="flex items-center gap-2.5 flex-1 min-w-[200px]">
+                  <span className="h-5 w-5 rounded-full bg-slate-100 text-slate-600 font-semibold flex items-center justify-center text-[11px] shrink-0">
+                    {idx + 1}
+                  </span>
+                  <input
+                    value={stage.label}
+                    onChange={(e) => handleRename(stage.key, e.target.value)}
+                    className="font-semibold text-slate-900 bg-transparent border-b border-transparent focus:border-brand-500 focus:outline-none px-1 py-0.5 flex-1 min-w-0"
+                  />
+                  <span className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${PHASE_BADGE[stage.mappedStage]}`}>
+                    {stage.mappedStage}
+                  </span>
+                  {isFixed && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-200/70 text-slate-600 text-[10px] font-medium">
+                      <Lock className="h-2.5 w-2.5" />
+                      {fixedFirst ? 'Fixed First' : 'Fixed Last'}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={!canMoveUp}
+                    onClick={() => handleMove(idx, -1)}
+                    title={isFixed ? 'Mandatory stage position is locked' : 'Move earlier'}
+                    className="p-1 rounded text-slate-500 hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed"
+                  >
+                    <ArrowUp className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canMoveDown}
+                    onClick={() => handleMove(idx, 1)}
+                    title={isFixed ? 'Mandatory stage position is locked' : 'Move later'}
+                    className="p-1 rounded text-slate-500 hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed"
+                  >
+                    <ArrowDown className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isFixed || stages.length <= 2}
+                    onClick={() => handleRemove(stage.key)}
+                    title={isFixed ? 'Mandatory stage cannot be deleted' : 'Remove stage'}
+                    className="p-1 rounded text-red-500 hover:bg-red-50 disabled:opacity-30 disabled:cursor-not-allowed"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 
@@ -233,7 +261,7 @@ export const PipelineBuilder: React.FC<PipelineBuilderProps> = ({ stages, onChan
             <option value="SCREENING">Assessment / Screening Phase</option>
             <option value="INTERVIEW">Interview Phase (allows scheduling)</option>
             <option value="SELECTED">Selection Phase (allows Offer)</option>
-            <option value="APPLIED">Initial Application Phase</option>
+            <option value="OFFERED">Offer Phase</option>
           </select>
           <button
             type="button"

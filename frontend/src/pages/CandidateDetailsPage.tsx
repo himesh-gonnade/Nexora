@@ -92,7 +92,7 @@ export const CandidateDetailsPage: React.FC = () => {
   const [feedbackInterviewId, setFeedbackInterviewId] = useState<string | null>(null);
   const [fbStatus, setFbStatus] = useState<InterviewStatus>('COMPLETED');
   const [fbOutcome, setFbOutcome] = useState<InterviewOutcome>('PASSED');
-  const [fbRating, setFbRating] = useState<number>(4);
+  const [fbRating, setFbRating] = useState<number>(8);
   const [fbText, setFbText] = useState('');
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -1132,7 +1132,7 @@ export const CandidateDetailsPage: React.FC = () => {
                       <div className="flex items-center gap-2">
                         {iv.rating && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-50 text-amber-700 text-xs font-semibold">
-                            <Star className="h-3 w-3 fill-amber-400 text-amber-400" /> {iv.rating}/5
+                            <Star className="h-3 w-3 fill-amber-400 text-amber-400" /> {iv.rating}/10
                           </span>
                         )}
                         {iv.outcome && (
@@ -1173,7 +1173,7 @@ export const CandidateDetailsPage: React.FC = () => {
                           setFeedbackInterviewId(iv.id);
                           setFbStatus(iv.status === 'SCHEDULED' || iv.status === 'RESCHEDULED' ? 'COMPLETED' : iv.status);
                           setFbOutcome(iv.outcome || 'PASSED');
-                          setFbRating(iv.rating || 4);
+                          setFbRating(iv.rating || 8);
                           setFbText(iv.feedback || '');
                         }}
                         className="text-xs font-semibold text-brand-600 hover:underline"
@@ -1210,9 +1210,9 @@ export const CandidateDetailsPage: React.FC = () => {
                             onChange={(e) => setFbRating(Number(e.target.value))}
                             className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white"
                           >
-                            {[1, 2, 3, 4, 5].map((r) => (
+                            {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((r) => (
                               <option key={r} value={r}>
-                                Rating: {r}/5
+                                Rating: {r}/10
                               </option>
                             ))}
                           </select>

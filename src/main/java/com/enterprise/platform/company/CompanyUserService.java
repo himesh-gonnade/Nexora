@@ -3,6 +3,8 @@ package com.enterprise.platform.company;
 import com.enterprise.platform.audit.AuditService;
 import com.enterprise.platform.company.dto.CompanyAdminDtos.*;
 import com.enterprise.platform.exception.ApiException;
+import com.enterprise.platform.onboarding.OnboardingRecord;
+import com.enterprise.platform.onboarding.OnboardingRecordRepository;
 import com.enterprise.platform.role.Role;
 import com.enterprise.platform.role.RoleRepository;
 import com.enterprise.platform.security.UserPrincipal;
@@ -33,6 +35,7 @@ public class CompanyUserService {
     private final DepartmentRepository departmentRepository;
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
+    private final OnboardingRecordRepository onboardingRecordRepository;
     private final PasswordEncoder passwordEncoder;
     private final AuditService auditService;
 
@@ -110,6 +113,30 @@ public class CompanyUserService {
         }
         if (request.getRoleIds() != null) {
             membership.setRoles(resolveCompanyRoles(companyId, request.getRoleIds()));
+        }
+        if (request.getDesignation() != null && !request.getDesignation().isBlank()) {
+            membership.setDesignation(request.getDesignation().trim());
+        }
+        if (request.getEmploymentType() != null && !request.getEmploymentType().isBlank()) {
+            membership.setEmploymentType(request.getEmploymentType().trim());
+        }
+        if (request.getWorkLocation() != null) {
+            membership.setWorkLocation(request.getWorkLocation().trim());
+        }
+        if (request.getReportingManagerId() != null) {
+            if (request.getReportingManagerId().equals(membership.getUser().getId())) {
+                throw ApiException.badRequest("An employee cannot be their own reporting manager");
+            }
+            CompanyMembership mgrMembership = membershipRepository
+                    .findByUserIdAndCompanyIdWithRoles(request.getReportingManagerId(), companyId)
+                    .orElseThrow(() -> ApiException.badRequest("Reporting manager does not belong to this company"));
+            membership.setReportingManager(mgrMembership.getUser());
+            for (OnboardingRecord rec : onboardingRecordRepository.findAllByOwnerUserIdOrderByCreatedAtDesc(membership.getUser().getId())) {
+                if (rec.getCompany().getId().equals(companyId)) {
+                    rec.setReportingManager(mgrMembership.getUser());
+                    onboardingRecordRepository.save(rec);
+                }
+            }
         }
 
         CompanyMembership saved = membershipRepository.save(membership);
@@ -250,6 +277,18 @@ public class CompanyUserService {
                 .roles(m.getRoles().stream().map(Role::getCode).collect(Collectors.toSet()))
                 .roleIds(m.getRoles().stream().map(Role::getId).toList())
                 .joinedAt(m.getJoinedAt())
+                .employeeId(m.getEmployeeId())
+                .designation(m.getDesignation())
+                .employmentType(m.getEmploymentType())
+                .workLocation(m.getWorkLocation())
+                .joiningDate(m.getJoiningDate())
+                .personalEmail(m.getPersonalEmail())
+                .address(m.getAddress())
+                .reportingManagerId(m.getReportingManager() != null ? m.getReportingManager().getId() : null)
+                .reportingManagerName(m.getReportingManager() != null ? m.getReportingManager().getFullName() : null)
+                .accountActivationStatus(m.getAccountActivationStatus())
+                .employmentStatus(m.getEmploymentStatus())
+                .sourceOfferId(m.getSourceOfferId())
                 .build();
     }
 

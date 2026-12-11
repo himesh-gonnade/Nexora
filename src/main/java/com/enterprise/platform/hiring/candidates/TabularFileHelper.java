@@ -69,6 +69,7 @@ public final class TabularFileHelper {
         StringBuilder sb = new StringBuilder();
         sb.append(String.join(",", TEMPLATE_HEADERS)).append('\n');
         sb.append("Jane Doe,jane.doe@example.com,+1-555-0101,Acme Corp,Senior Backend Engineer,5.5,\"Java, Spring Boot, PostgreSQL\",120000,145000,30 days,B.Tech Computer Science,Remote,https://linkedin.com/in/janedoe,https://github.com/janedoe,TechStart Inc,FULL_TIME\n");
+        sb.append("Alex Kumar,alex.kumar@example.com,+91-9876543210,CloudScale Systems,Staff DevOps Engineer,8,\"Kubernetes, Terraform, AWS, Python\",2400000,3000000,60 days,M.Tech Information Technology,Bengaluru,https://linkedin.com/in/alexkumar,,StartupHub,FULL_TIME\n");
         return sb.toString().getBytes(StandardCharsets.UTF_8);
     }
 

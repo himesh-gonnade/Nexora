@@ -228,7 +228,10 @@ export const CandidateDashboard: React.FC = () => {
     try {
       const updated = await platformApi.uploadCandidateResume(file);
       setProfile(updated);
-      setToast({ type: 'success', text: `Resume "${file.name}" uploaded successfully` });
+      setToast({
+        type: 'success',
+        text: `Resume "${file.name}" uploaded and available profile fields were auto-filled from your resume.`,
+      });
     } catch {
       setToast({ type: 'error', text: 'Failed to upload resume. Use PDF, DOC, or DOCX under 5 MB.' });
     } finally {

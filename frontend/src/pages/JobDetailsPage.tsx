@@ -16,8 +16,10 @@ import {
   Layers,
   ListChecks,
   Pencil,
+  Trash2,
 } from 'lucide-react';
 import { AppShell, type NavItem, type ToastMessage } from '../components/AppShell';
+import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal';
 import { platformApi } from '../api/platformApi';
 import { useAuth } from '../context/AuthContext';
 import { buildHrNavItems } from '../utils/hrNavigation';
@@ -49,6 +51,8 @@ export const JobDetailsPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [updatingStatus, setUpdatingStatus] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
   const perms = useMemo(() => new Set(user?.permissions || []), [user]);
@@ -92,12 +96,30 @@ export const JobDetailsPage: React.FC = () => {
     setUpdatingStatus(true);
     try {
       await platformApi.updateJobStatus(job.id, nextStatus);
-      setToast({ type: 'success', text: `Job opening marked as ${nextStatus}` });
+      setToast({
+        type: 'success',
+        text: nextStatus === 'PUBLISHED' && job.status === 'CLOSED' ? 'Job opening reopened' : `Job opening marked as ${nextStatus}`,
+      });
       await loadJobDetails();
-    } catch {
-      setToast({ type: 'error', text: 'Failed to update job status' });
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setToast({ type: 'error', text: msg || 'Failed to update job status' });
     } finally {
       setUpdatingStatus(false);
+    }
+  };
+
+  const handleDeleteJob = async () => {
+    if (!job) return;
+    setDeleting(true);
+    try {
+      await platformApi.deleteJob(job.id);
+      navigate('/dashboard/hr?tab=hiring.jobs', { replace: true });
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setToast({ type: 'error', text: msg || 'Failed to delete job opening' });
+      setDeleting(false);
+      setConfirmDeleteOpen(false);
     }
   };
 
@@ -139,35 +161,49 @@ export const JobDetailsPage: React.FC = () => {
             Back to Job Openings
           </button>
 
-          {job && hasPerm('hiring.jobs.update') && (
+          {job && (hasPerm('hiring.jobs.update') || hasPerm('hiring.jobs.delete')) && (
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => navigate(`/dashboard/hr/jobs/${job.id}/edit`)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition"
-              >
-                <Pencil className="h-3.5 w-3.5" />
-                Update
-              </button>
-              {job.status !== 'PUBLISHED' && (
-                <button
-                  type="button"
-                  disabled={updatingStatus}
-                  onClick={() => void handleStatusChange('PUBLISHED')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50 transition"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  Publish Job
-                </button>
+              {hasPerm('hiring.jobs.update') && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/dashboard/hr/jobs/${job.id}/edit`)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Update
+                  </button>
+                  {job.status !== 'PUBLISHED' && (
+                    <button
+                      type="button"
+                      disabled={updatingStatus}
+                      onClick={() => void handleStatusChange('PUBLISHED')}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50 transition"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      {job.status === 'CLOSED' ? 'Reopen Job' : 'Publish Job'}
+                    </button>
+                  )}
+                  {job.status === 'PUBLISHED' && (
+                    <button
+                      type="button"
+                      disabled={updatingStatus}
+                      onClick={() => void handleStatusChange('CLOSED')}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold disabled:opacity-50 transition"
+                    >
+                      Close Job
+                    </button>
+                  )}
+                </>
               )}
-              {job.status === 'PUBLISHED' && (
+              {hasPerm('hiring.jobs.delete') && (
                 <button
                   type="button"
-                  disabled={updatingStatus}
-                  onClick={() => void handleStatusChange('CLOSED')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold disabled:opacity-50 transition"
+                  onClick={() => setConfirmDeleteOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-red-600 text-xs font-semibold transition"
                 >
-                  Close Job
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete
                 </button>
               )}
             </div>
@@ -487,6 +523,20 @@ export const JobDetailsPage: React.FC = () => {
           </>
         )}
       </div>
+
+      <ConfirmDeleteModal
+        open={confirmDeleteOpen}
+        title="Delete Job Opening"
+        message={
+          job
+            ? `Are you sure you want to delete "${job.title}" (${formatJobCode(job.id)})? Associated job applications for this requisition will be removed, while centralized candidate records remain intact.`
+            : ''
+        }
+        confirmLabel="Delete Job"
+        busy={deleting}
+        onCancel={() => !deleting && setConfirmDeleteOpen(false)}
+        onConfirm={() => void handleDeleteJob()}
+      />
     </AppShell>
   );
 };

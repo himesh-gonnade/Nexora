@@ -77,6 +77,12 @@ public class ResumeParserService {
         return extractFields(token, fileName, text);
     }
 
+    public ParsedResumeResponse parseBytes(String fileName, byte[] bytes) {
+        String lower = fileName != null ? fileName.toLowerCase(Locale.ROOT) : "resume.pdf";
+        String text = extractText(lower, bytes);
+        return extractFields(null, fileName != null ? fileName : "resume.pdf", text);
+    }
+
     public StagedResume consumeStagedResume(UUID token, UUID companyId) {
         if (token == null) return null;
         StagedResume staged = stagedResumes.remove(token);

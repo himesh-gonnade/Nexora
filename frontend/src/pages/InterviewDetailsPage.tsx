@@ -65,7 +65,7 @@ export const InterviewDetailsPage: React.FC = () => {
   const [resInstructions, setResInstructions] = useState('');
 
   // Complete state
-  const [completeRating, setCompleteRating] = useState(4);
+  const [completeRating, setCompleteRating] = useState(8);
   const [completeFeedback, setCompleteFeedback] = useState('');
   const [completeOutcome, setCompleteOutcome] = useState<InterviewOutcome>('PASSED');
 
@@ -471,9 +471,9 @@ export const InterviewDetailsPage: React.FC = () => {
                   onChange={(e) => setCompleteRating(Number(e.target.value))}
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
                 >
-                  {[1, 2, 3, 4, 5].map((r) => (
+                  {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((r) => (
                     <option key={r} value={r}>
-                      {r} / 5
+                      {r} / 10
                     </option>
                   ))}
                 </select>
@@ -719,7 +719,7 @@ export const InterviewDetailsPage: React.FC = () => {
                     </div>
                     {interview.rating && (
                       <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-amber-50 text-amber-700 text-xs font-semibold">
-                        <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" /> {interview.rating}/5
+                        <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" /> {interview.rating}/10
                       </span>
                     )}
                   </div>

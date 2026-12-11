@@ -84,4 +84,21 @@ public class OnboardingTask extends BaseEntity {
 
     @Column(name = "reminder_sent_at")
     private Instant reminderSentAt;
+
+    @Builder.Default
+    @Column(name = "requires_manager_approval", nullable = false)
+    private boolean requiresManagerApproval = false;
+
+    @Column(name = "manager_approved")
+    private Boolean managerApproved;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "manager_approved_by")
+    private User managerApprovedBy;
+
+    @Column(name = "manager_approved_at")
+    private Instant managerApprovedAt;
+
+    @Column(name = "manager_approval_notes", columnDefinition = "TEXT")
+    private String managerApprovalNotes;
 }

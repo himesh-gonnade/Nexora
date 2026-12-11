@@ -9,7 +9,10 @@ import {
   Eye,
   AlertCircle,
   RefreshCw,
+  Trash2,
 } from 'lucide-react';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
+import { platformApi } from '../api/platformApi';
 import type { JobOpening, JobStatus } from '../types/platform';
 import {
   formatEmploymentType,
@@ -22,7 +25,9 @@ interface JobOpeningsListProps {
   loading: boolean;
   error: string | null;
   canCreate: boolean;
+  canDelete?: boolean;
   onRetry: () => Promise<void>;
+  onNotify?: (type: 'success' | 'error', text: string) => void;
 }
 
 type StatusFilter = 'ALL' | JobStatus;
@@ -32,11 +37,31 @@ export const JobOpeningsList: React.FC<JobOpeningsListProps> = ({
   loading,
   error,
   canCreate,
+  canDelete = false,
   onRetry,
+  onNotify,
 }) => {
   const navigate = useNavigate();
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [jobToDelete, setJobToDelete] = useState<JobOpening | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const handleConfirmDelete = async () => {
+    if (!jobToDelete) return;
+    setDeleting(true);
+    try {
+      await platformApi.deleteJob(jobToDelete.id);
+      onNotify?.('success', `Job opening "${jobToDelete.title}" deleted`);
+      setJobToDelete(null);
+      await onRetry();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      onNotify?.('error', msg || 'Failed to delete job opening');
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const statusCounts = useMemo(() => {
     return {
@@ -267,22 +292,47 @@ export const JobOpeningsList: React.FC<JobOpeningsListProps> = ({
                   <span className="truncate">{job.salaryRange || 'Not specified'}</span>
                 </div>
 
-                {/* View Button aligned extreme right */}
-                <div className="lg:col-span-1 sm:col-span-2 flex justify-end">
+                {/* View & Delete Buttons aligned extreme right */}
+                <div className="lg:col-span-1 sm:col-span-2 flex justify-end items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => navigate(`/dashboard/hr/jobs/${job.id}`)}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-brand-50 hover:border-brand-300 hover:text-brand-700 text-xs font-semibold text-slate-700 transition"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-brand-50 hover:border-brand-300 hover:text-brand-700 text-xs font-semibold text-slate-700 transition"
                   >
                     <Eye className="h-3.5 w-3.5" />
                     View
                   </button>
+                  {canDelete && (
+                    <button
+                      type="button"
+                      title="Delete job opening"
+                      aria-label={`Delete ${job.title}`}
+                      onClick={() => setJobToDelete(job)}
+                      className="inline-flex items-center justify-center p-1.5 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-red-600 transition"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
           ))}
         </div>
       )}
+
+      <ConfirmDeleteModal
+        open={Boolean(jobToDelete)}
+        title="Delete Job Opening"
+        message={
+          jobToDelete
+            ? `Are you sure you want to delete "${jobToDelete.title}" (${formatJobCode(jobToDelete.id)})? Associated job applications for this requisition will be removed, while centralized candidate records remain intact.`
+            : ''
+        }
+        confirmLabel="Delete Job"
+        busy={deleting}
+        onCancel={() => !deleting && setJobToDelete(null)}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   );
 };

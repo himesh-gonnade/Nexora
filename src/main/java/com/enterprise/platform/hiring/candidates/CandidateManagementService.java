@@ -67,8 +67,9 @@ public class CandidateManagementService {
     // =========================================================================
 
     @Transactional(readOnly = true)
-    public PageResponse<CandidateDto> searchCandidates(
-            int page, int size, String sortBy, String sortDir,
+    private List<Candidate> filterCandidates(
+            UUID companyId,
+            String sortBy, String sortDir,
             String search, String designation, String skills,
             Double minExperience, Double maxExperience,
             String currentCompany, Double minCurrentCtc, Double maxCurrentCtc,
@@ -76,13 +77,12 @@ public class CandidateManagementService {
             String noticePeriod, String location, String education,
             String source, String status, UUID talentPoolId
     ) {
-        UUID companyId = TenantContext.requireCompanyId();
         Set<UUID> poolCandidateIds = talentPoolId != null
                 ? talentPoolCandidateRepository.findAllByTalentPoolIdAndCompanyId(talentPoolId, companyId)
                         .stream().map(tpc -> tpc.getCandidate().getId()).collect(Collectors.toSet())
                 : null;
 
-        List<Candidate> all = candidateRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId).stream()
+        return candidateRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId).stream()
                 .filter(c -> poolCandidateIds == null || poolCandidateIds.contains(c.getId()))
                 .filter(c -> status == null || status.isBlank() ? !"ARCHIVED".equalsIgnoreCase(c.getStatus()) : c.getStatus().equalsIgnoreCase(status))
                 .filter(c -> search == null || search.isBlank() || matchesSearch(c, search))
@@ -101,6 +101,25 @@ public class CandidateManagementService {
                 .filter(c -> source == null || source.isBlank() || c.getSource().equalsIgnoreCase(source))
                 .sorted(buildComparator(sortBy, sortDir))
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<CandidateDto> searchCandidates(
+            int page, int size, String sortBy, String sortDir,
+            String search, String designation, String skills,
+            Double minExperience, Double maxExperience,
+            String currentCompany, Double minCurrentCtc, Double maxCurrentCtc,
+            Double minExpectedCtc, Double maxExpectedCtc,
+            String noticePeriod, String location, String education,
+            String source, String status, UUID talentPoolId
+    ) {
+        UUID companyId = TenantContext.requireCompanyId();
+        List<Candidate> all = filterCandidates(
+                companyId, sortBy, sortDir, search, designation, skills,
+                minExperience, maxExperience, currentCompany, minCurrentCtc, maxCurrentCtc,
+                minExpectedCtc, maxExpectedCtc, noticePeriod, location, education,
+                source, status, talentPoolId
+        );
 
         int safeSize = Math.max(1, Math.min(size, 100));
         int safePage = Math.max(0, page);
@@ -120,11 +139,39 @@ public class CandidateManagementService {
     }
 
     @Transactional(readOnly = true)
-    public byte[] exportCandidatesCsv() {
+    public byte[] exportCandidatesCsv(
+            List<UUID> candidateIds,
+            String sortBy, String sortDir,
+            String search, String designation, String skills,
+            Double minExperience, Double maxExperience,
+            String currentCompany, Double minCurrentCtc, Double maxCurrentCtc,
+            Double minExpectedCtc, Double maxExpectedCtc,
+            String noticePeriod, String location, String education,
+            String source, String status, UUID talentPoolId
+    ) {
         UUID companyId = TenantContext.requireCompanyId();
-        List<Candidate> list = candidateRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
+        List<Candidate> list;
+        if (candidateIds != null && !candidateIds.isEmpty()) {
+            Set<UUID> idSet = new HashSet<>(candidateIds);
+            list = candidateRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId).stream()
+                    .filter(c -> idSet.contains(c.getId()))
+                    .sorted(buildComparator(sortBy, sortDir))
+                    .toList();
+        } else {
+            list = filterCandidates(
+                    companyId, sortBy, sortDir, search, designation, skills,
+                    minExperience, maxExperience, currentCompany, minCurrentCtc, maxCurrentCtc,
+                    minExpectedCtc, maxExpectedCtc, noticePeriod, location, education,
+                    source, status, talentPoolId
+            );
+        }
+
+        if (list.isEmpty()) {
+            throw ApiException.badRequest("No candidates available to export");
+        }
+
         StringBuilder sb = new StringBuilder();
-        sb.append("Full Name,Email,Phone,Current Company,Current Designation,Total Experience,Skills,Current CTC,Expected CTC,Notice Period,Highest Education,Location,Source,Status\n");
+        sb.append("Full Name,Email,Phone,Current Company,Current Designation,Total Experience,Skills,Current CTC,Expected CTC,Notice Period,Highest Education,Location,LinkedIn URL,Portfolio URL,Source,Status\n");
         for (Candidate c : list) {
             sb.append(csv(c.getFullName())).append(',')
                     .append(csv(c.getEmail())).append(',')
@@ -138,6 +185,8 @@ public class CandidateManagementService {
                     .append(csv(c.getNoticePeriod())).append(',')
                     .append(csv(c.getHighestEducation())).append(',')
                     .append(csv(c.getLocation())).append(',')
+                    .append(csv(c.getLinkedinUrl())).append(',')
+                    .append(csv(c.getPortfolioUrl())).append(',')
                     .append(csv(c.getSource())).append(',')
                     .append(csv(c.getStatus())).append('\n');
         }

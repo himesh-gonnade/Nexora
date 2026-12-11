@@ -137,6 +137,110 @@ export interface CompanyUser {
   roles: string[];
   roleIds: string[];
   joinedAt?: string;
+  employeeId?: string;
+  designation?: string;
+  employmentType?: string;
+  workLocation?: string;
+  joiningDate?: string;
+  personalEmail?: string;
+  address?: string;
+  reportingManagerId?: string;
+  reportingManagerName?: string;
+  accountActivationStatus?: string;
+  employmentStatus?: string;
+  sourceOfferId?: string;
+}
+
+export interface ConversionCandidateSummary {
+  offerId: string;
+  applicationId: string;
+  jobId: string;
+  jobTitle: string;
+  candidateUserId: string;
+  candidateRecordId?: string;
+  fullName: string;
+  personalEmail: string;
+  phone?: string;
+  address?: string;
+  skills?: string;
+  experienceYears?: number;
+  highestEducation?: string;
+  linkedinUrl?: string;
+  resumeFilename?: string;
+  hasResume: boolean;
+  offeredDesignation: string;
+  offeredCtc: string;
+  joiningDate: string;
+  offerTerms?: string;
+  offerSentAt: string;
+  offerAcceptedAt?: string;
+  conversionStatus: 'PENDING_ACCOUNT_CREATION' | 'EMPLOYEE_ACCOUNT_CREATED' | 'ACCOUNT_ACTIVATED';
+  recruitmentStatus: string;
+  accountActivationStatus: string;
+  onboardingStatus: string;
+  employmentStatus: string;
+  membershipId?: string;
+  employeeUserId?: string;
+  employeeId?: string;
+  officialEmail?: string;
+  departmentId?: string;
+  departmentName?: string;
+  reportingManagerId?: string;
+  reportingManagerName?: string;
+  onboardingId?: string;
+  suggestedEmployeeId: string;
+}
+
+export interface ConvertCandidatePayload {
+  fullName?: string;
+  phone?: string;
+  address?: string;
+  officialEmail: string;
+  employeeId?: string;
+  departmentId?: string;
+  designation: string;
+  employmentType?: string;
+  joiningDate?: string;
+  workLocation?: string;
+  roleIds: string[];
+  extraPermissionIds?: string[];
+  reportingManagerId?: string;
+}
+
+export interface ConvertCandidateResult {
+  membershipId: string;
+  employeeUserId: string;
+  employeeId: string;
+  officialEmail: string;
+  personalEmail: string;
+  fullName: string;
+  designation: string;
+  membershipStatus: MembershipStatus;
+  accountActivationStatus: string;
+  employmentStatus: string;
+  onboardingId?: string;
+  reportingManagerName?: string;
+  activationLink: string;
+  activationExpiresAt: string;
+}
+
+export interface ManagerTeamMember {
+  membershipId: string;
+  employeeUserId: string;
+  employeeId?: string;
+  fullName: string;
+  officialEmail: string;
+  designation?: string;
+  departmentName?: string;
+  joiningDate?: string;
+  accountActivationStatus: string;
+  employmentStatus: string;
+  onboardingId?: string;
+  onboardingStatus?: OnboardingStatus;
+  completionPercentage: number;
+  pendingTasksCount: number;
+  completedTasksCount: number;
+  pendingApprovalsCount: number;
 }
 
 export interface AuditLog {
@@ -400,6 +504,10 @@ export interface OnboardingTask {
   attachmentName?: string;
   comments?: string;
   overdue: boolean;
+  requiresManagerApproval?: boolean;
+  managerApproved?: boolean;
+  managerApprovedAt?: string;
+  managerApprovalNotes?: string;
 }
 
 export interface OnboardingRecord {
@@ -428,6 +536,10 @@ export interface OnboardingRecord {
   activationStatus: EmployeeActivationStatus;
   activatedAt?: string;
   activatedMembershipId?: string;
+  employeeUserId?: string;
+  employeeId?: string;
+  officialEmail?: string;
+  employmentStatus?: string;
   joiningConfirmed: boolean;
   joiningConfirmedAt?: string;
   holdReason?: string;

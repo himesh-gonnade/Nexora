@@ -15,6 +15,18 @@ import {
   Plus,
   Trash2,
   Pencil,
+  Mail,
+  Phone,
+  MapPin,
+  Building2,
+  Clock,
+  GraduationCap,
+  ExternalLink,
+  FileText,
+  ZoomIn,
+  ZoomOut,
+  RotateCcw,
+  X,
 } from 'lucide-react';
 import { platformApi } from '../api/platformApi';
 import { triggerBlobDownload } from './onboarding/onboardingUtils';
@@ -132,13 +144,22 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
   const [formProjects, setFormProjects] = useState<CandidateProjectItem[]>([]);
   const [formCustomFields, setFormCustomFields] = useState<Array<{ key: string; value: string }>>([]);
 
-  // Candidate Profile Drawer
+  // Candidate Profile Drawer & Resume Preview
   const [detail, setDetail] = useState<CandidateDetail | null>(null);
   const [detailTab, setDetailTab] = useState<'overview' | 'personal' | 'experience' | 'projects' | 'skills' | 'education' | 'resume' | 'applications' | 'activity'>('overview');
   const [noteText, setNoteText] = useState('');
   const [tagText, setTagText] = useState('');
   const [associateJobId, setAssociateJobId] = useState('');
   const [poolAssignId, setPoolAssignId] = useState('');
+  const [resumePreview, setResumePreview] = useState<{
+    fileName: string;
+    url: string;
+    kind: 'pdf' | 'text' | 'unsupported';
+    textContent?: string;
+    resumeId: string;
+  } | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewZoom, setPreviewZoom] = useState(100);
 
   // Talent Pools & AI Match
   const [poolName, setPoolName] = useState('');
@@ -348,7 +369,87 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
     }
   };
 
+  const closeResumePreview = useCallback(() => {
+    setResumePreview((prev) => {
+      if (prev?.url) URL.revokeObjectURL(prev.url);
+      return null;
+    });
+    setPreviewZoom(100);
+  }, []);
+
+  const handleViewResume = async (resumeId: string, fileName: string, contentType?: string) => {
+    setPreviewLoading(true);
+    try {
+      const blob = await platformApi.viewCandidateRecordResume(resumeId);
+      const lowerName = (fileName || '').toLowerCase();
+      const mime = (contentType || blob.type || '').toLowerCase();
+      const isPdf = mime.includes('pdf') || lowerName.endsWith('.pdf');
+      const isText = mime.startsWith('text/') || lowerName.endsWith('.txt');
+
+      if (resumePreview?.url) {
+        URL.revokeObjectURL(resumePreview.url);
+      }
+
+      if (isPdf) {
+        const pdfBlob = new Blob([blob], { type: 'application/pdf' });
+        const url = URL.createObjectURL(pdfBlob);
+        setPreviewZoom(100);
+        setResumePreview({ fileName, url, kind: 'pdf', resumeId });
+      } else if (isText) {
+        const textContent = await blob.text();
+        setResumePreview({ fileName, url: '', kind: 'text', textContent, resumeId });
+      } else {
+        setResumePreview({ fileName, url: '', kind: 'unsupported', resumeId });
+      }
+    } catch {
+      onNotify('error', 'Unable to load resume preview. The file may be missing or unavailable.');
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const handleExportCsv = async () => {
+    if (selectedIds.length === 0 && totalElements === 0) {
+      onNotify('error', 'No candidates available to export');
+      return;
+    }
+    try {
+      const params: Record<string, string | number | undefined> =
+        selectedIds.length > 0
+          ? { candidateIds: selectedIds.join(','), sortBy, sortDir }
+          : {
+              sortBy,
+              sortDir,
+              search: search || undefined,
+              designation: fDesignation || undefined,
+              skills: fSkills || undefined,
+              currentCompany: fCompany || undefined,
+              location: fLocation || undefined,
+              education: fEducation || undefined,
+              noticePeriod: fNotice || undefined,
+              source: fSource || undefined,
+              minExperience: fMinExp ? Number(fMinExp) : undefined,
+              maxExperience: fMaxExp ? Number(fMaxExp) : undefined,
+              maxExpectedCtc: fMaxExpCtc ? Number(fMaxExpCtc) : undefined,
+              talentPoolId: fPoolId || undefined,
+            };
+      const blob = await platformApi.exportCandidatesCsv(params);
+      const filename = selectedIds.length > 0 ? 'candidates_selected_export.csv' : 'candidates_export.csv';
+      triggerBlobDownload(blob, filename);
+      onNotify(
+        'success',
+        selectedIds.length > 0
+          ? `Exported ${selectedIds.length} selected candidate(s)`
+          : `Exported ${totalElements} candidate(s)`
+      );
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      onNotify('error', msg || 'Failed to export candidates');
+    }
+  };
+
   const openDetail = async (id: string) => {
+    closeResumePreview();
     try {
       setDetail(await platformApi.getCandidateDetail(id));
       setDetailTab('overview');
@@ -413,7 +514,7 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-4 rounded-xl border border-slate-200">
         <div className="flex items-center gap-2">
           {[
-            { id: 'list', label: `All Candidates (${totalElements})` },
+            { id: 'list', label: `All Candidates${fPoolId ? '' : ` (${totalElements})`}` },
             { id: 'pools', label: `Talent Pools (${pools.length})`, perm: 'hiring.candidates.view' },
             { id: 'import', label: 'Excel / CSV Import', perm: 'hiring.candidates.import' },
           ]
@@ -421,9 +522,17 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
             .map((t) => (
               <button
                 key={t.id}
-                onClick={() => setSubView(t.id as typeof subView)}
+                onClick={() => {
+                  if (t.id === 'list') {
+                    setFPoolId('');
+                    setPage(0);
+                  }
+                  setSubView(t.id as typeof subView);
+                }}
                 className={`px-3.5 py-1.5 rounded-lg text-xs font-medium border ${
-                  subView === t.id ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                  subView === t.id && !(t.id === 'list' && fPoolId)
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
                 }`}
               >
                 {t.label}
@@ -432,12 +541,28 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {hasPerm('hiring.candidates.export') && (
+          {hasPerm('hiring.candidates.import') && (
             <button
-              onClick={() => void platformApi.exportCandidatesCsv().then((b) => triggerBlobDownload(b, 'candidates_export.csv'))}
+              type="button"
+              onClick={() =>
+                void platformApi
+                  .downloadImportTemplate('csv')
+                  .then((b) => triggerBlobDownload(b, 'candidates_sample_template.csv'))
+                  .catch(() => onNotify('error', 'Failed to download sample CSV'))
+              }
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
-              <Download className="h-3.5 w-3.5" /> Export CSV
+              <FileSpreadsheet className="h-3.5 w-3.5" /> Download Sample CSV
+            </button>
+          )}
+          {hasPerm('hiring.candidates.export') && (
+            <button
+              type="button"
+              onClick={() => void handleExportCsv()}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {selectedIds.length > 0 ? `Export CSV (${selectedIds.length} selected)` : 'Export CSV'}
             </button>
           )}
           {hasPerm('hiring.candidates.create') && (
@@ -525,7 +650,14 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
                   <option value="BULK_IMPORT_CSV">CSV Import</option>
                   <option value="BULK_IMPORT_XLSX">Excel Import</option>
                 </select>
-                <select value={fPoolId} onChange={(e) => setFPoolId(e.target.value)} className="rounded border border-slate-300 px-2.5 py-1.5 bg-white">
+                <select
+                  value={fPoolId}
+                  onChange={(e) => {
+                    setFPoolId(e.target.value);
+                    setPage(0);
+                  }}
+                  className="rounded border border-slate-300 px-2.5 py-1.5 bg-white"
+                >
                   <option value="">All Talent Pools</option>
                   {pools.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                 </select>
@@ -542,26 +674,58 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
               </div>
             )}
 
-            {selectedIds.length > 0 && hasPerm('hiring.candidates.assign') && (
-              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100 text-xs">
-                <span className="font-semibold text-slate-700">{selectedIds.length} selected</span>
-                <select value={bulkRecruiterId} onChange={(e) => setBulkRecruiterId(e.target.value)} className="rounded border border-slate-300 px-2.5 py-1 bg-white">
-                  <option value="">Assign Recruiter...</option>
-                  {companyUsers.map((u) => <option key={u.userId} value={u.userId}>{u.fullName}</option>)}
-                </select>
+            {fPoolId && (
+              <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-brand-50 border border-brand-200 text-xs text-brand-800">
+                <span>
+                  Viewing Talent Pool:{' '}
+                  <strong>{pools.find((p) => p.id === fPoolId)?.name || 'Selected Pool'}</strong> ({totalElements} candidate{totalElements === 1 ? '' : 's'})
+                </span>
                 <button
-                  disabled={!bulkRecruiterId}
-                  onClick={() =>
-                    void platformApi.bulkAssignRecruiter(selectedIds, bulkRecruiterId).then(() => {
-                      setSelectedIds([]);
-                      onNotify('success', 'Recruiter assigned');
-                      void loadCandidates();
-                    })
-                  }
-                  className="px-3 py-1 rounded bg-brand-600 text-white font-medium disabled:opacity-50"
+                  type="button"
+                  onClick={() => {
+                    setFPoolId('');
+                    setPage(0);
+                  }}
+                  className="font-semibold text-brand-700 hover:text-brand-900 underline"
                 >
-                  Apply Bulk Assign
+                  Show All Candidates
                 </button>
+              </div>
+            )}
+
+            {selectedIds.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-slate-700">{selectedIds.length} candidate(s) selected</span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedIds([])}
+                    className="text-slate-500 hover:text-slate-700 underline"
+                  >
+                    Clear selection
+                  </button>
+                </div>
+                {hasPerm('hiring.candidates.assign') && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select value={bulkRecruiterId} onChange={(e) => setBulkRecruiterId(e.target.value)} className="rounded border border-slate-300 px-2.5 py-1 bg-white">
+                      <option value="">Assign Recruiter...</option>
+                      {companyUsers.map((u) => <option key={u.userId} value={u.userId}>{u.fullName}</option>)}
+                    </select>
+                    <button
+                      disabled={!bulkRecruiterId}
+                      onClick={() =>
+                        void platformApi.bulkAssignRecruiter(selectedIds, bulkRecruiterId).then(() => {
+                          setSelectedIds([]);
+                          onNotify('success', 'Recruiter assigned');
+                          void loadCandidates();
+                        })
+                      }
+                      className="px-3 py-1 rounded bg-brand-600 text-white font-medium disabled:opacity-50"
+                    >
+                      Apply Bulk Assign
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -573,8 +737,16 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
                   <th className="px-3 py-3 w-8">
                     <input
                       type="checkbox"
-                      checked={candidates.length > 0 && selectedIds.length === candidates.length}
-                      onChange={(e) => setSelectedIds(e.target.checked ? candidates.map((c) => c.id) : [])}
+                      aria-label="Select all candidates on this page"
+                      checked={candidates.length > 0 && candidates.every((c) => selectedIds.includes(c.id))}
+                      onChange={(e) => {
+                        const pageIds = candidates.map((c) => c.id);
+                        if (e.target.checked) {
+                          setSelectedIds((prev) => Array.from(new Set([...prev, ...pageIds])));
+                        } else {
+                          setSelectedIds((prev) => prev.filter((id) => !pageIds.includes(id)));
+                        }
+                      }}
                     />
                   </th>
                   <th className="px-3 py-3">Candidate</th>
@@ -714,7 +886,7 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
                   <div className="text-xs text-slate-500">{p.specialization || 'General'} · {p.candidateCount} candidate(s)</div>
                 </div>
                 <button
-                  onClick={() => { setFPoolId(p.id); setSubView('list'); }}
+                  onClick={() => { setFPoolId(p.id); setPage(0); setSubView('list'); }}
                   className="px-2.5 py-1 rounded border border-slate-300 text-xs font-medium hover:bg-slate-50"
                 >
                   View Members
@@ -1130,251 +1302,668 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
 
       {/* CANDIDATE PROFILE DRAWER */}
       {detail && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex justify-end">
-          <div className="bg-white w-full max-w-2xl h-full overflow-y-auto p-6 space-y-5 shadow-xl">
-            <div className="flex items-start justify-between border-b pb-4">
-              <div>
-                <h3 className="text-lg font-bold text-slate-900">{detail.candidate.fullName}</h3>
-                <p className="text-xs text-slate-500">{detail.candidate.currentDesignation || 'Candidate'} · {detail.candidate.email} · {detail.candidate.phone || 'No phone'}</p>
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {detail.candidate.tags.map((t) => (
-                    <span key={t} className="px-2 py-0.5 rounded bg-brand-50 text-brand-700 text-[11px]">{t}</span>
-                  ))}
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                {hasPerm('hiring.candidates.edit') && (
-                  <button
-                    onClick={() => openEditModal(detail)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 text-slate-700 text-xs hover:bg-slate-50"
-                  >
-                    <Pencil className="h-3.5 w-3.5" /> Edit
-                  </button>
-                )}
-                {hasPerm('hiring.candidates.delete') && (
-                  <button
-                    onClick={() => void platformApi.archiveCandidateRecord(detail.candidate.id).then(() => { setDetail(null); void loadCandidates(); })}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-rose-200 text-rose-700 text-xs"
-                  >
-                    <Archive className="h-3.5 w-3.5" /> Archive
-                  </button>
-                )}
-                <button onClick={() => setDetail(null)} className="text-sm text-slate-500">Close</button>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
-              {(['overview', 'personal', 'experience', 'projects', 'skills', 'education', 'resume', 'applications', 'activity'] as const).map((t) => (
-                <button
-                  key={t}
-                  onClick={() => setDetailTab(t)}
-                  className={`px-2.5 py-1 rounded text-xs font-medium capitalize ${detailTab === t ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`}
-                >
-                  {t}
-                </button>
-              ))}
-            </div>
-
-            {detailTab === 'overview' && (
-              <div className="space-y-4 text-xs">
-                <div className="grid grid-cols-2 gap-3 bg-slate-50 p-3.5 rounded-lg border">
-                  <div><strong>Current Company:</strong> {detail.candidate.currentCompany || '—'}</div>
-                  <div><strong>Total Experience:</strong> {detail.candidate.totalExperienceYears ?? '—'} yrs</div>
-                  <div><strong>Current / Expected CTC:</strong> {detail.candidate.currentCtc ?? '—'} / {detail.candidate.expectedCtc ?? '—'}</div>
-                  <div><strong>Notice Period:</strong> {detail.candidate.noticePeriod || '—'}</div>
-                  <div><strong>Education:</strong> {detail.candidate.highestEducation || '—'}</div>
-                  <div><strong>Location:</strong> {detail.candidate.location || '—'}</div>
-                </div>
-
-                {detail.candidate.customFields && Object.keys(detail.candidate.customFields).length > 0 && (
-                  <div className="bg-slate-50 p-3.5 rounded-lg border space-y-1.5">
-                    <div className="font-semibold text-slate-800">Custom Fields</div>
-                    <div className="grid grid-cols-2 gap-2">
-                      {Object.entries(detail.candidate.customFields).map(([k, v]) => (
-                        <div key={k}><strong>{k}:</strong> {v || '—'}</div>
-                      ))}
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex justify-end">
+          <div className="bg-white w-full max-w-3xl h-full flex flex-col shadow-2xl border-l border-slate-200">
+            {/* Drawer Header */}
+            <div className="px-6 py-5 border-b border-slate-200 bg-slate-50/70 shrink-0">
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <div className="h-12 w-12 rounded-xl bg-brand-600 text-white font-bold text-base flex items-center justify-center shrink-0 shadow-sm">
+                    {detail.candidate.fullName
+                      .split(' ')
+                      .filter(Boolean)
+                      .slice(0, 2)
+                      .map((part) => part[0]?.toUpperCase())
+                      .join('') || 'C'}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-lg font-bold text-slate-900 truncate">{detail.candidate.fullName}</h3>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase border ${
+                          detail.candidate.status === 'ARCHIVED'
+                            ? 'bg-slate-100 text-slate-600 border-slate-200'
+                            : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        }`}
+                      >
+                        {detail.candidate.status}
+                      </span>
                     </div>
-                  </div>
-                )}
-
-                {hasPerm('hiring.candidates.associate_job') && jobs.length > 0 && (
-                  <div className="flex gap-2 items-center">
-                    <Briefcase className="h-4 w-4 text-slate-500" />
-                    <select value={associateJobId} onChange={(e) => setAssociateJobId(e.target.value)} className="rounded border border-slate-300 px-2.5 py-1 bg-white flex-1">
-                      {jobs.map((j) => <option key={j.id} value={j.id}>{j.title}</option>)}
-                    </select>
-                    <button onClick={() => void handleAssociateJob(detail.candidate.id, associateJobId)} className="px-3 py-1.5 rounded bg-brand-600 text-white font-medium">
-                      Associate with Job
-                    </button>
-                  </div>
-                )}
-
-                {hasPerm('hiring.candidates.talent_pools') && pools.length > 0 && (
-                  <div className="flex gap-2 items-center">
-                    <FolderKanban className="h-4 w-4 text-slate-500" />
-                    <select value={poolAssignId} onChange={(e) => setPoolAssignId(e.target.value)} className="rounded border border-slate-300 px-2.5 py-1 bg-white flex-1">
-                      {pools.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                    </select>
-                    <button
-                      onClick={() => void platformApi.addCandidateToPool(poolAssignId, detail.candidate.id).then(() => { onNotify('success', 'Added to pool'); void openDetail(detail.candidate.id); void loadAux(); })}
-                      className="px-3 py-1.5 rounded border border-slate-300 font-medium"
-                    >
-                      Add to Pool
-                    </button>
-                  </div>
-                )}
-
-                {hasPerm('hiring.candidates.edit') && (
-                  <div className="space-y-2">
-                    <div className="flex gap-2">
-                      <Tag className="h-4 w-4 text-slate-500 mt-1" />
-                      <input value={tagText} onChange={(e) => setTagText(e.target.value)} placeholder="Add tag..." className="rounded border border-slate-300 px-2.5 py-1 flex-1" />
-                      <button onClick={() => { if (tagText.trim()) void platformApi.addCandidateTag(detail.candidate.id, tagText.trim()).then(() => { setTagText(''); void openDetail(detail.candidate.id); }); }} className="px-3 py-1 rounded border border-slate-300">Add Tag</button>
+                    <p className="text-xs font-medium text-slate-600 mt-0.5 truncate">
+                      {detail.candidate.currentDesignation || 'Role not specified'}
+                      {detail.candidate.currentCompany ? ` at ${detail.candidate.currentCompany}` : ''}
+                    </p>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
+                      <span className="inline-flex items-center gap-1">
+                        <Mail className="h-3.5 w-3.5 text-slate-400" />
+                        {detail.candidate.email}
+                      </span>
+                      <span className="inline-flex items-center gap-1">
+                        <Phone className="h-3.5 w-3.5 text-slate-400" />
+                        {detail.candidate.phone || 'Not provided'}
+                      </span>
+                      {detail.candidate.location && (
+                        <span className="inline-flex items-center gap-1">
+                          <MapPin className="h-3.5 w-3.5 text-slate-400" />
+                          {detail.candidate.location}
+                        </span>
+                      )}
                     </div>
-                    <div className="flex gap-2">
-                      <MessageSquare className="h-4 w-4 text-slate-500 mt-1" />
-                      <input value={noteText} onChange={(e) => setNoteText(e.target.value)} placeholder="Add internal note..." className="rounded border border-slate-300 px-2.5 py-1 flex-1" />
-                      <button onClick={() => { if (noteText.trim()) void platformApi.addCandidateNote(detail.candidate.id, noteText.trim()).then(() => { setNoteText(''); void openDetail(detail.candidate.id); }); }} className="px-3 py-1 rounded bg-slate-800 text-white">Save Note</button>
-                    </div>
-                  </div>
-                )}
-
-                <div className="space-y-1.5">
-                  <div className="font-semibold text-slate-800">Notes ({detail.notes.length})</div>
-                  {detail.notes.map((n) => (
-                    <div key={n.id} className="p-2.5 rounded border bg-slate-50">
-                      <div>{n.noteText}</div>
-                      <div className="text-[10px] text-slate-400 mt-0.5">{n.createdByName} · {new Date(n.createdAt).toLocaleString()}</div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {detailTab === 'personal' && (
-              <div className="text-xs space-y-2">
-                <div><strong>Email:</strong> {detail.candidate.email}</div>
-                <div><strong>Phone:</strong> {detail.candidate.phone || '—'}</div>
-                <div><strong>Location:</strong> {detail.candidate.location || '—'}</div>
-                <div><strong>LinkedIn:</strong> {detail.candidate.linkedinUrl || '—'}</div>
-                <div><strong>Portfolio:</strong> {detail.candidate.portfolioUrl || '—'}</div>
-                <div><strong>Summary:</strong> {detail.candidate.summary || '—'}</div>
-                {detail.candidate.customFields && Object.keys(detail.candidate.customFields).length > 0 && (
-                  <div className="pt-2 border-t space-y-1">
-                    <div className="font-semibold text-slate-800">Custom Fields</div>
-                    {Object.entries(detail.candidate.customFields).map(([k, v]) => (
-                      <div key={k}><strong>{k}:</strong> {v || '—'}</div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {detailTab === 'experience' && (
-              <div className="text-xs space-y-2">
-                {detail.experiences.length === 0 ? <p className="text-slate-500">Current: {detail.candidate.currentDesignation || '—'} at {detail.candidate.currentCompany || '—'}</p> : detail.experiences.map((e) => (
-                  <div key={e.id} className="p-2.5 rounded border">
-                    <div className="font-semibold">{e.designation} — {e.companyName}</div>
-                    <div className="text-slate-500">{e.startDate || '?'} to {e.current ? 'Present' : e.endDate || '?'}</div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {detailTab === 'projects' && (
-              <div className="text-xs space-y-2.5">
-                {(!detail.projects || detail.projects.length === 0) ? (
-                  <p className="text-slate-500">No projects recorded for this candidate yet. Click &ldquo;Edit&rdquo; above to add projects.</p>
-                ) : detail.projects.map((p, idx) => (
-                  <div key={p.id || idx} className="p-3 rounded-lg border bg-slate-50/60 space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-slate-900">{p.title}</span>
-                      {p.duration && <span className="text-[11px] text-slate-500">{p.duration}</span>}
-                    </div>
-                    {p.role && <div className="text-slate-700"><strong>Role:</strong> {p.role}</div>}
-                    {p.techStack && <div className="text-slate-700"><strong>Tech Stack:</strong> {p.techStack}</div>}
-                    {p.projectUrl && (
-                      <div>
-                        <a href={p.projectUrl} target="_blank" rel="noreferrer" className="text-brand-600 underline break-all">
-                          {p.projectUrl}
-                        </a>
+                    {detail.candidate.tags.length > 0 && (
+                      <div className="mt-2.5 flex flex-wrap gap-1.5">
+                        {detail.candidate.tags.map((t) => (
+                          <span key={t} className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-brand-50 text-brand-700 border border-brand-100 text-[11px] font-medium">
+                            <Tag className="h-2.5 w-2.5" /> {t}
+                          </span>
+                        ))}
                       </div>
                     )}
-                    {p.description && <p className="text-slate-600 whitespace-pre-line pt-1">{p.description}</p>}
                   </div>
-                ))}
-              </div>
-            )}
+                </div>
 
-            {detailTab === 'skills' && (
-              <div className="flex flex-wrap gap-1.5 text-xs">
-                {detail.skills.length === 0 ? <span className="text-slate-500">{detail.candidate.skillsSummary || 'No skills listed'}</span> : detail.skills.map((s) => (
-                  <span key={s.id} className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-800">{s.skillName}</span>
-                ))}
-              </div>
-            )}
-
-            {detailTab === 'education' && (
-              <div className="text-xs space-y-2">
-                {detail.educations.length === 0 ? <p className="text-slate-500">Highest Education: {detail.candidate.highestEducation || '—'}</p> : detail.educations.map((ed) => (
-                  <div key={ed.id} className="p-2.5 rounded border">
-                    <div className="font-semibold">{ed.degree}</div>
-                    <div className="text-slate-500">{ed.institution} {ed.graduationYear ? `(${ed.graduationYear})` : ''}</div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {detailTab === 'resume' && (
-              <div className="space-y-3 text-xs">
-                {hasPerm('hiring.candidates.upload_resume') && (
-                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-brand-600 text-white cursor-pointer">
-                    <Upload className="h-3.5 w-3.5" /> Upload / Replace Resume
-                    <input type="file" accept=".pdf,.docx,.doc,.txt" className="hidden" onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) void platformApi.uploadCandidateRecordResume(detail.candidate.id, f).then(() => openDetail(detail.candidate.id));
-                    }} />
-                  </label>
-                )}
-                {detail.resumes.map((r) => (
-                  <div key={r.id} className="flex justify-between items-center p-2.5 rounded border">
-                    <div>
-                      <div className="font-medium">{r.fileName} {r.primary && <span className="text-emerald-600">(Primary)</span>}</div>
-                      <div className="text-slate-400">Uploaded {new Date(r.uploadedAt).toLocaleString()}</div>
-                    </div>
-                    <button onClick={() => void platformApi.downloadCandidateRecordResume(r.id).then((b) => triggerBlobDownload(b, r.fileName))} className="px-2.5 py-1 rounded border border-slate-300">
-                      Download
+                <div className="flex items-center gap-2 shrink-0">
+                  {hasPerm('hiring.candidates.edit') && (
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(detail)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50 transition"
+                    >
+                      <Pencil className="h-3.5 w-3.5" /> Edit
                     </button>
-                  </div>
+                  )}
+                  {hasPerm('hiring.candidates.delete') && detail.candidate.status !== 'ARCHIVED' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void platformApi.archiveCandidateRecord(detail.candidate.id).then(() => {
+                          onNotify('success', 'Candidate archived');
+                          setDetail(null);
+                          void loadCandidates();
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-200 bg-white text-rose-700 text-xs font-semibold hover:bg-rose-50 transition"
+                    >
+                      <Archive className="h-3.5 w-3.5" /> Archive
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    aria-label="Close candidate details"
+                    onClick={() => {
+                      closeResumePreview();
+                      setDetail(null);
+                    }}
+                    className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 transition"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Navigation Tabs */}
+            <div className="px-6 border-b border-slate-200 bg-white overflow-x-auto shrink-0">
+              <div className="flex items-center gap-1">
+                {(
+                  [
+                    { id: 'overview', label: 'Overview' },
+                    { id: 'personal', label: 'Personal' },
+                    { id: 'experience', label: `Experience (${detail.experiences.length})` },
+                    { id: 'projects', label: `Projects (${detail.projects?.length || 0})` },
+                    { id: 'skills', label: 'Skills' },
+                    { id: 'education', label: `Education (${detail.educations.length})` },
+                    { id: 'resume', label: `Resume (${detail.resumes.length})` },
+                    { id: 'applications', label: `Applications (${detail.applications.length})` },
+                    { id: 'activity', label: 'Activity' },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setDetailTab(t.id)}
+                    className={`px-3 py-2.5 text-xs font-semibold whitespace-nowrap border-b-2 transition ${
+                      detailTab === t.id
+                        ? 'border-brand-600 text-brand-700'
+                        : 'border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
                 ))}
               </div>
-            )}
+            </div>
 
-            {detailTab === 'applications' && (
-              <div className="space-y-2 text-xs">
-                {detail.applications.length === 0 ? <p className="text-slate-500">Not associated with any job openings yet.</p> : detail.applications.map((a) => (
-                  <div key={a.applicationId} className="flex justify-between items-center p-2.5 rounded border">
-                    <div>
-                      <div className="font-semibold text-slate-900">{a.jobTitle}</div>
-                      <div className="text-slate-500">Applied {new Date(a.appliedAt).toLocaleDateString()}</div>
+            {/* Scrollable Body */}
+            <div className="flex-1 overflow-y-auto p-6 space-y-5 bg-slate-50/40">
+              {detailTab === 'overview' && (
+                <div className="space-y-5 text-xs">
+                  {/* Key Snapshot Metrics */}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    <div className="bg-white p-3.5 rounded-xl border border-slate-200">
+                      <div className="text-[11px] font-medium text-slate-500 flex items-center gap-1">
+                        <Building2 className="h-3.5 w-3.5 text-slate-400" /> Current Company
+                      </div>
+                      <div className="text-sm font-semibold text-slate-900 mt-1 truncate">
+                        {detail.candidate.currentCompany || <span className="text-slate-400 font-normal">Not specified</span>}
+                      </div>
                     </div>
-                    <span className="px-2 py-0.5 rounded bg-sky-50 text-sky-700 font-medium">{a.stage}</span>
+                    <div className="bg-white p-3.5 rounded-xl border border-slate-200">
+                      <div className="text-[11px] font-medium text-slate-500 flex items-center gap-1">
+                        <Briefcase className="h-3.5 w-3.5 text-slate-400" /> Total Experience
+                      </div>
+                      <div className="text-sm font-semibold text-slate-900 mt-1">
+                        {detail.candidate.totalExperienceYears != null ? `${detail.candidate.totalExperienceYears} years` : <span className="text-slate-400 font-normal">Not specified</span>}
+                      </div>
+                    </div>
+                    <div className="bg-white p-3.5 rounded-xl border border-slate-200">
+                      <div className="text-[11px] font-medium text-slate-500">Current / Expected CTC</div>
+                      <div className="text-sm font-semibold text-slate-900 mt-1">
+                        {detail.candidate.currentCtc != null || detail.candidate.expectedCtc != null
+                          ? `${detail.candidate.currentCtc ?? '—'} / ${detail.candidate.expectedCtc ?? '—'}`
+                          : <span className="text-slate-400 font-normal">Not specified</span>}
+                      </div>
+                    </div>
+                    <div className="bg-white p-3.5 rounded-xl border border-slate-200">
+                      <div className="text-[11px] font-medium text-slate-500 flex items-center gap-1">
+                        <Clock className="h-3.5 w-3.5 text-slate-400" /> Notice Period
+                      </div>
+                      <div className="text-sm font-semibold text-slate-900 mt-1">
+                        {detail.candidate.noticePeriod || <span className="text-slate-400 font-normal">Not specified</span>}
+                      </div>
+                    </div>
+                    <div className="bg-white p-3.5 rounded-xl border border-slate-200">
+                      <div className="text-[11px] font-medium text-slate-500 flex items-center gap-1">
+                        <GraduationCap className="h-3.5 w-3.5 text-slate-400" /> Highest Education
+                      </div>
+                      <div className="text-sm font-semibold text-slate-900 mt-1 truncate">
+                        {detail.candidate.highestEducation || <span className="text-slate-400 font-normal">Not specified</span>}
+                      </div>
+                    </div>
+                    <div className="bg-white p-3.5 rounded-xl border border-slate-200">
+                      <div className="text-[11px] font-medium text-slate-500 flex items-center gap-1">
+                        <MapPin className="h-3.5 w-3.5 text-slate-400" /> Location
+                      </div>
+                      <div className="text-sm font-semibold text-slate-900 mt-1 truncate">
+                        {detail.candidate.location || <span className="text-slate-400 font-normal">Not specified</span>}
+                      </div>
+                    </div>
                   </div>
-                ))}
-              </div>
-            )}
 
-            {detailTab === 'activity' && (
-              <div className="space-y-2 text-xs">
-                {detail.activityLogs.map((l) => (
-                  <div key={l.id} className="border-l-2 border-slate-200 pl-3 py-1">
-                    <div className="font-medium">{l.action}</div>
-                    <div className="text-slate-600">{l.details}</div>
-                    <div className="text-[10px] text-slate-400">{l.actorEmail} · {new Date(l.createdAt).toLocaleString()}</div>
+                  {detail.candidate.summary && (
+                    <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-1.5">
+                      <div className="text-xs font-semibold text-slate-800">Profile Summary</div>
+                      <p className="text-xs text-slate-600 leading-relaxed whitespace-pre-line">{detail.candidate.summary}</p>
+                    </div>
+                  )}
+
+                  {detail.candidate.customFields && Object.keys(detail.candidate.customFields).length > 0 && (
+                    <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-2.5">
+                      <div className="text-xs font-semibold text-slate-800">Additional Information</div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {Object.entries(detail.candidate.customFields).map(([k, v]) => (
+                          <div key={k} className="bg-slate-50 px-3 py-2 rounded-lg border border-slate-100">
+                            <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">{k}</div>
+                            <div className="text-xs font-medium text-slate-800 mt-0.5">{v || '—'}</div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Quick Actions Card */}
+                  {(hasPerm('hiring.candidates.associate_job') || hasPerm('hiring.candidates.talent_pools') || hasPerm('hiring.candidates.edit')) && (
+                    <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-3">
+                      <div className="text-xs font-semibold text-slate-800">Recruitment Actions</div>
+                      {hasPerm('hiring.candidates.associate_job') && jobs.length > 0 && (
+                        <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
+                          <div className="flex items-center gap-2 flex-1">
+                            <Briefcase className="h-4 w-4 text-slate-400 shrink-0" />
+                            <select value={associateJobId} onChange={(e) => setAssociateJobId(e.target.value)} className="rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white flex-1 text-xs">
+                              {jobs.map((j) => <option key={j.id} value={j.id}>{j.title}</option>)}
+                            </select>
+                          </div>
+                          <button type="button" onClick={() => void handleAssociateJob(detail.candidate.id, associateJobId)} className="px-3.5 py-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 text-white font-semibold shrink-0 transition">
+                            Associate with Job
+                          </button>
+                        </div>
+                      )}
+
+                      {hasPerm('hiring.candidates.talent_pools') && pools.length > 0 && (
+                        <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
+                          <div className="flex items-center gap-2 flex-1">
+                            <FolderKanban className="h-4 w-4 text-slate-400 shrink-0" />
+                            <select value={poolAssignId} onChange={(e) => setPoolAssignId(e.target.value)} className="rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white flex-1 text-xs">
+                              {pools.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                            </select>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void platformApi.addCandidateToPool(poolAssignId, detail.candidate.id).then(() => { onNotify('success', 'Added to pool'); void openDetail(detail.candidate.id); void loadAux(); })}
+                            className="px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700 shrink-0 transition"
+                          >
+                            Add to Pool
+                          </button>
+                        </div>
+                      )}
+
+                      {hasPerm('hiring.candidates.edit') && (
+                        <div className="space-y-2 pt-2 border-t border-slate-100">
+                          <div className="flex gap-2">
+                            <Tag className="h-4 w-4 text-slate-400 mt-1.5 shrink-0" />
+                            <input value={tagText} onChange={(e) => setTagText(e.target.value)} placeholder="Add tag (e.g. Strong Backend)..." className="rounded-lg border border-slate-300 px-2.5 py-1.5 flex-1 text-xs" />
+                            <button type="button" onClick={() => { if (tagText.trim()) void platformApi.addCandidateTag(detail.candidate.id, tagText.trim()).then(() => { setTagText(''); void openDetail(detail.candidate.id); }); }} className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700">Add Tag</button>
+                          </div>
+                          <div className="flex gap-2">
+                            <MessageSquare className="h-4 w-4 text-slate-400 mt-1.5 shrink-0" />
+                            <input value={noteText} onChange={(e) => setNoteText(e.target.value)} placeholder="Add internal HR note..." className="rounded-lg border border-slate-300 px-2.5 py-1.5 flex-1 text-xs" />
+                            <button type="button" onClick={() => { if (noteText.trim()) void platformApi.addCandidateNote(detail.candidate.id, noteText.trim()).then(() => { setNoteText(''); void openDetail(detail.candidate.id); }); }} className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold">Save Note</button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Internal Notes */}
+                  <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-2.5">
+                    <div className="font-semibold text-slate-800">Internal Notes ({detail.notes.length})</div>
+                    {detail.notes.length === 0 ? (
+                      <p className="text-slate-400 italic">No internal notes recorded yet.</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {detail.notes.map((n) => (
+                          <div key={n.id} className="p-3 rounded-lg border border-slate-100 bg-slate-50/70">
+                            <div className="text-slate-800">{n.noteText}</div>
+                            <div className="text-[10px] text-slate-400 mt-1">{n.createdByName} · {new Date(n.createdAt).toLocaleString()}</div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                ))}
-              </div>
-            )}
+                </div>
+              )}
+
+              {detailTab === 'personal' && (
+                <div className="bg-white p-5 rounded-xl border border-slate-200 space-y-4 text-xs">
+                  <div className="text-sm font-semibold text-slate-900 border-b border-slate-100 pb-2">Contact & Personal Details</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <div className="text-[11px] font-medium text-slate-400 uppercase">Email Address</div>
+                      <div className="font-medium text-slate-900 mt-0.5">{detail.candidate.email}</div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] font-medium text-slate-400 uppercase">Phone Number</div>
+                      <div className="font-medium text-slate-900 mt-0.5">{detail.candidate.phone || <span className="text-slate-400 font-normal">Not provided</span>}</div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] font-medium text-slate-400 uppercase">Location</div>
+                      <div className="font-medium text-slate-900 mt-0.5">{detail.candidate.location || <span className="text-slate-400 font-normal">Not provided</span>}</div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] font-medium text-slate-400 uppercase">Source</div>
+                      <div className="font-medium text-slate-900 mt-0.5">{detail.candidate.source}</div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] font-medium text-slate-400 uppercase">LinkedIn Profile</div>
+                      <div className="mt-0.5">
+                        {detail.candidate.linkedinUrl ? (
+                          <a href={detail.candidate.linkedinUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-brand-600 hover:underline break-all">
+                            {detail.candidate.linkedinUrl} <ExternalLink className="h-3 w-3 shrink-0" />
+                          </a>
+                        ) : (
+                          <span className="text-slate-400">Not provided</span>
+                        )}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] font-medium text-slate-400 uppercase">Portfolio / GitHub</div>
+                      <div className="mt-0.5">
+                        {detail.candidate.portfolioUrl ? (
+                          <a href={detail.candidate.portfolioUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-brand-600 hover:underline break-all">
+                            {detail.candidate.portfolioUrl} <ExternalLink className="h-3 w-3 shrink-0" />
+                          </a>
+                        ) : (
+                          <span className="text-slate-400">Not provided</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="pt-3 border-t border-slate-100">
+                    <div className="text-[11px] font-medium text-slate-400 uppercase mb-1">Summary</div>
+                    <p className="text-slate-700 leading-relaxed whitespace-pre-line">
+                      {detail.candidate.summary || <span className="text-slate-400 italic">No summary provided.</span>}
+                    </p>
+                  </div>
+                  {detail.candidate.customFields && Object.keys(detail.candidate.customFields).length > 0 && (
+                    <div className="pt-3 border-t border-slate-100 space-y-2">
+                      <div className="font-semibold text-slate-800">Custom Fields</div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {Object.entries(detail.candidate.customFields).map(([k, v]) => (
+                          <div key={k} className="bg-slate-50 px-3 py-2 rounded-lg border border-slate-100">
+                            <span className="text-slate-500">{k}:</span> <span className="font-medium text-slate-900">{v || '—'}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {detailTab === 'experience' && (
+                <div className="space-y-3 text-xs">
+                  {detail.experiences.length === 0 ? (
+                    <div className="bg-white p-5 rounded-xl border border-slate-200 space-y-1.5">
+                      <div className="font-semibold text-slate-800">Current Role</div>
+                      {detail.candidate.currentDesignation || detail.candidate.currentCompany ? (
+                        <p className="text-slate-600">
+                          {detail.candidate.currentDesignation || 'Role not specified'} at {detail.candidate.currentCompany || 'Company not specified'}
+                        </p>
+                      ) : (
+                        <p className="text-slate-400 italic">No work experience entries recorded yet.</p>
+                      )}
+                    </div>
+                  ) : (
+                    detail.experiences.map((e) => (
+                      <div key={e.id} className="bg-white p-4 rounded-xl border border-slate-200 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="font-semibold text-sm text-slate-900">{e.designation}</div>
+                          <span className="text-[11px] text-slate-500 bg-slate-100 px-2 py-0.5 rounded">
+                            {e.startDate || '?'} – {e.current ? 'Present' : e.endDate || '?'}
+                          </span>
+                        </div>
+                        <div className="text-slate-600 font-medium">{e.companyName}</div>
+                        {e.description && <p className="text-slate-600 pt-1 whitespace-pre-line">{e.description}</p>}
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {detailTab === 'projects' && (
+                <div className="space-y-3 text-xs">
+                  {!detail.projects || detail.projects.length === 0 ? (
+                    <div className="bg-white p-6 rounded-xl border border-slate-200 text-center text-slate-500">
+                      No projects recorded for this candidate yet. Click &ldquo;Edit&rdquo; above to add project details.
+                    </div>
+                  ) : (
+                    detail.projects.map((p, idx) => (
+                      <div key={p.id || idx} className="bg-white p-4 rounded-xl border border-slate-200 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-sm text-slate-900">{p.title}</span>
+                          {p.duration && <span className="text-[11px] text-slate-500 bg-slate-100 px-2 py-0.5 rounded">{p.duration}</span>}
+                        </div>
+                        {p.role && <div className="text-slate-700"><span className="text-slate-400">Role:</span> <span className="font-medium">{p.role}</span></div>}
+                        {p.techStack && <div className="text-slate-700"><span className="text-slate-400">Tech Stack:</span> <span className="font-medium">{p.techStack}</span></div>}
+                        {p.projectUrl && (
+                          <div>
+                            <a href={p.projectUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-brand-600 hover:underline break-all">
+                              {p.projectUrl} <ExternalLink className="h-3 w-3 shrink-0" />
+                            </a>
+                          </div>
+                        )}
+                        {p.description && <p className="text-slate-600 whitespace-pre-line pt-1 leading-relaxed">{p.description}</p>}
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {detailTab === 'skills' && (
+                <div className="bg-white p-5 rounded-xl border border-slate-200 space-y-3 text-xs">
+                  <div className="font-semibold text-slate-800">Skills & Competencies</div>
+                  {detail.skills.length === 0 ? (
+                    detail.candidate.skillsSummary ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {detail.candidate.skillsSummary.split(',').map((sk) => sk.trim()).filter(Boolean).map((sk) => (
+                          <span key={sk} className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-800 font-medium border border-slate-200/70">
+                            {sk}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-slate-400 italic">No skills listed for this candidate.</p>
+                    )
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {detail.skills.map((s) => (
+                        <span key={s.id} className="px-2.5 py-1 rounded-full bg-brand-50 text-brand-800 font-medium border border-brand-100">
+                          {s.skillName}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {detailTab === 'education' && (
+                <div className="space-y-3 text-xs">
+                  {detail.educations.length === 0 ? (
+                    <div className="bg-white p-5 rounded-xl border border-slate-200 space-y-1">
+                      <div className="font-semibold text-slate-800">Highest Education</div>
+                      <p className="text-slate-600">
+                        {detail.candidate.highestEducation || <span className="text-slate-400 italic">No education details provided.</span>}
+                      </p>
+                    </div>
+                  ) : (
+                    detail.educations.map((ed) => (
+                      <div key={ed.id} className="bg-white p-4 rounded-xl border border-slate-200 space-y-1">
+                        <div className="font-semibold text-sm text-slate-900">{ed.degree}</div>
+                        <div className="text-slate-600">
+                          {ed.institution || 'Institution not specified'} {ed.graduationYear ? `· Class of ${ed.graduationYear}` : ''}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {detailTab === 'resume' && (
+                <div className="space-y-4 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 bg-white p-4 rounded-xl border border-slate-200">
+                    <div>
+                      <div className="font-semibold text-slate-900">Candidate Resumes</div>
+                      <div className="text-slate-500 mt-0.5">Preview PDF resumes directly in your browser or download the original file.</div>
+                    </div>
+                    {hasPerm('hiring.candidates.upload_resume') && (
+                      <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-brand-600 hover:bg-brand-700 text-white font-semibold cursor-pointer transition">
+                        <Upload className="h-3.5 w-3.5" /> Upload / Replace Resume
+                        <input
+                          type="file"
+                          accept=".pdf,.docx,.doc,.txt"
+                          className="hidden"
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) void platformApi.uploadCandidateRecordResume(detail.candidate.id, f).then(() => openDetail(detail.candidate.id));
+                          }}
+                        />
+                      </label>
+                    )}
+                  </div>
+
+                  {detail.resumes.length === 0 ? (
+                    <div className="bg-white p-6 rounded-xl border border-slate-200 text-center text-slate-500">
+                      No resume has been uploaded for this candidate yet.
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {detail.resumes.map((r) => (
+                        <div key={r.id} className="bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-xl border border-slate-200">
+                          <div className="flex items-start gap-3 min-w-0">
+                            <div className="h-9 w-9 rounded-lg bg-slate-100 text-slate-600 flex items-center justify-center shrink-0">
+                              <FileText className="h-4 w-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-900 truncate flex items-center gap-2">
+                                <span className="truncate">{r.fileName}</span>
+                                {r.primary && (
+                                  <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold shrink-0">
+                                    Primary
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-slate-400 mt-0.5">Uploaded {new Date(r.uploadedAt).toLocaleString()}</div>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              disabled={previewLoading}
+                              onClick={() => void handleViewResume(r.id, r.fileName, r.contentType)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand-50 border border-brand-200 text-brand-700 hover:bg-brand-100 font-semibold transition disabled:opacity-50"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                              {previewLoading ? 'Loading...' : 'View'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void platformApi.downloadCandidateRecordResume(r.id).then((b) => triggerBlobDownload(b, r.fileName))}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold transition"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                              Download
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Inline Resume Preview Panel */}
+                  {resumePreview && (
+                    <div className="bg-white rounded-xl border border-slate-300 shadow-sm overflow-hidden">
+                      <div className="px-4 py-2.5 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <FileText className="h-4 w-4 text-slate-300 shrink-0" />
+                          <span className="text-xs font-semibold truncate">{resumePreview.fileName}</span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          {resumePreview.kind === 'pdf' && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setPreviewZoom((z) => Math.max(50, z - 25))}
+                                title="Zoom out"
+                                className="p-1 rounded hover:bg-slate-700 text-slate-200"
+                              >
+                                <ZoomOut className="h-3.5 w-3.5" />
+                              </button>
+                              <span className="text-[11px] font-mono px-1.5 text-slate-200">{previewZoom}%</span>
+                              <button
+                                type="button"
+                                onClick={() => setPreviewZoom((z) => Math.min(200, z + 25))}
+                                title="Zoom in"
+                                className="p-1 rounded hover:bg-slate-700 text-slate-200"
+                              >
+                                <ZoomIn className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setPreviewZoom(100)}
+                                title="Reset zoom"
+                                className="p-1 rounded hover:bg-slate-700 text-slate-200"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" />
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void platformApi
+                                .downloadCandidateRecordResume(resumePreview.resumeId)
+                                .then((b) => triggerBlobDownload(b, resumePreview.fileName))
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-700 hover:bg-slate-600 text-white text-[11px] font-medium ml-1"
+                          >
+                            <Download className="h-3 w-3" /> Download
+                          </button>
+                          <button
+                            type="button"
+                            onClick={closeResumePreview}
+                            title="Close preview"
+                            className="p-1 rounded hover:bg-slate-700 text-slate-300 ml-1"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {resumePreview.kind === 'pdf' && (
+                        <div className="bg-slate-100 overflow-auto max-h-[540px] p-2">
+                          <div style={{ width: `${previewZoom}%`, minWidth: '100%' }}>
+                            <iframe
+                              title={`Resume Preview - ${resumePreview.fileName}`}
+                              src={`${resumePreview.url}#toolbar=1&navpanes=0`}
+                              className="w-full h-[500px] rounded border border-slate-200 bg-white"
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {resumePreview.kind === 'text' && (
+                        <pre className="p-4 text-xs text-slate-800 whitespace-pre-wrap font-mono max-h-[420px] overflow-auto bg-slate-50">
+                          {resumePreview.textContent || 'Empty file.'}
+                        </pre>
+                      )}
+
+                      {resumePreview.kind === 'unsupported' && (
+                        <div className="p-6 text-center space-y-2 bg-slate-50">
+                          <p className="text-xs text-slate-600">
+                            Inline browser preview is available for PDF and plain-text resumes. This file format requires downloading to view locally.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void platformApi
+                                .downloadCandidateRecordResume(resumePreview.resumeId)
+                                .then((b) => triggerBlobDownload(b, resumePreview.fileName))
+                            }
+                            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-brand-600 text-white text-xs font-semibold hover:bg-brand-700"
+                          >
+                            <Download className="h-3.5 w-3.5" /> Download {resumePreview.fileName}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {detailTab === 'applications' && (
+                <div className="space-y-2.5 text-xs">
+                  {detail.applications.length === 0 ? (
+                    <div className="bg-white p-6 rounded-xl border border-slate-200 text-center text-slate-500">
+                      Not associated with any job openings yet.
+                    </div>
+                  ) : (
+                    detail.applications.map((a) => (
+                      <div key={a.applicationId} className="bg-white flex justify-between items-center p-4 rounded-xl border border-slate-200">
+                        <div>
+                          <div className="font-semibold text-sm text-slate-900">{a.jobTitle}</div>
+                          <div className="text-slate-500 mt-0.5">Applied {new Date(a.appliedAt).toLocaleDateString()}</div>
+                        </div>
+                        <span className="px-2.5 py-1 rounded-full bg-sky-50 text-sky-700 border border-sky-200 font-semibold">{a.stage}</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {detailTab === 'activity' && (
+                <div className="bg-white p-5 rounded-xl border border-slate-200 space-y-3 text-xs">
+                  {detail.activityLogs.length === 0 ? (
+                    <p className="text-slate-400 italic">No activity logged yet.</p>
+                  ) : (
+                    detail.activityLogs.map((l) => (
+                      <div key={l.id} className="border-l-2 border-brand-200 pl-3.5 py-1">
+                        <div className="font-semibold text-slate-900">{l.action}</div>
+                        <div className="text-slate-600 mt-0.5">{l.details}</div>
+                        <div className="text-[10px] text-slate-400 mt-0.5">{l.actorEmail} · {new Date(l.createdAt).toLocaleString()}</div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
