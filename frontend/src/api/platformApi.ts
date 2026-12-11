@@ -792,6 +792,17 @@ export const platformApi = {
       .data.data,
 
   // Employee Conversion (HR)
+  getConversionOptions: async () =>
+    (
+      await apiClient.get<
+        ApiResponse<{
+          departments: import('../types/platform').Department[];
+          roles: import('../types/platform').Role[];
+          permissions: import('../types/platform').Permission[];
+          managers: import('../types/platform').CompanyUser[];
+        }>
+      >('/api/v1/hiring/conversions/options')
+    ).data.data,
   listConversionCandidates: async () =>
     (await apiClient.get<ApiResponse<import('../types/platform').ConversionCandidateSummary[]>>('/api/v1/hiring/conversions')).data.data,
   getConversionCandidate: async (offerId: string) =>

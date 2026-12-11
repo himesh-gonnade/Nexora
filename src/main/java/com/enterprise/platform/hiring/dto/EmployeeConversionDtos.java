@@ -97,6 +97,17 @@ public class EmployeeConversionDtos {
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
+    public static class ConversionOptionsResponse {
+        private List<com.enterprise.platform.company.dto.CompanyAdminDtos.DepartmentResponse> departments;
+        private List<com.enterprise.platform.role.dto.RoleDtos.RoleResponse> roles;
+        private List<com.enterprise.platform.role.dto.RoleDtos.PermissionResponse> permissions;
+        private List<com.enterprise.platform.company.dto.CompanyAdminDtos.CompanyUserResponse> managers;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
     public static class ConvertCandidateResponse {
         private UUID membershipId;
         private UUID employeeUserId;

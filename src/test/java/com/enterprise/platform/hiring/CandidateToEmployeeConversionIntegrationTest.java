@@ -95,8 +95,12 @@ class CandidateToEmployeeConversionIntegrationTest {
                 .andExpect(status().isCreated());
         String hrToken = login(hrEmail, "HrPass@123!");
 
-        // List conversion candidates first so EMPLOYEE / MANAGER roles are ensured in company
+        // List conversion candidates and options as HR (without company.users.view or company.roles.manage)
         getJson(hrToken, "/api/v1/hiring/conversions");
+        JsonNode convOptions = getJson(hrToken, "/api/v1/hiring/conversions/options");
+        assertThat(convOptions.path("departments").size()).isGreaterThanOrEqualTo(1);
+        assertThat(convOptions.path("roles").size()).isGreaterThanOrEqualTo(3);
+        assertThat(convOptions.path("managers").size()).isGreaterThanOrEqualTo(1);
         rolesNode = getJson(adminToken, "/api/v1/company/roles");
         UUID employeeRoleId = findRoleId(rolesNode, "EMPLOYEE");
         UUID managerRoleId = findRoleId(rolesNode, "MANAGER");

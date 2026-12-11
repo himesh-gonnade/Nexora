@@ -26,6 +26,13 @@ public class EmployeeConversionController {
 
     private final EmployeeConversionService conversionService;
 
+    @GetMapping("/options")
+    @PreAuthorize("hasAuthority('hiring.conversion.view') or hasAuthority('hiring.conversion.manage')")
+    @Operation(summary = "Get departments, roles, permissions, and reporting managers for employee conversion")
+    public ResponseEntity<ApiResponse<ConversionOptionsResponse>> getConversionOptions() {
+        return ResponseEntity.ok(ApiResponse.ok(conversionService.getConversionOptions()));
+    }
+
     @GetMapping
     @PreAuthorize("hasAuthority('hiring.conversion.view')")
     @Operation(summary = "List accepted offers ready for or converted to employee accounts")

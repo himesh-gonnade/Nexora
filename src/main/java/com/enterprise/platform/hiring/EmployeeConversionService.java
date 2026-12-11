@@ -2,6 +2,7 @@ package com.enterprise.platform.hiring;
 
 import com.enterprise.platform.audit.AuditService;
 import com.enterprise.platform.company.*;
+import com.enterprise.platform.company.dto.CompanyAdminDtos.*;
 import com.enterprise.platform.exception.ApiException;
 import com.enterprise.platform.hiring.candidates.Candidate;
 import com.enterprise.platform.hiring.candidates.CandidateRepository;
@@ -15,6 +16,8 @@ import com.enterprise.platform.permission.PermissionScope;
 import com.enterprise.platform.role.Role;
 import com.enterprise.platform.role.RoleRepository;
 import com.enterprise.platform.role.RoleScope;
+import com.enterprise.platform.role.RoleService;
+import com.enterprise.platform.role.dto.RoleDtos.*;
 import com.enterprise.platform.security.UserPrincipal;
 import com.enterprise.platform.tenant.TenantContext;
 import com.enterprise.platform.user.User;
@@ -50,6 +53,8 @@ public class EmployeeConversionService {
     private final DepartmentRepository departmentRepository;
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
+    private final RoleService roleService;
+    private final CompanyUserService companyUserService;
     private final PermissionRepository permissionRepository;
     private final EmployeeActivationTokenRepository activationTokenRepository;
     private final OnboardingRecordRepository onboardingRecordRepository;
@@ -58,6 +63,28 @@ public class EmployeeConversionService {
     private final EmployeeNotificationService notificationService;
     private final PasswordEncoder passwordEncoder;
     private final AuditService auditService;
+
+    @Transactional
+    public ConversionOptionsResponse getConversionOptions() {
+        UUID companyId = TenantContext.requireCompanyId();
+        ensureDefaultEmployeeRolesExist(companyId);
+
+        List<DepartmentResponse> departments = companyUserService.listDepartments().stream()
+                .filter(DepartmentResponse::isActive)
+                .toList();
+        List<RoleResponse> roles = roleService.listCompanyRoles();
+        List<PermissionResponse> permissions = roleService.listCompanyPermissions();
+        List<CompanyUserResponse> managers = companyUserService.listCompanyUsers().stream()
+                .filter(u -> u.getStatus() == MembershipStatus.ACTIVE)
+                .toList();
+
+        return ConversionOptionsResponse.builder()
+                .departments(departments)
+                .roles(roles)
+                .permissions(permissions)
+                .managers(managers)
+                .build();
+    }
 
     @Transactional
     public List<ConversionCandidateSummary> listConversionCandidates() {

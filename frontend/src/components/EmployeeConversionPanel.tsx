@@ -79,18 +79,15 @@ export const EmployeeConversionPanel: React.FC<Props> = ({
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [convList, depts, roleList, permList, users] = await Promise.all([
+      const [convList, options] = await Promise.all([
         platformApi.listConversionCandidates(),
-        platformApi.listDepartments().catch(() => []),
-        platformApi.listCompanyRoles().catch(() => []),
-        platformApi.listCompanyPermissions().catch(() => []),
-        platformApi.listCompanyUsers().catch(() => []),
+        platformApi.getConversionOptions(),
       ]);
       setCandidates(convList);
-      setDepartments(depts);
-      setRoles(roleList);
-      setPermissions(permList);
-      setCompanyUsers(users);
+      setDepartments(options.departments || []);
+      setRoles(options.roles || []);
+      setPermissions(options.permissions || []);
+      setCompanyUsers(options.managers || []);
     } catch {
       onNotify('error', 'Failed to load accepted candidates for employee conversion');
     } finally {
