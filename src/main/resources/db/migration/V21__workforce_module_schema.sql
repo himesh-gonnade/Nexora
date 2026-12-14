@@ -13,8 +13,8 @@ INSERT INTO modules (id, code, name, description, active_by_default, created_at,
 ('10000000-0000-0000-0000-000000000005', 'WORKFORCE', 'Workforce Management', 'Project assignments, daily work reporting, attendance derived from approved work, and configurable payroll.', TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
 
 -- Enable WORKFORCE for all existing companies
-INSERT INTO company_modules (id, company_id, module_id, enabled, created_at, updated_at)
-SELECT gen_random_uuid(), c.id, '10000000-0000-0000-0000-000000000005', TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+INSERT INTO company_modules (id, company_id, module_id, enabled, assigned_at, created_at, updated_at)
+SELECT gen_random_uuid(), c.id, '10000000-0000-0000-0000-000000000005', TRUE, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 FROM companies c
 WHERE NOT EXISTS (
     SELECT 1 FROM company_modules cm
