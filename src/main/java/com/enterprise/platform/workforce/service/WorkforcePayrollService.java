@@ -1,0 +1,526 @@
+package com.enterprise.platform.workforce.service;
+
+import com.enterprise.platform.audit.AuditService;
+import com.enterprise.platform.company.Company;
+import com.enterprise.platform.company.CompanyMembership;
+import com.enterprise.platform.company.CompanyMembershipRepository;
+import com.enterprise.platform.company.CompanyRepository;
+import com.enterprise.platform.exception.ApiException;
+import com.enterprise.platform.security.UserPrincipal;
+import com.enterprise.platform.tenant.TenantContext;
+import com.enterprise.platform.user.User;
+import com.enterprise.platform.user.UserRepository;
+import com.enterprise.platform.workforce.dto.WorkforceDtos.*;
+import com.enterprise.platform.workforce.model.*;
+import com.enterprise.platform.workforce.model.WorkforceEnums.*;
+import com.enterprise.platform.workforce.payroll.SalaryFormulaEngine;
+import com.enterprise.platform.workforce.repo.*;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.*;
+
+@Service
+@RequiredArgsConstructor
+public class WorkforcePayrollService {
+
+    private final CompanyRepository companyRepository;
+    private final CompanyMembershipRepository membershipRepository;
+    private final UserRepository userRepository;
+    private final WfSalaryStructureRepository structureRepository;
+    private final WfSalaryStructureVersionRepository versionRepository;
+    private final WfEmployeeCompensationRepository compensationRepository;
+    private final WfPayrollPeriodRepository periodRepository;
+    private final WfPayrollRecordRepository recordRepository;
+    private final WfPayrollAdjustmentRepository adjustmentRepository;
+    private final WfProjectMilestoneRepository milestoneRepository;
+    private final WfProjectMemberRepository projectMemberRepository;
+    private final WfProjectTaskRepository projectTaskRepository;
+    private final WfDailyWorkReportRepository reportRepository;
+    private final WorkforceAttendanceService attendanceService;
+    private final WorkforceProjectService projectService;
+    private final AuditService auditService;
+
+    public FormulaPreviewResponse previewFormula(FormulaPreviewRequest req) {
+        try {
+            Map<String, BigDecimal> vars = new HashMap<>();
+            if (req.getSampleVariables() != null) vars.putAll(req.getSampleVariables());
+            RoundingRule rule = req.getRoundingRule() != null ? req.getRoundingRule() : RoundingRule.ROUND_HALF_UP_2;
+            BigDecimal result = SalaryFormulaEngine.evaluate(req.getFormulaExpression(), vars, rule);
+            return FormulaPreviewResponse.builder().valid(true).result(result).message("Formula is valid").build();
+        } catch (Exception ex) {
+            return FormulaPreviewResponse.builder().valid(false).message(ex.getMessage()).build();
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public List<SalaryStructureDto> listStructures() {
+        return structureRepository.findAllByCompanyIdOrderByCreatedAtDesc(TenantContext.requireCompanyId()).stream()
+                .map(this::toStructureDto).toList();
+    }
+
+    @Transactional
+    public SalaryStructureDto createStructure(SaveSalaryStructureRequest req, UserPrincipal actor) {
+        SalaryFormulaEngine.validate(req.getFormulaExpression());
+        UUID companyId = TenantContext.requireCompanyId();
+        Company company = companyRepository.findById(companyId).orElseThrow(() -> ApiException.notFound("Company not found"));
+        User user = userRepository.findById(actor.getId()).orElse(null);
+
+        WfSalaryStructure saved = structureRepository.save(WfSalaryStructure.builder()
+                .company(company)
+                .name(req.getName().trim())
+                .description(req.getDescription())
+                .compensationModel(req.getCompensationModel())
+                .formulaExpression(req.getFormulaExpression().trim())
+                .roundingRule(req.getRoundingRule() != null ? req.getRoundingRule() : RoundingRule.ROUND_HALF_UP_2)
+                .currentVersion(1)
+                .active(req.getActive() == null || req.getActive())
+                .createdBy(user)
+                .build());
+
+        versionRepository.save(WfSalaryStructureVersion.builder()
+                .company(company).structure(saved).versionNumber(1)
+                .formulaExpression(saved.getFormulaExpression()).notes(req.getNotes()).createdBy(user).build());
+
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "WF_SALARY_STRUCTURE_CREATED", "WF_SALARY_STRUCTURE", saved.getId().toString(),
+                saved.getName() + " v1", null);
+        return toStructureDto(saved);
+    }
+
+    @Transactional
+    public SalaryStructureDto updateStructure(UUID structureId, SaveSalaryStructureRequest req, UserPrincipal actor) {
+        SalaryFormulaEngine.validate(req.getFormulaExpression());
+        UUID companyId = TenantContext.requireCompanyId();
+        WfSalaryStructure s = structureRepository.findByIdAndCompanyId(structureId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Salary structure not found"));
+        int nextVer = s.getCurrentVersion() + 1;
+        s.setName(req.getName().trim());
+        s.setDescription(req.getDescription());
+        s.setCompensationModel(req.getCompensationModel());
+        s.setFormulaExpression(req.getFormulaExpression().trim());
+        if (req.getRoundingRule() != null) s.setRoundingRule(req.getRoundingRule());
+        if (req.getActive() != null) s.setActive(req.getActive());
+        s.setCurrentVersion(nextVer);
+        WfSalaryStructure saved = structureRepository.save(s);
+
+        User user = userRepository.findById(actor.getId()).orElse(null);
+        versionRepository.save(WfSalaryStructureVersion.builder()
+                .company(saved.getCompany()).structure(saved).versionNumber(nextVer)
+                .formulaExpression(saved.getFormulaExpression()).notes(req.getNotes()).createdBy(user).build());
+
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "WF_SALARY_STRUCTURE_UPDATED", "WF_SALARY_STRUCTURE", saved.getId().toString(),
+                saved.getName() + " v" + nextVer, null);
+        return toStructureDto(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public List<CompensationDto> listCompensations() {
+        return compensationRepository.findAllByCompanyIdAndActiveTrueOrderByEffectiveFromDesc(TenantContext.requireCompanyId())
+                .stream().map(this::toCompDto).toList();
+    }
+
+    @Transactional
+    public CompensationDto saveCompensation(SaveCompensationRequest req, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        CompanyMembership member = membershipRepository.findByIdAndCompanyId(req.getMembershipId(), companyId)
+                .orElseThrow(() -> ApiException.notFound("Employee not found"));
+        WfSalaryStructure structure = req.getSalaryStructureId() != null
+                ? structureRepository.findByIdAndCompanyId(req.getSalaryStructureId(), companyId).orElse(null) : null;
+
+        // Deactivate previous active compensation
+        compensationRepository.findAllByCompanyIdAndMembershipIdOrderByEffectiveFromDesc(companyId, member.getId())
+                .stream().filter(WfEmployeeCompensation::isActive).forEach(old -> {
+                    old.setActive(false);
+                    compensationRepository.save(old);
+                });
+
+        WfEmployeeCompensation saved = compensationRepository.save(WfEmployeeCompensation.builder()
+                .company(member.getCompany())
+                .membership(member)
+                .salaryStructure(structure)
+                .compensationModel(req.getCompensationModel())
+                .monthlySalary(nz(req.getMonthlySalary()))
+                .dailyRate(nz(req.getDailyRate()))
+                .hourlyRate(nz(req.getHourlyRate()))
+                .defaultIncentives(nz(req.getDefaultIncentives()))
+                .defaultBonus(nz(req.getDefaultBonus()))
+                .defaultDeductions(nz(req.getDefaultDeductions()))
+                .payrollFrequency(req.getPayrollFrequency() != null ? req.getPayrollFrequency() : "MONTHLY")
+                .effectiveFrom(req.getEffectiveFrom())
+                .effectiveTo(req.getEffectiveTo())
+                .active(true)
+                .createdBy(userRepository.findById(actor.getId()).orElse(null))
+                .build());
+
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "WF_COMPENSATION_ASSIGNED", "WF_EMPLOYEE_COMPENSATION", saved.getId().toString(),
+                "Model=" + saved.getCompensationModel() + " for " + member.getUser().getEmail(), null);
+        return toCompDto(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public List<PayrollPeriodDto> listPeriods() {
+        return periodRepository.findAllByCompanyIdOrderByStartDateDesc(TenantContext.requireCompanyId()).stream()
+                .map(this::toPeriodDto).toList();
+    }
+
+    @Transactional
+    public PayrollPeriodDto createPeriod(CreatePayrollPeriodRequest req, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        Company company = companyRepository.findById(companyId).orElseThrow(() -> ApiException.notFound("Company not found"));
+        if (periodRepository.findByCompanyIdAndStartDateAndEndDate(companyId, req.getStartDate(), req.getEndDate()).isPresent()) {
+            throw ApiException.badRequest("Payroll period for these dates already exists");
+        }
+        int scheduled = req.getScheduledWorkingDays() != null ? req.getScheduledWorkingDays()
+                : (int) req.getStartDate().datesUntil(req.getEndDate().plusDays(1))
+                    .filter(d -> d.getDayOfWeek().getValue() <= 5).count();
+        WfPayrollPeriod saved = periodRepository.save(WfPayrollPeriod.builder()
+                .company(company)
+                .name(req.getName().trim())
+                .startDate(req.getStartDate())
+                .endDate(req.getEndDate())
+                .scheduledWorkingDays(Math.max(1, scheduled))
+                .status(PayrollPeriodStatus.DRAFT)
+                .createdBy(userRepository.findById(actor.getId()).orElse(null))
+                .build());
+        return toPeriodDto(saved);
+    }
+
+    @Transactional
+    public List<PayrollRecordDto> processPeriod(UUID periodId, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        WfPayrollPeriod period = periodRepository.findByIdAndCompanyId(periodId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Payroll period not found"));
+        if (period.getStatus() == PayrollPeriodStatus.FINALIZED) {
+            throw ApiException.badRequest("Finalized payroll period is locked and cannot be recalculated");
+        }
+
+        List<WfEmployeeCompensation> comps = compensationRepository.findAllByCompanyIdAndActiveTrueOrderByEffectiveFromDesc(companyId);
+        Map<UUID, WfEmployeeCompensation> byMember = new LinkedHashMap<>();
+        for (WfEmployeeCompensation c : comps) {
+            byMember.putIfAbsent(c.getMembership().getId(), c);
+        }
+
+        List<PayrollRecordDto> results = new ArrayList<>();
+        for (WfEmployeeCompensation comp : byMember.values()) {
+            CompanyMembership m = comp.getMembership();
+            WfPayrollRecord existing = recordRepository.findByPeriodIdAndMembershipId(periodId, m.getId()).orElse(null);
+            if (existing != null && existing.getStatus() == PayrollRecordStatus.FINALIZED) {
+                results.add(toRecordDto(existing));
+                continue;
+            }
+
+            AttendanceSummaryDto att = attendanceService.summarize(period.getStartDate(), period.getEndDate(), m.getId());
+            BigDecimal scheduledDays = BigDecimal.valueOf(period.getScheduledWorkingDays());
+            BigDecimal payableDays = att.getTotalPayableDays();
+            BigDecimal approvedHours = att.getTotalApprovedHours();
+
+            // Eligible approved project milestones for this employee
+            BigDecimal projectEarnings = milestoneRepository
+                    .findAllByCompanyIdAndMembershipIdAndStatus(companyId, m.getId(), MilestoneStatus.APPROVED).stream()
+                    .filter(ms -> ms.getPayrollRecordId() == null)
+                    .map(WfProjectMilestone::getAmount)
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+            BigDecimal basicSalary = switch (comp.getCompensationModel()) {
+                case MONTHLY_FIXED -> scheduledDays.compareTo(BigDecimal.ZERO) > 0
+                        ? comp.getMonthlySalary().multiply(payableDays).divide(scheduledDays, 2, RoundingMode.HALF_UP)
+                        : BigDecimal.ZERO;
+                case DAILY_WAGE -> comp.getDailyRate().multiply(payableDays).setScale(2, RoundingMode.HALF_UP);
+                case HOURLY -> comp.getHourlyRate().multiply(approvedHours).setScale(2, RoundingMode.HALF_UP);
+                case PROJECT_BASED -> projectEarnings;
+            };
+
+            BigDecimal effectiveProjectEarnings = comp.getCompensationModel() == CompensationModel.PROJECT_BASED
+                    ? BigDecimal.ZERO : projectEarnings;
+
+            BigDecimal incentives = comp.getDefaultIncentives();
+            BigDecimal bonus = comp.getDefaultBonus();
+            BigDecimal deductions = comp.getDefaultDeductions();
+            BigDecimal leaveDeductions = BigDecimal.ZERO;
+
+            Map<String, BigDecimal> vars = new HashMap<>();
+            vars.put("BASIC_SALARY", basicSalary);
+            vars.put("MONTHLY_SALARY", comp.getMonthlySalary());
+            vars.put("DAILY_RATE", comp.getDailyRate());
+            vars.put("HOURLY_RATE", comp.getHourlyRate());
+            vars.put("TOTAL_SCHEDULED_DAYS", scheduledDays);
+            vars.put("APPROVED_PRESENT_DAYS", BigDecimal.valueOf(att.getPresentDays()));
+            vars.put("APPROVED_HALF_DAYS", BigDecimal.valueOf(att.getHalfDays()));
+            vars.put("PAYABLE_DAYS", payableDays);
+            vars.put("APPROVED_HOURS", approvedHours);
+            vars.put("APPROVED_PROJECT_EARNINGS", projectEarnings);
+            vars.put("INCENTIVES", incentives);
+            vars.put("BONUS", bonus);
+            vars.put("DEDUCTIONS", deductions);
+            vars.put("LEAVE_DEDUCTIONS", leaveDeductions);
+
+            String formula = comp.getSalaryStructure() != null
+                    ? comp.getSalaryStructure().getFormulaExpression()
+                    : "BASIC_SALARY + INCENTIVES + BONUS - DEDUCTIONS - LEAVE_DEDUCTIONS";
+            RoundingRule rule = comp.getSalaryStructure() != null
+                    ? comp.getSalaryStructure().getRoundingRule()
+                    : RoundingRule.ROUND_HALF_UP_2;
+
+            BigDecimal net = SalaryFormulaEngine.evaluate(formula, vars, rule);
+            if (effectiveProjectEarnings.compareTo(BigDecimal.ZERO) > 0 && !formula.toUpperCase(Locale.ROOT).contains("APPROVED_PROJECT_EARNINGS")) {
+                net = net.add(effectiveProjectEarnings);
+            }
+
+            WfPayrollRecord rec = existing != null ? existing : WfPayrollRecord.builder()
+                    .company(period.getCompany()).period(period).membership(m).build();
+            rec.setCompensationModel(comp.getCompensationModel());
+            rec.setStatus(PayrollRecordStatus.PENDING_REVIEW);
+            rec.setScheduledDays(scheduledDays);
+            rec.setApprovedPresentDays(BigDecimal.valueOf(att.getPresentDays()));
+            rec.setApprovedHalfDays(BigDecimal.valueOf(att.getHalfDays()));
+            rec.setPayableDays(payableDays);
+            rec.setApprovedHours(approvedHours);
+            rec.setBasicSalary(basicSalary);
+            rec.setProjectEarnings(projectEarnings);
+            rec.setIncentives(incentives);
+            rec.setBonus(bonus);
+            rec.setDeductions(deductions);
+            rec.setLeaveDeductions(leaveDeductions);
+            rec.setNetSalary(net.add(rec.getAdjustmentsTotal()));
+            rec.setFormulaSnapshot(formula);
+            rec.setInputsSnapshotJson(vars.toString());
+            rec.setSalaryStructureId(comp.getSalaryStructure() != null ? comp.getSalaryStructure().getId() : null);
+            rec.setSalaryStructureVersion(comp.getSalaryStructure() != null ? comp.getSalaryStructure().getCurrentVersion() : null);
+            results.add(toRecordDto(recordRepository.save(rec)));
+        }
+
+        period.setStatus(PayrollPeriodStatus.PROCESSING);
+        periodRepository.save(period);
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "WF_PAYROLL_PROCESSED", "WF_PAYROLL_PERIOD", periodId.toString(),
+                "Processed " + results.size() + " employee payroll records", null);
+        return results;
+    }
+
+    @Transactional(readOnly = true)
+    public List<PayrollRecordDto> listPeriodRecords(UUID periodId) {
+        return recordRepository.findAllByPeriodIdOrderByCreatedAtAsc(periodId).stream()
+                .map(this::toRecordDto).toList();
+    }
+
+    @Transactional
+    public PayrollRecordDto finalizeRecord(UUID recordId, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        WfPayrollRecord rec = recordRepository.findByIdAndCompanyId(recordId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Payroll record not found"));
+        if (rec.getStatus() == PayrollRecordStatus.FINALIZED) {
+            return toRecordDto(rec);
+        }
+        User user = userRepository.findById(actor.getId()).orElse(null);
+        rec.setStatus(PayrollRecordStatus.FINALIZED);
+        rec.setApprovedBy(user);
+        rec.setApprovedAt(Instant.now());
+        rec.setFinalizedBy(user);
+        rec.setFinalizedAt(Instant.now());
+        WfPayrollRecord saved = recordRepository.save(rec);
+
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "WF_PAYROLL_FINALIZED", "WF_PAYROLL_RECORD", saved.getId().toString(),
+                "Finalized netSalary=" + saved.getNetSalary(), null);
+        return toRecordDto(saved);
+    }
+
+    @Transactional
+    public PayrollRecordDto finalizePeriod(UUID periodId, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        WfPayrollPeriod period = periodRepository.findByIdAndCompanyId(periodId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Payroll period not found"));
+        List<WfPayrollRecord> records = recordRepository.findAllByPeriodIdOrderByCreatedAtAsc(periodId);
+        PayrollRecordDto last = null;
+        for (WfPayrollRecord r : records) {
+            last = finalizeRecord(r.getId(), actor);
+        }
+        period.setStatus(PayrollPeriodStatus.FINALIZED);
+        period.setFinalizedBy(userRepository.findById(actor.getId()).orElse(null));
+        period.setFinalizedAt(Instant.now());
+        periodRepository.save(period);
+        return last;
+    }
+
+    @Transactional
+    public PayrollRecordDto addAdjustment(UUID recordId, AddAdjustmentRequest req, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        WfPayrollRecord rec = recordRepository.findByIdAndCompanyId(recordId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Payroll record not found"));
+        User user = userRepository.findById(actor.getId()).orElse(null);
+        adjustmentRepository.save(WfPayrollAdjustment.builder()
+                .company(rec.getCompany())
+                .payrollRecord(rec)
+                .adjustmentType(req.getAdjustmentType())
+                .amount(req.getAmount())
+                .reason(req.getReason().trim())
+                .createdBy(user)
+                .build());
+        BigDecimal delta = req.getAdjustmentType() == AdjustmentType.DEDUCTION ? req.getAmount().negate() : req.getAmount();
+        rec.setAdjustmentsTotal(rec.getAdjustmentsTotal().add(delta));
+        rec.setNetSalary(rec.getNetSalary().add(delta));
+        WfPayrollRecord saved = recordRepository.save(rec);
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "WF_PAYROLL_ADJUSTMENT", "WF_PAYROLL_RECORD", saved.getId().toString(),
+                req.getAdjustmentType() + " " + req.getAmount() + " — " + req.getReason(), null);
+        return toRecordDto(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public List<PayrollRecordDto> listMyPayroll(UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        CompanyMembership me = projectService.requireMembership(companyId, actor.getId());
+        return recordRepository.findAllByCompanyIdAndMembershipIdOrderByCreatedAtDesc(companyId, me.getId()).stream()
+                .map(this::toRecordDto).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public byte[] generatePayslipText(UUID recordId, UserPrincipal actor, boolean canViewAll) {
+        UUID companyId = TenantContext.requireCompanyId();
+        WfPayrollRecord rec = recordRepository.findByIdAndCompanyId(recordId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Payroll record not found"));
+        if (!canViewAll && !rec.getMembership().getUser().getId().equals(actor.getId())) {
+            throw ApiException.forbidden("You can only download your own payslip");
+        }
+        String content = String.format(
+                "NEXORA PAYSLIP\n" +
+                "========================================\n" +
+                "Period: %s (%s to %s)\n" +
+                "Employee: %s (%s)\n" +
+                "Status: %s\n" +
+                "Compensation Model: %s\n" +
+                "----------------------------------------\n" +
+                "Scheduled Days: %s | Payable Days: %s | Approved Hours: %s\n" +
+                "Basic / Base Earnings: %s\n" +
+                "Project Earnings: %s\n" +
+                "Incentives: %s\n" +
+                "Bonus: %s\n" +
+                "Deductions: -%s\n" +
+                "Adjustments Total: %s\n" +
+                "----------------------------------------\n" +
+                "NET SALARY: %s\n" +
+                "Formula: %s\n",
+                rec.getPeriod().getName(), rec.getPeriod().getStartDate(), rec.getPeriod().getEndDate(),
+                rec.getMembership().getUser().getFullName(),
+                rec.getMembership().getEmployeeId() != null ? rec.getMembership().getEmployeeId() : "N/A",
+                rec.getStatus(), rec.getCompensationModel(),
+                rec.getScheduledDays(), rec.getPayableDays(), rec.getApprovedHours(),
+                rec.getBasicSalary(), rec.getProjectEarnings(), rec.getIncentives(),
+                rec.getBonus(), rec.getDeductions(), rec.getAdjustmentsTotal(),
+                rec.getNetSalary(), rec.getFormulaSnapshot()
+        );
+        return content.getBytes(StandardCharsets.UTF_8);
+    }
+
+    @Transactional(readOnly = true)
+    public EmployeeSelfDashboardDto getMyDashboard(UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        CompanyMembership me = projectService.requireMembership(companyId, actor.getId());
+        LocalDate today = LocalDate.now();
+        LocalDate monthStart = today.withDayOfMonth(1);
+
+        int projCount = projectMemberRepository.findAllByCompanyIdAndMembershipIdAndActiveTrue(companyId, me.getId()).size();
+        int activeTasks = (int) projectTaskRepository.findAllByCompanyIdAndAssigneeIdOrderByDueDateAsc(companyId, me.getId()).stream()
+                .filter(t -> t.getStatus() != ProjectTaskStatus.COMPLETED && t.getStatus() != ProjectTaskStatus.APPROVED).count();
+
+        Optional<WfDailyWorkReport> todayRep = reportRepository.findByCompanyIdAndMembershipIdAndWorkDate(companyId, me.getId(), today);
+        int pendingApprovals = (int) reportRepository.findAllByCompanyIdAndMembershipIdOrderByWorkDateDesc(companyId, me.getId()).stream()
+                .filter(r -> r.getStatus() == WorkReportStatus.SUBMITTED).count();
+
+        AttendanceSummaryDto monthly = attendanceService.summarize(monthStart, today, me.getId());
+        List<PayrollRecordDto> myPayroll = listMyPayroll(actor);
+        PayrollRecordDto latest = myPayroll.isEmpty() ? null : myPayroll.get(0);
+
+        WfEmployeeCompensation comp = compensationRepository
+                .findFirstByCompanyIdAndMembershipIdAndActiveTrueOrderByEffectiveFromDesc(companyId, me.getId()).orElse(null);
+        BigDecimal est = latest != null ? latest.getNetSalary() : BigDecimal.ZERO;
+        if (latest == null && comp != null) {
+            est = switch (comp.getCompensationModel()) {
+                case MONTHLY_FIXED -> comp.getMonthlySalary();
+                case DAILY_WAGE -> comp.getDailyRate().multiply(monthly.getTotalPayableDays());
+                case HOURLY -> comp.getHourlyRate().multiply(monthly.getTotalApprovedHours());
+                case PROJECT_BASED -> BigDecimal.ZERO;
+            };
+        }
+
+        return EmployeeSelfDashboardDto.builder()
+                .employee(projectService.toEmployeeOption(me))
+                .assignedProjectCount(projCount)
+                .activeTaskCount(activeTasks)
+                .todayReportStatus(todayRep.map(WfDailyWorkReport::getStatus).orElse(WorkReportStatus.DRAFT))
+                .todaySubmittedMinutes(todayRep.map(WfDailyWorkReport::getTotalMinutes).orElse(0))
+                .pendingApprovalCount(pendingApprovals)
+                .monthlyAttendance(monthly)
+                .latestPayroll(latest)
+                .estimatedCurrentEarnings(est)
+                .compensationModel(comp != null ? comp.getCompensationModel() : null)
+                .build();
+    }
+
+    private BigDecimal nz(BigDecimal v) { return v != null ? v : BigDecimal.ZERO; }
+
+    private SalaryStructureDto toStructureDto(WfSalaryStructure s) {
+        return SalaryStructureDto.builder()
+                .id(s.getId()).name(s.getName()).description(s.getDescription())
+                .compensationModel(s.getCompensationModel()).formulaExpression(s.getFormulaExpression())
+                .roundingRule(s.getRoundingRule()).currentVersion(s.getCurrentVersion())
+                .active(s.isActive()).updatedAt(s.getUpdatedAt()).build();
+    }
+
+    private CompensationDto toCompDto(WfEmployeeCompensation c) {
+        return CompensationDto.builder()
+                .id(c.getId()).membershipId(c.getMembership().getId())
+                .employeeName(c.getMembership().getUser().getFullName())
+                .employeeId(c.getMembership().getEmployeeId())
+                .salaryStructureId(c.getSalaryStructure() != null ? c.getSalaryStructure().getId() : null)
+                .salaryStructureName(c.getSalaryStructure() != null ? c.getSalaryStructure().getName() : null)
+                .compensationModel(c.getCompensationModel())
+                .monthlySalary(c.getMonthlySalary()).dailyRate(c.getDailyRate()).hourlyRate(c.getHourlyRate())
+                .defaultIncentives(c.getDefaultIncentives()).defaultBonus(c.getDefaultBonus())
+                .defaultDeductions(c.getDefaultDeductions()).payrollFrequency(c.getPayrollFrequency())
+                .effectiveFrom(c.getEffectiveFrom()).effectiveTo(c.getEffectiveTo()).active(c.isActive()).build();
+    }
+
+    private PayrollPeriodDto toPeriodDto(WfPayrollPeriod p) {
+        List<WfPayrollRecord> recs = recordRepository.findAllByPeriodIdOrderByCreatedAtAsc(p.getId());
+        BigDecimal total = recs.stream().map(WfPayrollRecord::getNetSalary).reduce(BigDecimal.ZERO, BigDecimal::add);
+        return PayrollPeriodDto.builder()
+                .id(p.getId()).name(p.getName()).startDate(p.getStartDate()).endDate(p.getEndDate())
+                .scheduledWorkingDays(p.getScheduledWorkingDays()).status(p.getStatus())
+                .employeeCount(recs.size()).totalNetSalary(total).finalizedAt(p.getFinalizedAt()).build();
+    }
+
+    private PayrollRecordDto toRecordDto(WfPayrollRecord r) {
+        List<PayrollAdjustmentDto> adjs = adjustmentRepository.findAllByPayrollRecordIdOrderByCreatedAtDesc(r.getId()).stream()
+                .map(a -> PayrollAdjustmentDto.builder().id(a.getId()).adjustmentType(a.getAdjustmentType())
+                        .amount(a.getAmount()).reason(a.getReason())
+                        .createdByName(a.getCreatedBy() != null ? a.getCreatedBy().getFullName() : null)
+                        .createdAt(a.getCreatedAt()).build())
+                .toList();
+        return PayrollRecordDto.builder()
+                .id(r.getId()).periodId(r.getPeriod().getId()).periodName(r.getPeriod().getName())
+                .periodStart(r.getPeriod().getStartDate()).periodEnd(r.getPeriod().getEndDate())
+                .membershipId(r.getMembership().getId()).employeeName(r.getMembership().getUser().getFullName())
+                .employeeId(r.getMembership().getEmployeeId())
+                .departmentName(r.getMembership().getDepartment() != null ? r.getMembership().getDepartment().getName() : null)
+                .compensationModel(r.getCompensationModel()).status(r.getStatus())
+                .scheduledDays(r.getScheduledDays()).approvedPresentDays(r.getApprovedPresentDays())
+                .approvedHalfDays(r.getApprovedHalfDays()).payableDays(r.getPayableDays())
+                .approvedHours(r.getApprovedHours()).basicSalary(r.getBasicSalary())
+                .projectEarnings(r.getProjectEarnings()).incentives(r.getIncentives()).bonus(r.getBonus())
+                .deductions(r.getDeductions()).leaveDeductions(r.getLeaveDeductions())
+                .adjustmentsTotal(r.getAdjustmentsTotal()).netSalary(r.getNetSalary())
+                .formulaSnapshot(r.getFormulaSnapshot()).salaryStructureVersion(r.getSalaryStructureVersion())
+                .approvedByName(r.getApprovedBy() != null ? r.getApprovedBy().getFullName() : null)
+                .approvedAt(r.getApprovedAt()).finalizedAt(r.getFinalizedAt()).adjustments(adjs).build();
+    }
+}

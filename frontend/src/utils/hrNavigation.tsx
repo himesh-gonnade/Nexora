@@ -11,6 +11,10 @@ import {
   Settings,
   BarChart3,
   Sparkles,
+  FolderKanban,
+  ClipboardCheck,
+  CalendarCheck2,
+  Wallet,
 } from 'lucide-react';
 import type { NavItem } from '../components/AppShell';
 import type { CompanyModule } from '../types/platform';
@@ -44,9 +48,6 @@ export function buildHrNavItems(
     if (hasPerm('hiring.offers.send') || hasPerm('hiring.applications.view')) {
       hiringChildren.push({ id: 'hiring.offers', label: 'Offer Letters', icon: <FileCheck className="h-3.5 w-3.5" /> });
     }
-    if (hasPerm('hiring.conversion.view') || hasPerm('hiring.conversion.manage')) {
-      hiringChildren.push({ id: 'hiring.conversion', label: 'Employee Conversion', icon: <UserCheck className="h-3.5 w-3.5" /> });
-    }
     if (hasPerm('hiring.matching.view') || hasPerm('hiring.matching.run')) {
       hiringChildren.push({ id: 'hiring.matching', label: 'AI Candidate Matching', icon: <Sparkles className="h-3.5 w-3.5" /> });
     }
@@ -78,6 +79,9 @@ export function buildHrNavItems(
     if (hasPerm('onboarding.hires.view') || hasPerm('onboarding.tasks.view') || hasPerm('hiring.conversion.view')) {
       onboardingChildren.push({ id: 'onboarding.hires', label: 'Employees / New Hires', icon: <UserCheck className="h-3.5 w-3.5" /> });
     }
+    if (hasPerm('hiring.conversion.view') || hasPerm('hiring.conversion.manage') || hasPerm('onboarding.hires.approve')) {
+      onboardingChildren.push({ id: 'onboarding.conversion', label: 'Employee Conversion', icon: <UserCheck className="h-3.5 w-3.5" /> });
+    }
     if (hasPerm('onboarding.settings.view')) {
       onboardingChildren.push({ id: 'onboarding.settings', label: 'Onboarding Settings', icon: <Settings className="h-3.5 w-3.5" /> });
     }
@@ -92,6 +96,34 @@ export function buildHrNavItems(
         section: 'Assigned Modules',
         icon: <ClipboardList className="h-4 w-4" />,
         children: onboardingChildren,
+      });
+    }
+  }
+
+  if (enabledModules.has('WORKFORCE') || hasPerm('workforce.self.access') || hasPerm('workforce.projects.view')) {
+    const wfChildren = [];
+    if (hasPerm('workforce.self.access')) {
+      wfChildren.push({ id: 'workforce.me', label: 'My Workforce', icon: <UserCheck className="h-3.5 w-3.5" /> });
+    }
+    if (hasPerm('workforce.projects.view') || hasPerm('workforce.projects.manage')) {
+      wfChildren.push({ id: 'workforce.projects', label: 'Project & Work Assignment', icon: <FolderKanban className="h-3.5 w-3.5" /> });
+    }
+    if (hasPerm('workforce.reports.review') || hasPerm('workforce.attendance.view')) {
+      wfChildren.push({ id: 'workforce.reports', label: 'Daily Work Reporting', icon: <ClipboardCheck className="h-3.5 w-3.5" /> });
+    }
+    if (hasPerm('workforce.attendance.view') || hasPerm('workforce.attendance.manage')) {
+      wfChildren.push({ id: 'workforce.attendance', label: 'Attendance Management', icon: <CalendarCheck2 className="h-3.5 w-3.5" /> });
+    }
+    if (hasPerm('workforce.payroll.view') || hasPerm('workforce.payroll.manage')) {
+      wfChildren.push({ id: 'workforce.payroll', label: 'Payroll & Salary', icon: <Wallet className="h-3.5 w-3.5" /> });
+    }
+    if (wfChildren.length > 0) {
+      items.push({
+        id: 'mod.workforce',
+        label: 'Workforce Management',
+        section: 'Assigned Modules',
+        icon: <FolderKanban className="h-4 w-4" />,
+        children: wfChildren,
       });
     }
   }

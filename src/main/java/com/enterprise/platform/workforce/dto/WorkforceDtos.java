@@ -1,0 +1,474 @@
+package com.enterprise.platform.workforce.dto;
+
+import com.enterprise.platform.workforce.model.WorkforceEnums.*;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import lombok.*;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+public final class WorkforceDtos {
+    private WorkforceDtos() {}
+
+    // --- Employee Lookup ---
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class EmployeeOptionDto {
+        private UUID membershipId;
+        private UUID userId;
+        private String employeeId;
+        private String fullName;
+        private String email;
+        private String designation;
+        private String departmentName;
+        private String employmentStatus;
+    }
+
+    // --- Projects ---
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class SaveProjectRequest {
+        @NotBlank private String name;
+        private String description;
+        private String objectives;
+        private LocalDate startDate;
+        private LocalDate deadline;
+        private WorkPriority priority;
+        private ProjectStatus status;
+        private UUID managerUserId;
+        private BigDecimal budgetAmount;
+        private Boolean archived;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class ProjectMemberDto {
+        private UUID id;
+        private UUID membershipId;
+        private UUID userId;
+        private String employeeId;
+        private String fullName;
+        private String designation;
+        private String roleOnProject;
+        private boolean active;
+        private Instant assignedAt;
+    }
+
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class AssignMemberRequest {
+        @NotNull private UUID membershipId;
+        private String roleOnProject;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class ProjectTaskDto {
+        private UUID id;
+        private UUID projectId;
+        private String projectName;
+        private UUID parentTaskId;
+        private String title;
+        private String description;
+        private UUID assigneeMembershipId;
+        private String assigneeName;
+        private LocalDate dueDate;
+        private BigDecimal estimatedHours;
+        private WorkPriority priority;
+        private ProjectTaskStatus status;
+        private int progressPercent;
+        private String feedback;
+        private Instant createdAt;
+    }
+
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class SaveProjectTaskRequest {
+        private UUID parentTaskId;
+        @NotBlank private String title;
+        private String description;
+        private UUID assigneeMembershipId;
+        private LocalDate dueDate;
+        private BigDecimal estimatedHours;
+        private WorkPriority priority;
+        private ProjectTaskStatus status;
+        private Integer progressPercent;
+        private String feedback;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class MilestoneDto {
+        private UUID id;
+        private UUID projectId;
+        private String projectName;
+        private UUID membershipId;
+        private String employeeName;
+        private String title;
+        private String description;
+        private BigDecimal amount;
+        private LocalDate dueDate;
+        private MilestoneStatus status;
+        private String deliverableNotes;
+        private String approvedByName;
+        private Instant approvedAt;
+    }
+
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class SaveMilestoneRequest {
+        private UUID membershipId;
+        @NotBlank private String title;
+        private String description;
+        @NotNull private BigDecimal amount;
+        private LocalDate dueDate;
+        private MilestoneStatus status;
+        private String deliverableNotes;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class ProjectDto {
+        private UUID id;
+        private String name;
+        private String description;
+        private String objectives;
+        private LocalDate startDate;
+        private LocalDate deadline;
+        private WorkPriority priority;
+        private ProjectStatus status;
+        private UUID managerUserId;
+        private String managerName;
+        private BigDecimal budgetAmount;
+        private boolean archived;
+        private int memberCount;
+        private int taskCount;
+        private int completedTaskCount;
+        private int progressPercent;
+        private List<ProjectMemberDto> members;
+        private List<ProjectTaskDto> tasks;
+        private List<MilestoneDto> milestones;
+        private Instant createdAt;
+    }
+
+    // --- Daily Work Reports ---
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class WorkReportEntryInput {
+        private UUID projectId;
+        private UUID taskId;
+        private ActivityType activityType;
+        @NotBlank private String description;
+        @Min(1) private int durationMinutes;
+        private Integer progressPercent;
+        private String deliverableNotes;
+        private String attachmentUrl;
+        private String remarks;
+    }
+
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class SaveWorkReportRequest {
+        @NotNull private LocalDate workDate;
+        private boolean submit;
+        @NotNull private List<WorkReportEntryInput> entries;
+    }
+
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class ReviewEntryRequest {
+        @NotNull private WorkEntryStatus status;
+        private String feedback;
+    }
+
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class AmendReportRequest {
+        @NotNull @Min(0) private Integer newApprovedMinutes;
+        @NotBlank private String reason;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class WorkReportEntryDto {
+        private UUID id;
+        private UUID projectId;
+        private String projectName;
+        private UUID taskId;
+        private String taskTitle;
+        private ActivityType activityType;
+        private String description;
+        private int durationMinutes;
+        private Integer progressPercent;
+        private String deliverableNotes;
+        private String attachmentUrl;
+        private String remarks;
+        private UUID approverUserId;
+        private String approverName;
+        private WorkEntryStatus status;
+        private String feedback;
+        private String reviewedByName;
+        private Instant reviewedAt;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class WorkReportDto {
+        private UUID id;
+        private UUID membershipId;
+        private String employeeName;
+        private String employeeId;
+        private LocalDate workDate;
+        private WorkReportStatus status;
+        private int totalMinutes;
+        private int approvedMinutes;
+        private Instant submittedAt;
+        private String reviewedByName;
+        private Instant reviewedAt;
+        private String managerFeedback;
+        private int amendmentCount;
+        private List<WorkReportEntryDto> entries;
+    }
+
+    // --- Attendance ---
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class AttendancePolicyDto {
+        private UUID id;
+        private BigDecimal fullDayHours;
+        private BigDecimal halfDayHours;
+        private BigDecimal dailyWorkingHours;
+        private String weeklyOffDays;
+        private boolean minReportRequired;
+        private int reviewDeadlineDays;
+        private UUID defaultInternalApproverId;
+        private String defaultInternalApproverName;
+        private String timezone;
+    }
+
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class SaveHolidayRequest {
+        @NotNull private LocalDate holidayDate;
+        @NotBlank private String name;
+        private boolean optional;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class HolidayDto {
+        private UUID id;
+        private LocalDate holidayDate;
+        private String name;
+        private boolean optional;
+    }
+
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class SaveLeaveRequest {
+        @NotNull private UUID membershipId;
+        @NotNull private LocalDate startDate;
+        @NotNull private LocalDate endDate;
+        private String leaveType;
+        private LeaveStatus status;
+        private String reason;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class LeaveDto {
+        private UUID id;
+        private UUID membershipId;
+        private String employeeName;
+        private LocalDate startDate;
+        private LocalDate endDate;
+        private String leaveType;
+        private LeaveStatus status;
+        private String reason;
+    }
+
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class CorrectAttendanceRequest {
+        @NotNull private AttendanceStatus status;
+        @NotNull @Min(0) private Integer approvedMinutes;
+        @NotBlank private String reason;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class AttendanceRecordDto {
+        private UUID id;
+        private UUID membershipId;
+        private String employeeName;
+        private String employeeId;
+        private LocalDate attendanceDate;
+        private AttendanceStatus status;
+        private int approvedMinutes;
+        private BigDecimal payableDayFraction;
+        private AttendanceSource source;
+        private boolean manualOverride;
+        private String correctionReason;
+        private String correctedByName;
+        private Instant correctedAt;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class AttendanceSummaryDto {
+        private long presentDays;
+        private long halfDays;
+        private long absentDays;
+        private long leaveDays;
+        private long holidayDays;
+        private long pendingVerificationDays;
+        private long belowThresholdDays;
+        private BigDecimal totalApprovedHours;
+        private BigDecimal totalPayableDays;
+    }
+
+    // --- Payroll & Formula Builder ---
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class FormulaPreviewRequest {
+        @NotBlank private String formulaExpression;
+        private RoundingRule roundingRule;
+        private Map<String, BigDecimal> sampleVariables;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class FormulaPreviewResponse {
+        private boolean valid;
+        private BigDecimal result;
+        private String message;
+    }
+
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class SaveSalaryStructureRequest {
+        @NotBlank private String name;
+        private String description;
+        @NotNull private CompensationModel compensationModel;
+        @NotBlank private String formulaExpression;
+        private RoundingRule roundingRule;
+        private Boolean active;
+        private String notes;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class SalaryStructureDto {
+        private UUID id;
+        private String name;
+        private String description;
+        private CompensationModel compensationModel;
+        private String formulaExpression;
+        private RoundingRule roundingRule;
+        private int currentVersion;
+        private boolean active;
+        private Instant updatedAt;
+    }
+
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class SaveCompensationRequest {
+        @NotNull private UUID membershipId;
+        private UUID salaryStructureId;
+        @NotNull private CompensationModel compensationModel;
+        private BigDecimal monthlySalary;
+        private BigDecimal dailyRate;
+        private BigDecimal hourlyRate;
+        private BigDecimal defaultIncentives;
+        private BigDecimal defaultBonus;
+        private BigDecimal defaultDeductions;
+        private String payrollFrequency;
+        @NotNull private LocalDate effectiveFrom;
+        private LocalDate effectiveTo;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class CompensationDto {
+        private UUID id;
+        private UUID membershipId;
+        private String employeeName;
+        private String employeeId;
+        private UUID salaryStructureId;
+        private String salaryStructureName;
+        private CompensationModel compensationModel;
+        private BigDecimal monthlySalary;
+        private BigDecimal dailyRate;
+        private BigDecimal hourlyRate;
+        private BigDecimal defaultIncentives;
+        private BigDecimal defaultBonus;
+        private BigDecimal defaultDeductions;
+        private String payrollFrequency;
+        private LocalDate effectiveFrom;
+        private LocalDate effectiveTo;
+        private boolean active;
+    }
+
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class CreatePayrollPeriodRequest {
+        @NotBlank private String name;
+        @NotNull private LocalDate startDate;
+        @NotNull private LocalDate endDate;
+        @Min(1) private Integer scheduledWorkingDays;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class PayrollPeriodDto {
+        private UUID id;
+        private String name;
+        private LocalDate startDate;
+        private LocalDate endDate;
+        private int scheduledWorkingDays;
+        private PayrollPeriodStatus status;
+        private int employeeCount;
+        private BigDecimal totalNetSalary;
+        private Instant finalizedAt;
+    }
+
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class AddAdjustmentRequest {
+        @NotNull private AdjustmentType adjustmentType;
+        @NotNull private BigDecimal amount;
+        @NotBlank private String reason;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class PayrollAdjustmentDto {
+        private UUID id;
+        private AdjustmentType adjustmentType;
+        private BigDecimal amount;
+        private String reason;
+        private String createdByName;
+        private Instant createdAt;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class PayrollRecordDto {
+        private UUID id;
+        private UUID periodId;
+        private String periodName;
+        private LocalDate periodStart;
+        private LocalDate periodEnd;
+        private UUID membershipId;
+        private String employeeName;
+        private String employeeId;
+        private String departmentName;
+        private CompensationModel compensationModel;
+        private PayrollRecordStatus status;
+        private BigDecimal scheduledDays;
+        private BigDecimal approvedPresentDays;
+        private BigDecimal approvedHalfDays;
+        private BigDecimal payableDays;
+        private BigDecimal approvedHours;
+        private BigDecimal basicSalary;
+        private BigDecimal projectEarnings;
+        private BigDecimal incentives;
+        private BigDecimal bonus;
+        private BigDecimal deductions;
+        private BigDecimal leaveDeductions;
+        private BigDecimal adjustmentsTotal;
+        private BigDecimal netSalary;
+        private String formulaSnapshot;
+        private Integer salaryStructureVersion;
+        private String approvedByName;
+        private Instant approvedAt;
+        private Instant finalizedAt;
+        private List<PayrollAdjustmentDto> adjustments;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class EmployeeSelfDashboardDto {
+        private EmployeeOptionDto employee;
+        private int assignedProjectCount;
+        private int activeTaskCount;
+        private WorkReportStatus todayReportStatus;
+        private int todaySubmittedMinutes;
+        private int pendingApprovalCount;
+        private AttendanceSummaryDto monthlyAttendance;
+        private PayrollRecordDto latestPayroll;
+        private BigDecimal estimatedCurrentEarnings;
+        private CompensationModel compensationModel;
+    }
+}

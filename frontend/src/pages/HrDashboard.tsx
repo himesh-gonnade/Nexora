@@ -15,6 +15,11 @@ import { EmployeeConversionPanel } from '../components/EmployeeConversionPanel';
 import { ManagerTeamPanel } from '../components/ManagerTeamPanel';
 import { CandidateOnboardingPanel } from '../components/onboarding/CandidateOnboardingPanel';
 import { OnboardingModuleWorkspace } from '../components/onboarding/OnboardingModuleWorkspace';
+import { WorkforceProjectsPanel } from '../components/workforce/WorkforceProjectsPanel';
+import { WorkforceReportsPanel } from '../components/workforce/WorkforceReportsPanel';
+import { WorkforceAttendancePanel } from '../components/workforce/WorkforceAttendancePanel';
+import { WorkforcePayrollPanel } from '../components/workforce/WorkforcePayrollPanel';
+import { WorkforceSelfServicePanel } from '../components/workforce/WorkforceSelfServicePanel';
 import { platformApi } from '../api/platformApi';
 import { useAuth } from '../context/AuthContext';
 import { buildHrNavItems } from '../utils/hrNavigation';
@@ -290,8 +295,8 @@ export const HrDashboard: React.FC = () => {
         />
       )}
 
-      {/* 2. Hiring & Recruitment -> Employee Conversion */}
-      {activeTab === 'hiring.conversion' && (
+      {/* Onboarding -> Employee Conversion */}
+      {(activeTab === 'onboarding.conversion' || activeTab === 'hiring.conversion') && (
         <EmployeeConversionPanel
           hasPerm={hasPerm}
           onRefreshHiring={loadData}
@@ -317,7 +322,7 @@ export const HrDashboard: React.FC = () => {
       )}
 
       {/* 2. Employee Onboarding (10 submodules) */}
-      {activeTab.startsWith('onboarding.') && activeTab !== 'onboarding.my' && (
+      {activeTab.startsWith('onboarding.') && activeTab !== 'onboarding.my' && activeTab !== 'onboarding.conversion' && (
         <OnboardingModuleWorkspace
           activeTab={activeTab}
           onboards={onboardings}
@@ -326,6 +331,23 @@ export const HrDashboard: React.FC = () => {
           onNavigateTab={setActiveTab}
           onNotify={(type, text) => setToast({ type, text })}
         />
+      )}
+
+      {/* Workforce Management Module */}
+      {activeTab === 'workforce.me' && (
+        <WorkforceSelfServicePanel onNotify={(type, text) => setToast({ type, text })} />
+      )}
+      {activeTab === 'workforce.projects' && (
+        <WorkforceProjectsPanel hasPerm={hasPerm} onNotify={(type, text) => setToast({ type, text })} />
+      )}
+      {activeTab === 'workforce.reports' && (
+        <WorkforceReportsPanel hasPerm={hasPerm} onNotify={(type, text) => setToast({ type, text })} />
+      )}
+      {activeTab === 'workforce.attendance' && (
+        <WorkforceAttendancePanel hasPerm={hasPerm} onNotify={(type, text) => setToast({ type, text })} />
+      )}
+      {activeTab === 'workforce.payroll' && (
+        <WorkforcePayrollPanel hasPerm={hasPerm} onNotify={(type, text) => setToast({ type, text })} />
       )}
 
       {/* 2. Reporting Manager Team & Approvals */}
