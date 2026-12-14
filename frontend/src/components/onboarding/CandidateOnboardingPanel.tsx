@@ -8,6 +8,9 @@ import {
   Save,
   AlertCircle,
   Check,
+  Calendar,
+  ExternalLink,
+  GraduationCap,
 } from 'lucide-react';
 import { platformApi } from '../../api/platformApi';
 import type {
@@ -575,6 +578,98 @@ export const CandidateOnboardingPanel: React.FC<Props> = ({ onNotify }) => {
                     </div>
                   </div>
                 ))}
+              </div>
+            </div>
+          )}
+
+          {/* Orientation Sessions */}
+          {current.orientationSessions && current.orientationSessions.length > 0 && (
+            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-200 font-semibold text-sm text-slate-900 flex items-center gap-2">
+                <Calendar className="h-4 w-4 text-brand-600" />
+                Orientation Sessions ({current.orientationSessions.length})
+              </div>
+              <div className="divide-y divide-slate-100">
+                {current.orientationSessions.map((session) => {
+                  const isUrl =
+                    typeof session.meetingLink === 'string' &&
+                    /^https?:\/\//i.test(session.meetingLink.trim());
+                  return (
+                    <div key={session.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                      <div className="space-y-1">
+                        <div className="font-semibold text-slate-900">{session.title}</div>
+                        <div className="text-slate-500">
+                          {session.sessionType.replace(/_/g, ' ')}
+                          {session.scheduledAt ? ` · ${new Date(session.scheduledAt).toLocaleString()}` : ''}
+                          {session.coordinatorName ? ` · Coordinator: ${session.coordinatorName}` : ''}
+                        </div>
+                        {session.meetingLink && !isUrl && (
+                          <div className="text-slate-600">Location / Details: {session.meetingLink}</div>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${getStatusBadgeClass(session.status)}`}>
+                          {session.status.replace(/_/g, ' ')}
+                        </span>
+                        {session.meetingLink && isUrl && (
+                          <a
+                            href={session.meetingLink.trim()}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-brand-600 text-white font-semibold hover:bg-brand-700"
+                          >
+                            Join Session <ExternalLink className="h-3 w-3" />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Assigned Training Modules */}
+          {current.trainings && current.trainings.length > 0 && (
+            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-200 font-semibold text-sm text-slate-900 flex items-center gap-2">
+                <GraduationCap className="h-4 w-4 text-brand-600" />
+                Training Modules ({current.trainings.length})
+              </div>
+              <div className="divide-y divide-slate-100">
+                {current.trainings.map((tr) => {
+                  const isUrl =
+                    typeof tr.materialUrl === 'string' &&
+                    /^https?:\/\//i.test(tr.materialUrl.trim());
+                  return (
+                    <div key={tr.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                      <div className="space-y-1">
+                        <div className="font-semibold text-slate-900">{tr.title}</div>
+                        <div className="text-slate-500">
+                          {tr.dueDate ? `Due: ${tr.dueDate}` : 'No due date'}
+                        </div>
+                        {tr.materialUrl && !isUrl && (
+                          <div className="text-slate-600">Material: {tr.materialUrl}</div>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${getStatusBadgeClass(tr.status)}`}>
+                          {tr.status.replace(/_/g, ' ')}
+                        </span>
+                        {tr.materialUrl && isUrl && (
+                          <a
+                            href={tr.materialUrl.trim()}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-brand-600 text-white font-semibold hover:bg-brand-700"
+                          >
+                            Open Material <ExternalLink className="h-3 w-3" />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}

@@ -29,6 +29,7 @@ public class OnboardingService {
     private final OnboardingTaskRepository onboardingTaskRepository;
     private final OnboardingStageRepository onboardingStageRepository;
     private final OnboardingStageTaskRepository onboardingStageTaskRepository;
+    private final OnboardingStageProgressRepository stageProgressRepository;
     private final ConfigurableOnboardingService configurableOnboardingService;
     private final OnboardingTemplateRepository templateRepository;
     private final OnboardingTemplateTaskRepository templateTaskRepository;
@@ -423,6 +424,7 @@ public class OnboardingService {
         OnboardingRecord record = onboardingRecordRepository.findByIdAndCompanyId(onboardingId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Onboarding record not found"));
         ensureOnboardingInitialized(record);
+        configurableOnboardingService.evaluateStageProgression(record);
         return toRecordResponse(record, onboardingTaskRepository.findAllByOnboardingIdAndCompanyIdOrderByCreatedAtAsc(onboardingId, companyId));
     }
 
@@ -591,6 +593,7 @@ public class OnboardingService {
         agreementSignatureRepository.deleteAll(agreementSignatureRepository.findAllByOnboardingIdAndCompanyIdOrderByCreatedAtAsc(onboardingId, companyId));
         orientationSessionRepository.deleteAll(orientationSessionRepository.findAllByOnboardingIdAndCompanyIdOrderByScheduledAtAsc(onboardingId, companyId));
         trainingAssignmentRepository.deleteAll(trainingAssignmentRepository.findAllByOnboardingIdAndCompanyIdOrderByCreatedAtAsc(onboardingId, companyId));
+        stageProgressRepository.deleteAll(stageProgressRepository.findAllByOnboardingIdOrderByStageSortOrderAsc(onboardingId));
         onboardingTaskRepository.deleteAll(onboardingTaskRepository.findAllByOnboardingIdAndCompanyIdOrderByCreatedAtAsc(onboardingId, companyId));
         activityLogRepository.deleteAll(activityLogRepository.findAllByOnboardingIdAndCompanyIdOrderByCreatedAtDesc(onboardingId, companyId));
         notificationRepository.deleteAll(notificationRepository.findTop30ByRecipientUserIdOrderByCreatedAtDesc(record.getCandidateUser().getId())
@@ -971,6 +974,12 @@ public class OnboardingService {
 
     private void validateTaskCompletionRules(OnboardingTask task, OnboardingTaskStatus targetStatus) {
         if (targetStatus == OnboardingTaskStatus.IN_PROGRESS || targetStatus == OnboardingTaskStatus.COMPLETED) {
+            OnboardingRecord rec = task.getOnboarding();
+            boolean accountActive = rec != null && ("ACTIVE".equalsIgnoreCase(rec.getAccountStatus())
+                    || rec.getActivationStatus() == EmployeeActivationStatus.ACTIVATED);
+            if (!accountActive) {
+                throw ApiException.badRequest("Employee official email and portal must be activated before performing onboarding tasks");
+            }
             if ("SEQUENTIAL".equalsIgnoreCase(task.getExecutionMode())
                     && task.getDependsOnTask() != null
                     && task.getDependsOnTask().getStatus() != OnboardingTaskStatus.COMPLETED) {
@@ -1172,6 +1181,8 @@ public class OnboardingService {
                         || d.getStatus() == OnboardingDocumentStatus.REJECTED
                         || d.getStatus() == OnboardingDocumentStatus.REUPLOAD_REQUESTED)) {
                     markTaskSynced(task, OnboardingTaskStatus.IN_PROGRESS, "Documents submitted; awaiting HR verification");
+                } else if (!docs.isEmpty() && task.getStatus() == OnboardingTaskStatus.COMPLETED) {
+                    markTaskSynced(task, OnboardingTaskStatus.IN_PROGRESS, "Awaiting required document uploads & HR verification");
                 }
             } else if (title.contains("nda") || title.contains("handbook") || title.contains("agreement")) {
                 if (!sigs.isEmpty() && sigs.stream().allMatch(s -> s.getStatus() == AgreementSignatureStatus.SIGNED)) {
@@ -1253,6 +1264,17 @@ public class OnboardingService {
                     ? templateTaskRepository.findAllByTemplateIdAndCompanyIdOrderBySortOrderAscCreatedAtAsc(template.getId(), companyId)
                     : List.of();
             if (!tplTasks.isEmpty()) {
+                configurableOnboardingService.ensureDefaultWorkflowConfigured(record.getCompany());
+                List<OnboardingStage> defaultStages = onboardingStageRepository
+                        .findAllByCompanyIdAndTemplateIsNullAndActiveTrueOrderBySortOrderAscCreatedAtAsc(companyId);
+                Map<String, OnboardingStage> byCode = new HashMap<>();
+                for (OnboardingStage s : defaultStages) {
+                    byCode.put(s.getCode().toUpperCase(Locale.ROOT), s);
+                }
+                OnboardingStage s1 = byCode.getOrDefault("PRE_JOINING", defaultStages.isEmpty() ? null : defaultStages.get(0));
+                OnboardingStage s2 = byCode.getOrDefault("JOINING_SETUP", defaultStages.size() > 1 ? defaultStages.get(1) : s1);
+                OnboardingStage s3 = byCode.getOrDefault("POST_JOINING", defaultStages.size() > 2 ? defaultStages.get(2) : s2);
+
                 Map<Integer, OnboardingTask> createdByOrder = new HashMap<>();
                 for (OnboardingTemplateTask tt : tplTasks) {
                     User defaultOwner = switch (tt.getAssignedDepartment()) {
@@ -1262,6 +1284,11 @@ public class OnboardingService {
                         case REPORTING_MANAGER -> record.getReportingManager();
                         case EMPLOYEE -> record.getCandidateUser();
                         default -> record.getCoordinatorUser();
+                    };
+                    OnboardingStage mappedStage = switch (tt.getStage()) {
+                        case DEPARTMENTAL_TASKS, JOINING_CONFIRMED -> s2;
+                        case ORIENTATION, ACTIVATED -> s3;
+                        default -> s1;
                     };
                     OnboardingTask dep = tt.getDependencyOrder() != null ? createdByOrder.get(tt.getDependencyOrder()) : null;
                     OnboardingTask saved = onboardingTaskRepository.save(OnboardingTask.builder()
@@ -1273,6 +1300,9 @@ public class OnboardingService {
                             .assignedToUser(defaultOwner)
                             .priority(tt.getPriority())
                             .stage(tt.getStage())
+                            .configurableStage(mappedStage)
+                            .stageCode(mappedStage != null ? mappedStage.getCode() : null)
+                            .assignedToType(tt.getAssignedDepartment().name())
                             .approvalRequired(tt.isApprovalRequired())
                             .dependsOnTask(dep)
                             .status(OnboardingTaskStatus.PENDING)
@@ -1503,8 +1533,12 @@ public class OnboardingService {
 
     public OnboardingRecordResponse toRecordResponse(OnboardingRecord r, List<OnboardingTask> tasks) {
         long completed = tasks.stream().filter(t -> t.getStatus() == OnboardingTaskStatus.COMPLETED).count();
-        int pct = tasks.isEmpty() ? (r.getStatus() == OnboardingStatus.COMPLETED ? 100 : 0)
-                : (int) Math.round((completed * 100.0) / tasks.size());
+        List<OnboardingDocument> docs = documentRepository.findAllByOnboardingIdOrderByCreatedAtAsc(r.getId());
+        long approvedDocs = docs.stream().filter(d -> d.getStatus() == OnboardingDocumentStatus.APPROVED).count();
+        long totalItems = tasks.size() + docs.size();
+        long completedItems = completed + approvedDocs;
+        int pct = totalItems == 0 ? (r.getStatus() == OnboardingStatus.COMPLETED ? 100 : 0)
+                : (int) Math.round((completedItems * 100.0) / totalItems);
 
         return OnboardingRecordResponse.builder()
                 .id(r.getId())

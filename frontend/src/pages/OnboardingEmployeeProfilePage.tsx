@@ -10,6 +10,7 @@ import {
   ClipboardList,
   Clock,
   Download,
+  Eye,
   FileSignature,
   FileText,
   GraduationCap,
@@ -26,6 +27,7 @@ import {
   Trash2,
   Upload,
   UserCheck,
+  X,
   XCircle,
 } from 'lucide-react';
 import { AppShell, type ToastMessage } from '../components/AppShell';
@@ -46,6 +48,7 @@ import type {
   OnboardingStageConfig,
   OnboardingTask,
   OnboardingTaskStatus,
+  OnboardingTemplate,
   OrientationSession,
   PayrollOnboarding,
   TrainingAssignment,
@@ -104,6 +107,7 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
   const [history, setHistory] = useState<OnboardingActivityLog[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [companyUsers, setCompanyUsers] = useState<CompanyUser[]>([]);
+  const [templates, setTemplates] = useState<OnboardingTemplate[]>([]);
 
   // Header / Summary Controls
   const [showMoreMenu, setShowMoreMenu] = useState(false);
@@ -112,6 +116,10 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
   const [showEditDetails, setShowEditDetails] = useState(false);
   const [editStartDate, setEditStartDate] = useState('');
   const [editDeptId, setEditDeptId] = useState('');
+  const [editTemplateId, setEditTemplateId] = useState('');
+
+  // Overview Stage Progression selection
+  const [selectedStageId, setSelectedStageId] = useState<string | null>(null);
 
   // Checklist collapse state
   const [collapsedStages, setCollapsedStages] = useState<Record<string, boolean>>({});
@@ -149,6 +157,7 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
   const [reqDocCategory, setReqDocCategory] = useState('IDENTITY_PROOF');
   const [reqDocName, setReqDocName] = useState('');
   const [reqDocStageId, setReqDocStageId] = useState('');
+  const [previewDoc, setPreviewDoc] = useState<{ name: string; url: string; contentType: string } | null>(null);
   const [payBankName, setPayBankName] = useState('');
   const [payAccHolder, setPayAccHolder] = useState('');
   const [payIfsc, setPayIfsc] = useState('');
@@ -188,6 +197,7 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
         payList,
         sessList,
         trList,
+        tplList,
       ] = await Promise.all([
         platformApi.listOwnCompanyModules().catch(() => []),
         platformApi.getOnboarding(onboardingId),
@@ -203,6 +213,7 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
         hasPerm('onboarding.payroll.view') ? platformApi.listPayrollDetails().catch(() => []) : Promise.resolve([]),
         hasPerm('onboarding.orientation.view') ? platformApi.listOrientationSessions(onboardingId).catch(() => []) : Promise.resolve([]),
         hasPerm('onboarding.orientation.view') ? platformApi.listTrainings(onboardingId).catch(() => []) : Promise.resolve([]),
+        platformApi.listOnboardingTemplates().catch(() => []),
       ]);
 
       const modMap = new Map<string, CompanyModule>();
@@ -215,6 +226,7 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
       setHistory(logs);
       setDepartments(depts);
       setCompanyUsers(users);
+      setTemplates(tplList);
       setAgreements(agrs);
       setSignatures(sigs);
       if (agrs.length > 0 && !assignAgrId) setAssignAgrId(agrs[0].id);
@@ -223,6 +235,7 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
       setSelectedMgrId(rec.reportingManagerId || '');
       setEditStartDate(rec.startDate || '');
       setEditDeptId(rec.departmentId || '');
+      setEditTemplateId(rec.templateId || '');
 
       const itMatch = itList.find((x: ITProvisioning) => x.onboardingId === onboardingId) || null;
       setItProv(itMatch);
@@ -283,6 +296,7 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
       await platformApi.updateOnboardingHire(record.id, {
         startDate: editStartDate || undefined,
         departmentId: editDeptId || undefined,
+        templateId: editTemplateId || undefined,
       });
       setShowEditDetails(false);
       notify('success', 'Employee details updated');
@@ -478,6 +492,47 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
     } catch {
       notify('error', 'Failed to request document');
     }
+  };
+
+  const handleViewDoc = async (doc: OnboardingDocument) => {
+    try {
+      const blob = await platformApi.downloadOnboardingDocument(doc.id);
+      const mime = doc.contentType || blob.type || 'application/pdf';
+      const url = URL.createObjectURL(new Blob([blob], { type: mime }));
+      setPreviewDoc({ name: doc.fileName || doc.documentName, url, contentType: mime });
+    } catch {
+      notify('error', 'Failed to load document preview');
+    }
+  };
+
+  const closePreview = () => {
+    if (previewDoc?.url) URL.revokeObjectURL(previewDoc.url);
+    setPreviewDoc(null);
+  };
+
+  const isAccountActivated = Boolean(
+    record && (record.accountStatus === 'ACTIVE' || record.activationStatus === 'ACTIVATED')
+  );
+
+  const taskMatchesStage = (t: OnboardingTask, st: OnboardingStageConfig, isFirstStage: boolean): boolean => {
+    if (st.id === 'ALL') return true;
+    if (t.stageId) return t.stageId === st.id;
+    if (t.stageCode) return t.stageCode.toUpperCase() === st.code.toUpperCase();
+    const code = (st.code || '').toUpperCase();
+    if (t.stage === 'DEPARTMENTAL_TASKS' || t.stage === 'JOINING_CONFIRMED') {
+      return code.includes('JOINING_SETUP') || code.includes('HR') || code.includes('FIRST_DAY');
+    }
+    if (t.stage === 'ORIENTATION' || t.stage === 'ACTIVATED') {
+      return code.includes('POST_JOINING') || code.includes('COMPLETION') || code.includes('FINAL') || code.includes('MANAGER');
+    }
+    return isFirstStage;
+  };
+
+  const docMatchesStage = (d: OnboardingDocument, st: OnboardingStageConfig, isFirstStage: boolean): boolean => {
+    if (st.id === 'ALL') return true;
+    if (d.stageId) return d.stageId === st.id;
+    if (d.stageCode) return d.stageCode.toUpperCase() === st.code.toUpperCase();
+    return isFirstStage;
   };
 
   const handleSavePayroll = async () => {
@@ -682,7 +737,18 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
                       <Calendar className="h-3.5 w-3.5 text-slate-400" />
                       Joining {record.startDate}
                     </span>
-                    <span>Template: {record.templateName || 'Company Default'}</span>
+                    {hasPerm('onboarding.hires.edit') ? (
+                      <button
+                        type="button"
+                        onClick={() => setShowEditDetails(true)}
+                        className="inline-flex items-center gap-1 hover:text-indigo-600 transition underline decoration-dotted underline-offset-2"
+                        title="Change onboarding template"
+                      >
+                        Template: {record.templateName || 'Company Default'}
+                      </button>
+                    ) : (
+                      <span>Template: {record.templateName || 'Company Default'}</span>
+                    )}
                   </div>
                 </div>
               </div>
@@ -741,6 +807,16 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
             </div>
           </div>
 
+          {/* Account Activation Guard Banner */}
+          {!isAccountActivated && (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 flex items-center gap-3 text-xs text-amber-800">
+              <AlertCircle className="h-4 w-4 text-amber-600 shrink-0" />
+              <div>
+                <span className="font-semibold">Account Pending Activation:</span> The employee&apos;s official company email and portal must be activated before onboarding tasks can be performed.
+              </div>
+            </div>
+          )}
+
           {/* 4.3 Three Compact Summary Cards */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {/* Card 1: Employee Information */}
@@ -782,7 +858,12 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
                 />
               </div>
               <div className="flex items-center justify-between text-xs text-slate-500">
-                <span>{record.completedTaskCount} / {record.totalTaskCount} tasks done</span>
+                <span>
+                  {record.completedTaskCount} / {record.totalTaskCount} tasks
+                  {documents.length > 0
+                    ? ` · ${documents.filter((d) => d.status === 'APPROVED').length} / ${documents.length} docs`
+                    : ' done'}
+                </span>
                 <span className="font-medium text-slate-700">{record.currentStageName || 'Pre-Joining'}</span>
               </div>
             </div>
@@ -865,8 +946,11 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
             <div className="space-y-6">
               {/* Stage Progression Stepper */}
               <div className="bg-white rounded-xl border border-slate-200/90 p-5 sm:p-6 space-y-4">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-base font-semibold text-slate-900">Stage Progression</h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-semibold text-slate-900">Stage Progression</h2>
+                    <p className="text-xs text-slate-500 mt-0.5">Click any stage card to view its related tasks and details.</p>
+                  </div>
                   <span className="text-xs text-slate-500">
                     Current: <strong className="text-slate-800">{record.currentStageName || 'Pre-Joining'}</strong>
                   </span>
@@ -874,32 +958,203 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
                 {!record.stageProgress || record.stageProgress.length === 0 ? (
                   <div className="text-xs text-slate-500 py-4 text-center">No stages configured for this template yet.</div>
                 ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                    {record.stageProgress.map((sp) => (
-                      <div key={sp.stageId} className="rounded-xl border border-slate-200 p-4 space-y-2 bg-slate-50/40">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-semibold text-slate-900">
-                            {sp.sortOrder}. {sp.stageName}
-                          </span>
-                          <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${getStatusBadgeClass(sp.status)}`}>
-                            {formatStatusLabel(sp.status)}
-                          </span>
+                  <>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      {record.stageProgress.map((sp) => {
+                        const isSelected = selectedStageId === sp.stageId;
+                        return (
+                          <button
+                            key={sp.stageId}
+                            type="button"
+                            onClick={() => setSelectedStageId((prev) => (prev === sp.stageId ? null : sp.stageId))}
+                            aria-expanded={isSelected}
+                            className={`text-left rounded-xl border p-4 space-y-2 transition cursor-pointer ${
+                              isSelected
+                                ? 'border-indigo-500 bg-indigo-50/40 ring-2 ring-indigo-100 shadow-sm'
+                                : 'border-slate-200 bg-slate-50/40 hover:border-indigo-300 hover:bg-white hover:shadow-sm'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+                                {isSelected ? (
+                                  <ChevronDown className="h-4 w-4 text-indigo-600 shrink-0" />
+                                ) : (
+                                  <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" />
+                                )}
+                                <span>
+                                  {sp.sortOrder}. {sp.stageName}
+                                </span>
+                              </span>
+                              <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium shrink-0 ${getStatusBadgeClass(sp.status)}`}>
+                                {formatStatusLabel(sp.status)}
+                              </span>
+                            </div>
+                            {sp.totalTasks > 0 || sp.pendingMandatoryDocs > 0 ? (
+                              <div className="text-xs text-slate-600 pl-5">
+                                {sp.completedTasks}/{sp.totalTasks} tasks · {sp.mandatoryPendingTasks + sp.pendingMandatoryDocs} mandatory pending
+                              </div>
+                            ) : (
+                              <div className="text-xs text-slate-400 pl-5">No requirements assigned</div>
+                            )}
+                            {sp.completedAt && (
+                              <div className="text-[11px] text-emerald-700 pl-5">
+                                Completed {new Date(sp.completedAt).toLocaleDateString()}
+                              </div>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {selectedStageId && (() => {
+                      const activeStage = record.stageProgress.find((s) => s.stageId === selectedStageId);
+                      if (!activeStage) return null;
+                      const stageTasks = (record.tasks || []).filter((t) => t.stageId === activeStage.stageId);
+                      const stageDocs = documents.filter((d) => d.stageId === activeStage.stageId);
+                      return (
+                        <div className="mt-2 rounded-xl border border-indigo-200 bg-slate-50/70 p-4 sm:p-5 space-y-4">
+                          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200">
+                            <div className="space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <h3 className="text-sm font-semibold text-slate-900">
+                                  {activeStage.sortOrder}. {activeStage.stageName} — Task Details
+                                </h3>
+                                <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${getStatusBadgeClass(activeStage.status)}`}>
+                                  {formatStatusLabel(activeStage.status)}
+                                </span>
+                              </div>
+                              <p className="text-xs text-slate-500">
+                                {activeStage.completedTasks}/{activeStage.totalTasks} tasks completed · {activeStage.mandatoryPendingTasks + activeStage.pendingMandatoryDocs} mandatory pending
+                                {activeStage.completedAt ? ` · Completed ${new Date(activeStage.completedAt).toLocaleString()}` : ''}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setTaskStageFilter(activeStage.stageId);
+                                  switchSection('tasks');
+                                }}
+                                className="px-3 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs font-medium text-indigo-700 hover:bg-indigo-50 transition"
+                              >
+                                Open in Tasks Tab
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setSelectedStageId(null)}
+                                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200/70 transition"
+                                aria-label="Close stage details"
+                              >
+                                <X className="h-4 w-4" />
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Related Tasks List */}
+                          <div className="space-y-2">
+                            <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                              Tasks ({stageTasks.length})
+                            </div>
+                            {stageTasks.length === 0 ? (
+                              <div className="rounded-lg border border-dashed border-slate-200 bg-white py-5 text-center text-xs text-slate-400">
+                                No tasks assigned to this stage.
+                              </div>
+                            ) : (
+                              <div className="bg-white rounded-lg border border-slate-200 divide-y divide-slate-100">
+                                {stageTasks.map((task) => (
+                                  <div key={task.id} className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                                    <div className="space-y-1 min-w-0">
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        {task.status === 'COMPLETED' ? (
+                                          <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                                        ) : (
+                                          <Clock className="h-4 w-4 text-slate-400 shrink-0" />
+                                        )}
+                                        <span className="text-sm font-medium text-slate-900">{task.title}</span>
+                                        {task.mandatory && (
+                                          <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 text-[10px] font-medium border border-rose-100">
+                                            Mandatory
+                                          </span>
+                                        )}
+                                        {task.approvalRequired && (
+                                          <span className="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 text-[10px] font-medium border border-amber-100">
+                                            Approval Required
+                                          </span>
+                                        )}
+                                        {task.overdue && task.status !== 'COMPLETED' && (
+                                          <span className="px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-medium">
+                                            Overdue
+                                          </span>
+                                        )}
+                                      </div>
+                                      {task.description && (
+                                        <p className="text-xs text-slate-600 pl-6">{task.description}</p>
+                                      )}
+                                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 pl-6">
+                                        <span>
+                                          Owner: <strong className="font-medium text-slate-700">{task.assignedToName || formatStatusLabel(task.assignedToType || task.assignedDepartment)}</strong>
+                                        </span>
+                                        {task.dueDate && <span>Due: {task.dueDate}</span>}
+                                        {task.priority && <span>Priority: {formatStatusLabel(task.priority)}</span>}
+                                        {task.completedAt && (
+                                          <span className="text-emerald-700">
+                                            Completed: {new Date(task.completedAt).toLocaleString()}
+                                          </span>
+                                        )}
+                                      </div>
+                                      {task.remarks && (
+                                        <div className="text-[11px] text-slate-500 italic pl-6">Remarks: {task.remarks}</div>
+                                      )}
+                                    </div>
+                                    <div className="flex items-center gap-2 shrink-0 pl-6 sm:pl-0">
+                                      <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${getStatusBadgeClass(task.status)}`}>
+                                        {formatStatusLabel(task.status)}
+                                      </span>
+                                      {canEdit && task.status !== 'COMPLETED' && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            void (task.approvalRequired && !task.approvedAt
+                                              ? handleApproveTask(task.id)
+                                              : handleTaskStatus(task, 'COMPLETED'))
+                                          }
+                                          className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700 transition"
+                                        >
+                                          {task.approvalRequired && !task.approvedAt ? 'Approve' : 'Complete'}
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Related Documents List (if any) */}
+                          {stageDocs.length > 0 && (
+                            <div className="space-y-2 pt-1">
+                              <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
+                                Documents ({stageDocs.length})
+                              </div>
+                              <div className="bg-white rounded-lg border border-slate-200 divide-y divide-slate-100">
+                                {stageDocs.map((doc) => (
+                                  <div key={doc.id} className="p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                    <div className="flex items-center gap-2">
+                                      <FileText className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                                      <span className="font-medium text-slate-800">{doc.documentName}</span>
+                                    </div>
+                                    <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${getStatusBadgeClass(doc.status)}`}>
+                                      {formatStatusLabel(doc.status)}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
                         </div>
-                        {sp.totalTasks > 0 || sp.pendingMandatoryDocs > 0 ? (
-                          <div className="text-xs text-slate-600">
-                            {sp.completedTasks}/{sp.totalTasks} tasks · {sp.mandatoryPendingTasks + sp.pendingMandatoryDocs} mandatory pending
-                          </div>
-                        ) : (
-                          <div className="text-xs text-slate-400">No requirements assigned</div>
-                        )}
-                        {sp.completedAt && (
-                          <div className="text-[11px] text-emerald-700">
-                            Completed {new Date(sp.completedAt).toLocaleDateString()}
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
+                      );
+                    })()}
+                  </>
                 )}
               </div>
 
@@ -996,9 +1251,9 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
           {/* PHASE 6 — UNIFIED CHECKLIST */}
           {activeSection === 'checklist' && (
             <div className="space-y-4">
-              {(stages.length > 0 ? stages : [{ id: 'ALL', name: 'All Requirements', code: 'ALL', sortOrder: 1, active: true, taskCount: 0 }]).map((st) => {
-                const stTasks = record.tasks.filter((t) => st.id === 'ALL' || t.stageId === st.id || t.stageCode === st.code);
-                const stDocs = documents.filter((d) => st.id === 'ALL' || d.stageId === st.id || d.stageCode === st.code);
+              {(stages.length > 0 ? stages : [{ id: 'ALL', name: 'All Requirements', code: 'ALL', sortOrder: 1, active: true, taskCount: 0 }]).map((st, idx) => {
+                const stTasks = record.tasks.filter((t) => taskMatchesStage(t, st, idx === 0));
+                const stDocs = documents.filter((d) => docMatchesStage(d, st, idx === 0));
                 const total = stTasks.length + stDocs.length;
                 const done = stTasks.filter((t) => t.status === 'COMPLETED').length + stDocs.filter((d) => d.status === 'APPROVED').length;
                 const pct = total > 0 ? Math.round((done * 100) / total) : 0;
@@ -1073,8 +1328,10 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
                                   {t.status !== 'COMPLETED' && (canEdit || t.approvalRequired) && (
                                     <button
                                       type="button"
+                                      disabled={!isAccountActivated}
+                                      title={!isAccountActivated ? 'Activate employee account first' : undefined}
                                       onClick={() => void (t.approvalRequired && !t.approvedAt ? handleApproveTask(t.id) : handleTaskStatus(t, 'COMPLETED'))}
-                                      className="px-3 py-1 rounded-lg bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700"
+                                      className="px-3 py-1 rounded-lg bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed"
                                     >
                                       {t.approvalRequired && !t.approvedAt ? 'Approve' : 'Complete'}
                                     </button>
@@ -1166,17 +1423,26 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
                               {formatStatusLabel(doc.status)}
                             </span>
                             {doc.hasFile && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void platformApi
-                                    .downloadOnboardingDocument(doc.id)
-                                    .then((b) => triggerBlobDownload(b, doc.fileName || 'document.pdf'))
-                                }
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                              >
-                                <Download className="h-3.5 w-3.5" /> Download
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleViewDoc(doc)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+                                >
+                                  <Eye className="h-3.5 w-3.5" /> View
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void platformApi
+                                      .downloadOnboardingDocument(doc.id)
+                                      .then((b) => triggerBlobDownload(b, doc.fileName || 'document.pdf'))
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                >
+                                  <Download className="h-3.5 w-3.5" /> Download
+                                </button>
+                              </>
                             )}
                             {hasPerm('onboarding.documents.create') && (
                               <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer">
@@ -1442,8 +1708,10 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
                         {t.status !== 'COMPLETED' && canEdit && (
                           <button
                             type="button"
+                            disabled={!isAccountActivated}
+                            title={!isAccountActivated ? 'Activate employee account first' : undefined}
                             onClick={() => void (t.approvalRequired && !t.approvedAt ? handleApproveTask(t.id) : handleTaskStatus(t, 'COMPLETED'))}
-                            className="px-3 py-1 rounded-lg bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700"
+                            className="px-3 py-1 rounded-lg bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed"
                           >
                             {t.approvalRequired && !t.approvedAt ? 'Approve' : 'Complete'}
                           </button>
@@ -1713,6 +1981,52 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
         </div>
       )}
 
+      {/* Inline Document Preview Modal */}
+      {previewDoc && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl border border-slate-200 max-w-4xl w-full h-[85vh] flex flex-col overflow-hidden shadow-2xl">
+            <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+              <div className="text-sm font-semibold text-slate-900 truncate">{previewDoc.name}</div>
+              <div className="flex items-center gap-2">
+                <a
+                  href={previewDoc.url}
+                  download={previewDoc.name}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  <Download className="h-3.5 w-3.5" /> Download
+                </a>
+                <button
+                  type="button"
+                  onClick={closePreview}
+                  className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200/70"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 bg-slate-100 overflow-auto flex items-center justify-center p-4">
+              {previewDoc.contentType.startsWith('image/') ? (
+                <img src={previewDoc.url} alt={previewDoc.name} className="max-w-full max-h-full object-contain rounded shadow" />
+              ) : previewDoc.contentType.includes('pdf') ? (
+                <iframe title={previewDoc.name} src={previewDoc.url} className="w-full h-full rounded bg-white border border-slate-200" />
+              ) : (
+                <div className="text-center space-y-3 bg-white p-8 rounded-xl border border-slate-200">
+                  <FileText className="h-10 w-10 text-slate-400 mx-auto" />
+                  <div className="text-sm font-medium text-slate-800">Inline preview is available for PDF and image files.</div>
+                  <a
+                    href={previewDoc.url}
+                    download={previewDoc.name}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 text-white text-xs font-medium"
+                  >
+                    <Download className="h-3.5 w-3.5" /> Download {previewDoc.name}
+                  </a>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Edit Details Modal */}
       {showEditDetails && record && (
         <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex items-center justify-center p-4">
@@ -1729,6 +2043,24 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
                   <option value="">-- Unassigned --</option>
                   {departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                 </select>
+              </label>
+              <label className="block space-y-1">
+                <span className="font-medium text-slate-700">Onboarding Template</span>
+                <select
+                  value={editTemplateId}
+                  onChange={(e) => setEditTemplateId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm bg-white"
+                >
+                  <option value="">Company Default</option>
+                  {templates.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}{t.defaultTemplate ? ' (Default)' : ''}
+                    </option>
+                  ))}
+                </select>
+                <span className="block text-[11px] text-slate-500">
+                  Changing the template applies its stages and generates any new template tasks for this employee.
+                </span>
               </label>
             </div>
             <div className="flex justify-end gap-2 pt-2">
