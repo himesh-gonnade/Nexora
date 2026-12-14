@@ -241,14 +241,25 @@ public class OnboardingController {
 
     @GetMapping("/documents/configs")
     @PreAuthorize("hasAnyAuthority('onboarding.documents.view', 'onboarding.settings.view')")
-    public ResponseEntity<ApiResponse<List<DocumentConfigDto>>> listDocumentConfigs() {
-        return ResponseEntity.ok(ApiResponse.ok(opsService.listDocumentConfigs()));
+    public ResponseEntity<ApiResponse<List<DocumentConfigDto>>> listDocumentConfigs(
+            @RequestParam(required = false) UUID templateId
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(opsService.listDocumentConfigs(templateId)));
     }
 
     @PostMapping("/documents/configs")
     @PreAuthorize("hasAuthority('onboarding.settings.create')")
     public ResponseEntity<ApiResponse<DocumentConfigDto>> createDocumentConfig(@Valid @RequestBody CreateDocumentConfigRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok("Document config created", opsService.createDocumentConfig(request)));
+    }
+
+    @PutMapping("/documents/configs/{configId}")
+    @PreAuthorize("hasAuthority('onboarding.settings.edit')")
+    public ResponseEntity<ApiResponse<DocumentConfigDto>> updateDocumentConfig(
+            @PathVariable UUID configId,
+            @Valid @RequestBody CreateDocumentConfigRequest request
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok("Document config updated", opsService.updateDocumentConfig(configId, request)));
     }
 
     @DeleteMapping("/documents/configs/{configId}")
@@ -276,6 +287,17 @@ public class OnboardingController {
     ) {
         return ResponseEntity.ok(ApiResponse.ok("Document uploaded",
                 opsService.uploadDocumentForHire(onboardingId, documentId, category, documentName, file, principal)));
+    }
+
+    @PostMapping("/{onboardingId}/documents/request")
+    @PreAuthorize("hasAnyAuthority('onboarding.documents.create', 'onboarding.hires.edit')")
+    public ResponseEntity<ApiResponse<OnboardingDocumentDto>> requestDocument(
+            @PathVariable UUID onboardingId,
+            @Valid @RequestBody CreateDocumentConfigRequest request,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Document requested", opsService.requestDocumentForHire(onboardingId, request, principal)));
     }
 
     @PostMapping("/documents/{documentId}/review")

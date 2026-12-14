@@ -8,10 +8,6 @@ import {
   DollarSign,
   Laptop,
   UserCheck,
-  FileSignature,
-  ShieldCheck,
-  Landmark,
-  GraduationCap,
   Settings,
   BarChart3,
   Sparkles,
@@ -70,35 +66,23 @@ export function buildHrNavItems(
     if (hasPerm('onboarding.self.view')) {
       onboardingChildren.push({ id: 'onboarding.my', label: 'My Onboarding', icon: <ClipboardList className="h-3.5 w-3.5" /> });
     }
-    if (hasPerm('onboarding.dashboard.view') || hasPerm('onboarding.tasks.view')) {
-      onboardingChildren.push({ id: 'onboarding.dashboard', label: 'Onboarding Dashboard', icon: <LayoutDashboard className="h-3.5 w-3.5" /> });
+    if (
+      hasPerm('onboarding.dashboard.view') ||
+      hasPerm('onboarding.tasks.view') ||
+      hasPerm('onboarding.documents.view') ||
+      hasPerm('onboarding.it.view') ||
+      hasPerm('onboarding.payroll.view')
+    ) {
+      onboardingChildren.push({ id: 'onboarding.dashboard', label: 'Dashboard', icon: <LayoutDashboard className="h-3.5 w-3.5" /> });
     }
-    if (hasPerm('onboarding.hires.view') || hasPerm('onboarding.tasks.view')) {
-      onboardingChildren.push({ id: 'onboarding.hires', label: 'New Hires', icon: <UserCheck className="h-3.5 w-3.5" /> });
-    }
-    if (hasPerm('onboarding.documents.view')) {
-      onboardingChildren.push({ id: 'onboarding.documents', label: 'Document Verification', icon: <ShieldCheck className="h-3.5 w-3.5" /> });
-    }
-    if (hasPerm('onboarding.agreements.view')) {
-      onboardingChildren.push({ id: 'onboarding.agreements', label: 'Agreements & E-Signatures', icon: <FileSignature className="h-3.5 w-3.5" /> });
-    }
-    if (hasPerm('onboarding.tasks.view') || hasPerm('onboarding.tasks.manage')) {
-      onboardingChildren.push({ id: 'onboarding.tasks', label: 'Onboarding Tasks', icon: <ClipboardList className="h-3.5 w-3.5" /> });
-    }
-    if (hasPerm('onboarding.it.view')) {
-      onboardingChildren.push({ id: 'onboarding.it', label: 'IT & Asset Allocation', icon: <Laptop className="h-3.5 w-3.5" /> });
-    }
-    if (hasPerm('onboarding.payroll.view')) {
-      onboardingChildren.push({ id: 'onboarding.payroll', label: 'Payroll & Bank Setup', icon: <Landmark className="h-3.5 w-3.5" /> });
-    }
-    if (hasPerm('onboarding.orientation.view')) {
-      onboardingChildren.push({ id: 'onboarding.orientation', label: 'Orientation & Training', icon: <GraduationCap className="h-3.5 w-3.5" /> });
+    if (hasPerm('onboarding.hires.view') || hasPerm('onboarding.tasks.view') || hasPerm('hiring.conversion.view')) {
+      onboardingChildren.push({ id: 'onboarding.hires', label: 'Employees / New Hires', icon: <UserCheck className="h-3.5 w-3.5" /> });
     }
     if (hasPerm('onboarding.settings.view')) {
       onboardingChildren.push({ id: 'onboarding.settings', label: 'Onboarding Settings', icon: <Settings className="h-3.5 w-3.5" /> });
     }
     if (hasPerm('onboarding.reports.view')) {
-      onboardingChildren.push({ id: 'onboarding.reports', label: 'Onboarding Reports', icon: <BarChart3 className="h-3.5 w-3.5" /> });
+      onboardingChildren.push({ id: 'onboarding.reports', label: 'Reports', icon: <BarChart3 className="h-3.5 w-3.5" /> });
     }
 
     if (onboardingChildren.length > 0) {

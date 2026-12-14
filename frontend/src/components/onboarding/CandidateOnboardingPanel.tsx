@@ -1,16 +1,20 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
+  Clock,
   Upload,
   Download,
   FileSignature,
-  Laptop,
-  Landmark,
-  GraduationCap,
-  Bell,
+  Save,
+  AlertCircle,
+  Check,
 } from 'lucide-react';
 import { platformApi } from '../../api/platformApi';
-import type { SelfServiceOnboarding } from '../../types/platform';
+import type {
+  OnboardingFormFieldResponse,
+  OnboardingStageConfig,
+  SelfServiceOnboarding,
+} from '../../types/platform';
 import { getStatusBadgeClass, triggerBlobDownload } from './onboardingUtils';
 
 interface Props {
@@ -19,57 +23,119 @@ interface Props {
 
 export const CandidateOnboardingPanel: React.FC<Props> = ({ onNotify }) => {
   const [items, setItems] = useState<SelfServiceOnboarding[]>([]);
+  const [stages, setStages] = useState<OnboardingStageConfig[]>([]);
+  const [formResponses, setFormResponses] = useState<OnboardingFormFieldResponse[]>([]);
+  const [formValues, setFormValues] = useState<Record<string, string>>({});
+  const [activeStageId, setActiveStageId] = useState<string>('');
   const [loading, setLoading] = useState(true);
-  const [subTab, setSubTab] = useState<'overview' | 'documents' | 'agreements' | 'payroll' | 'assets' | 'orientation'>('overview');
-
-  // Payroll form
-  const [bankName, setBankName] = useState('');
-  const [accountHolderName, setAccountHolderName] = useState('');
-  const [accountNumber, setAccountNumber] = useState('');
-  const [ifsc, setIfsc] = useState('');
-  const [pan, setPan] = useState('');
-  const [pfUan, setPfUan] = useState('');
-  const [taxRegime, setTaxRegime] = useState('NEW');
+  const [savingForm, setSavingForm] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await platformApi.getMyOnboardings();
+      const [res, stageList] = await Promise.all([
+        platformApi.getMyOnboardings(),
+        platformApi.listOnboardingStages(true).catch(() => []),
+      ]);
       setItems(res);
-      if (res[0]?.payroll) {
-        const p = res[0].payroll;
-        setBankName(p.bankName || '');
-        setAccountHolderName(p.accountHolderName || '');
-        setIfsc(p.ifscOrRoutingCode || '');
-        setPan(p.panNumber || '');
-        setPfUan(p.pfUanNumber || '');
-        setTaxRegime(p.taxRegime || 'NEW');
+      setStages(stageList);
+      if (res[0]) {
+        const responses = await platformApi.getOnboardingFormResponses(res[0].record.id).catch(() => []);
+        setFormResponses(responses);
+        const valMap: Record<string, string> = {};
+        responses.forEach((r) => {
+          valMap[r.fieldKey] = r.value || '';
+        });
+        setFormValues(valMap);
+
+        if (!activeStageId && stageList.length > 0) {
+          const firstIncomplete = stageList.find((st) =>
+            res[0].tasks.some(
+              (t) => t.status !== 'COMPLETED' && (t.stageId === st.id || t.stageCode === st.code)
+            )
+          );
+          setActiveStageId((firstIncomplete || stageList[0]).id);
+        }
       }
     } catch {
       onNotify('error', 'Failed to load your onboarding portal');
     } finally {
       setLoading(false);
     }
-  }, [onNotify]);
+  }, [activeStageId, onNotify]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  if (loading) {
-    return <div className="bg-white p-6 rounded-xl border border-slate-200 text-sm text-slate-500">Loading your onboarding portal...</div>;
-  }
+  const current = items[0];
+  const rec = current?.record;
 
-  if (items.length === 0) {
+  const activeStage = useMemo(
+    () => stages.find((s) => s.id === activeStageId) || stages[0] || null,
+    [stages, activeStageId]
+  );
+
+  const stageTasks = useMemo(() => {
+    if (!current) return [];
+    if (!activeStage) return current.tasks;
+    return current.tasks.filter(
+      (t) => t.stageId === activeStage.id || t.stageCode === activeStage.code || (!t.stageId && !t.stageCode && activeStage.sortOrder === 1)
+    );
+  }, [current, activeStage]);
+
+  const stageDocs = useMemo(() => {
+    if (!current) return [];
+    if (!activeStage) return current.documents;
+    return current.documents.filter(
+      (d) => d.stageId === activeStage.id || d.stageCode === activeStage.code || (!d.stageId && !d.stageCode && activeStage.sortOrder === 1)
+    );
+  }, [current, activeStage]);
+
+  const stageFormSections = useMemo(() => {
+    const filtered = activeStage
+      ? formResponses.filter(
+          (f) => f.stageId === activeStage.id || f.stageCode === activeStage.code || (!f.stageId && !f.stageCode && activeStage.sortOrder === 1)
+        )
+      : formResponses;
+    const grouped = new Map<string, OnboardingFormFieldResponse[]>();
+    filtered.forEach((f) => {
+      const list = grouped.get(f.sectionName) || [];
+      list.push(f);
+      grouped.set(f.sectionName, list);
+    });
+    return Array.from(grouped.entries());
+  }, [formResponses, activeStage]);
+
+  if (loading) {
     return (
-      <div className="bg-white p-6 rounded-xl border border-slate-200 text-sm text-slate-500">
-        You do not have an active onboarding record yet. Once you accept an offer letter, your onboarding checklist, documents, and agreements will appear here.
+      <div className="bg-white p-8 rounded-xl border border-slate-200 text-sm text-slate-500 text-center">
+        Loading your onboarding workspace...
       </div>
     );
   }
 
-  const current = items[0];
-  const rec = current.record;
+  if (!current || !rec) {
+    return (
+      <div className="bg-white p-8 rounded-xl border border-slate-200 text-sm text-slate-500 text-center">
+        You do not have an active onboarding record yet.
+      </div>
+    );
+  }
+
+  const completedTasksCount = current.tasks.filter((t) => t.status === 'COMPLETED').length;
+  const pendingTasksCount = current.tasks.length - completedTasksCount;
+
+  const handleTaskAction = async (taskId: string, status: 'IN_PROGRESS' | 'COMPLETED') => {
+    try {
+      await platformApi.updateMyOnboardingTaskStatus(taskId, status);
+      onNotify('success', status === 'COMPLETED' ? 'Task completed!' : 'Task started');
+      await load();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      onNotify('error', msg || 'Unable to update task');
+    }
+  };
 
   const handleUploadDoc = async (docId: string, file: File) => {
     try {
@@ -81,9 +147,24 @@ export const CandidateOnboardingPanel: React.FC<Props> = ({ onNotify }) => {
     }
   };
 
+  const handleSaveForms = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingForm(true);
+    try {
+      const payload = Object.entries(formValues).map(([fieldKey, value]) => ({ fieldKey, value }));
+      await platformApi.saveOnboardingFormResponses(rec.id, payload);
+      onNotify('success', 'Information saved successfully');
+      await load();
+    } catch {
+      onNotify('error', 'Failed to save form responses');
+    } finally {
+      setSavingForm(false);
+    }
+  };
+
   const handleSignAgreement = async (sigId: string) => {
     try {
-      await platformApi.signMyAgreement(sigId, 'Self-service authenticated acceptance');
+      await platformApi.signMyAgreement(sigId, 'Authenticated employee acceptance');
       onNotify('success', 'Agreement signed successfully');
       await load();
     } catch {
@@ -91,283 +172,414 @@ export const CandidateOnboardingPanel: React.FC<Props> = ({ onNotify }) => {
     }
   };
 
-  const handleSubmitPayroll = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      await platformApi.updateMyPayroll(rec.id, {
-        bankName,
-        accountHolderName,
-        accountNumber: accountNumber || undefined,
-        ifscOrRoutingCode: ifsc,
-        panNumber: pan,
-        pfUanNumber: pfUan,
-        taxRegime,
-      });
-      setAccountNumber('');
-      onNotify('success', 'Bank & tax details submitted for Finance verification');
-      await load();
-    } catch {
-      onNotify('error', 'Failed to submit bank details');
-    }
-  };
-
   return (
-    <div className="space-y-5">
-      <div className="bg-white p-5 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-lg font-bold text-slate-900">{rec.positionTitle}</h2>
-          <p className="text-xs text-slate-500">
-            Joining Date: {rec.startDate} · Stage: {rec.lifecycleStage} · Activation: {rec.activationStatus}
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <div className="text-right">
-            <div className="text-xs text-slate-500">Overall Progress</div>
-            <div className="text-sm font-bold text-slate-900">{rec.progressPercent}% ({rec.completedTaskCount}/{rec.totalTaskCount})</div>
-          </div>
-          <span className={`px-2.5 py-1 rounded text-xs font-semibold ${getStatusBadgeClass(rec.status)}`}>{rec.status}</span>
-        </div>
-      </div>
-
-      <div className="flex flex-wrap gap-2">
-        {[
-          { id: 'overview', label: 'Tasks & Alerts' },
-          { id: 'documents', label: `Documents (${current.documents.length})` },
-          { id: 'agreements', label: `Agreements (${current.agreements.length})` },
-          { id: 'payroll', label: 'Bank & Tax Info' },
-          { id: 'assets', label: `IT & Assets (${current.assets.length})` },
-          { id: 'orientation', label: `Orientation (${current.orientationSessions.length})` },
-        ].map((t) => (
-          <button
-            key={t.id}
-            onClick={() => setSubTab(t.id as typeof subTab)}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-medium border ${
-              subTab === t.id ? 'bg-brand-600 text-white border-brand-600' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-
-      {subTab === 'overview' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          <div className="bg-white p-5 rounded-xl border border-slate-200 space-y-3">
-            <h3 className="text-sm font-semibold text-slate-900">Your Onboarding Tasks</h3>
-            {current.tasks.map((t) => (
-              <div key={t.id} className="flex items-center justify-between border-t border-slate-100 pt-2.5 text-xs">
-                <div>
-                  <div className="font-medium text-slate-900">{t.title}</div>
-                  <div className="text-slate-500">{t.assignedDepartment} · Due: {t.dueDate || '—'}</div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className={`px-2 py-0.5 rounded font-medium ${getStatusBadgeClass(t.status)}`}>{t.status}</span>
-                  {t.assignedDepartment === 'EMPLOYEE' && t.status !== 'COMPLETED' && (
-                    <button
-                      onClick={() => void platformApi.updateMyOnboardingTaskStatus(t.id, 'COMPLETED').then(load)}
-                      className="px-2 py-0.5 rounded bg-emerald-600 text-white"
-                    >
-                      Mark Done
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="bg-white p-5 rounded-xl border border-slate-200 space-y-3">
-            <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
-              <Bell className="h-4 w-4 text-brand-600" /> Notifications
-            </h3>
-            {current.notifications.length === 0 ? (
-              <p className="text-xs text-slate-500">No notifications yet.</p>
-            ) : (
-              current.notifications.map((n) => (
-                <div key={n.id} className={`p-3 rounded-lg border text-xs ${n.read ? 'bg-slate-50 border-slate-200' : 'bg-brand-50/40 border-brand-200'}`}>
-                  <div className="flex justify-between">
-                    <span className="font-semibold text-slate-900">{n.title}</span>
-                    {!n.read && (
-                      <button onClick={() => void platformApi.markOnboardingNotificationRead(n.id).then(load)} className="text-brand-600 hover:underline">
-                        Mark read
-                      </button>
-                    )}
-                  </div>
-                  <p className="text-slate-600 mt-1">{n.message}</p>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      )}
-
-      {subTab === 'documents' && (
-        <div className="bg-white p-5 rounded-xl border border-slate-200 space-y-3">
-          <h3 className="text-sm font-semibold text-slate-900">Required Verification Documents</h3>
-          {current.documents.map((doc) => (
-            <div key={doc.id} className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 text-xs">
-              <div>
-                <div className="font-medium text-slate-900">{doc.documentName}</div>
-                <div className="text-slate-500">{doc.category.replace(/_/g, ' ')} {doc.fileName ? `· ${doc.fileName}` : ''}</div>
-                {doc.rejectionReason && <div className="text-rose-600 mt-0.5">Action required: {doc.rejectionReason}</div>}
-              </div>
-              <div className="flex items-center gap-2">
-                <span className={`px-2 py-0.5 rounded font-medium ${getStatusBadgeClass(doc.status)}`}>{doc.status}</span>
-                {doc.hasFile && (
-                  <button
-                    onClick={() => void platformApi.downloadMyOnboardingDocument(doc.id).then((b) => triggerBlobDownload(b, doc.fileName || 'document'))}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300"
-                  >
-                    <Download className="h-3 w-3" />
-                  </button>
-                )}
-                {doc.status !== 'APPROVED' && (
-                  <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-brand-600 text-white cursor-pointer">
-                    <Upload className="h-3 w-3" /> {doc.hasFile ? 'Re-upload' : 'Upload'}
-                    <input
-                      type="file"
-                      className="hidden"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) void handleUploadDoc(doc.id, f);
-                      }}
-                    />
-                  </label>
-                )}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {subTab === 'agreements' && (
-        <div className="bg-white p-5 rounded-xl border border-slate-200 space-y-3">
-          <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
-            <FileSignature className="h-4 w-4 text-brand-600" /> Employment Agreements & Policies
-          </h3>
-          {current.agreements.length === 0 ? (
-            <p className="text-xs text-slate-500">No agreements assigned yet.</p>
-          ) : (
-            current.agreements.map((s) => (
-              <div key={s.id} className="p-4 rounded-lg border border-slate-200 space-y-2 text-xs">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <div className="font-semibold text-slate-900 text-sm">{s.agreementTitle} (v{s.agreementVersion})</div>
-                    <div className="text-slate-500">Provider: {s.providerName} · Envelope: {s.externalEnvelopeId || 'Pending'}</div>
-                  </div>
-                  <span className={`px-2 py-0.5 rounded font-medium ${getStatusBadgeClass(s.status)}`}>{s.status}</span>
-                </div>
-                {s.agreementContentText && <p className="text-slate-600 bg-slate-50 p-2.5 rounded">{s.agreementContentText}</p>}
-                <div className="flex gap-2">
-                  <button
-                    onClick={() => void platformApi.downloadMyAgreement(s.id).then((b) => triggerBlobDownload(b, s.signedFileName || `${s.agreementTitle}.txt`))}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300"
-                  >
-                    <Download className="h-3 w-3" /> Preview / Download
-                  </button>
-                  {s.status !== 'SIGNED' && (
-                    <button onClick={() => void handleSignAgreement(s.id)} className="inline-flex items-center gap-1 px-3 py-1 rounded bg-emerald-600 text-white font-medium">
-                      <CheckCircle2 className="h-3 w-3" /> Accept & E-Sign
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))
-          )}
-        </div>
-      )}
-
-      {subTab === 'payroll' && (
-        <form onSubmit={(e) => void handleSubmitPayroll(e)} className="bg-white p-5 rounded-xl border border-slate-200 space-y-3 max-w-2xl">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
-              <Landmark className="h-4 w-4 text-brand-600" /> Bank & Tax Details
-            </h3>
-            {current.payroll && (
-              <span className={`px-2 py-0.5 rounded text-xs font-medium ${getStatusBadgeClass(current.payroll.status)}`}>{current.payroll.status}</span>
-            )}
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-            <input required value={bankName} onChange={(e) => setBankName(e.target.value)} placeholder="Bank Name" className="rounded-lg border border-slate-300 px-3 py-1.5" />
-            <input required value={accountHolderName} onChange={(e) => setAccountHolderName(e.target.value)} placeholder="Account Holder Name" className="rounded-lg border border-slate-300 px-3 py-1.5" />
-            <input value={accountNumber} onChange={(e) => setAccountNumber(e.target.value)} placeholder={`Account Number (${current.payroll?.accountNumberMasked || 'required'})`} className="rounded-lg border border-slate-300 px-3 py-1.5" />
-            <input required value={ifsc} onChange={(e) => setIfsc(e.target.value)} placeholder="IFSC / Routing Code" className="rounded-lg border border-slate-300 px-3 py-1.5" />
-            <input required value={pan} onChange={(e) => setPan(e.target.value)} placeholder="PAN Number" className="rounded-lg border border-slate-300 px-3 py-1.5" />
-            <input value={pfUan} onChange={(e) => setPfUan(e.target.value)} placeholder="PF / UAN Number (optional)" className="rounded-lg border border-slate-300 px-3 py-1.5" />
-          </div>
-          <select value={taxRegime} onChange={(e) => setTaxRegime(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm bg-white">
-            <option value="NEW">New Tax Regime</option>
-            <option value="OLD">Old Tax Regime</option>
-          </select>
+    <div className="space-y-6">
+      {/* Welcome & Summary Banner */}
+      <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <button type="submit" className="px-4 py-2 rounded-lg bg-brand-600 text-white text-xs font-medium hover:bg-brand-700">
-              Submit Bank & Tax Details
-            </button>
+            <div className="text-xs font-semibold uppercase tracking-wider text-brand-600">
+              Welcome to Your Onboarding
+            </div>
+            <h2 className="text-xl font-bold text-slate-900 mt-0.5">
+              Hello, {rec.candidateName}
+            </h2>
+            <p className="text-xs text-slate-500 mt-1">
+              {rec.positionTitle} · {rec.departmentName || 'Department Pending'} · Joining Date:{' '}
+              <strong>{rec.startDate}</strong>
+              {rec.employeeId && (
+                <> · Employee ID: <span className="font-mono font-semibold text-slate-800">{rec.employeeId}</span></>
+              )}
+            </p>
           </div>
-        </form>
-      )}
 
-      {subTab === 'assets' && (
-        <div className="bg-white p-5 rounded-xl border border-slate-200 space-y-3">
-          <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
-            <Laptop className="h-4 w-4 text-brand-600" /> IT Accounts & Allocated Assets
-          </h3>
-          {current.itProvisioning && (
-            <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <div>Corporate Email: <strong>{current.itProvisioning.corporateEmail || 'Pending'}</strong> ({current.itProvisioning.emailStatus})</div>
-              <div>SSO Account: <strong>{current.itProvisioning.ssoAccountId || 'Pending'}</strong> ({current.itProvisioning.ssoStatus})</div>
-              <div>ID Card: <strong>{current.itProvisioning.idCardNumber || 'Pending'}</strong> ({current.itProvisioning.idCardStatus})</div>
+          <div className="flex items-center gap-4 bg-slate-50 px-4 py-3 rounded-xl border border-slate-200">
+            <div>
+              <div className="text-[11px] text-slate-500 font-medium">Overall Completion</div>
+              <div className="text-2xl font-bold text-brand-600">{rec.progressPercent}%</div>
             </div>
-          )}
-          {current.assets.map((a) => (
-            <div key={a.id} className="flex items-center justify-between border-t border-slate-100 pt-2.5 text-xs">
-              <div>
-                <div className="font-medium text-slate-900">{a.assetType} — {a.assetName}</div>
-                <div className="text-slate-500">Tag: {a.assetTag || '—'} · Serial: {a.serialNumber || '—'}</div>
+            <div className="h-10 w-px bg-slate-200" />
+              <div className="text-xs space-y-0.5">
+                <div className="text-slate-700"><strong>{completedTasksCount}</strong> Completed</div>
+                <div className="text-amber-700"><strong>{pendingTasksCount}</strong> Pending</div>
+                <div className={rec.readyToStart ? 'text-emerald-700 font-semibold' : 'text-slate-500'}>
+                  {rec.readyToStart ? 'Ready to Start' : 'Pre-Joining In Progress'}
+                </div>
               </div>
-              <div className="flex items-center gap-2">
-                <span className={`px-2 py-0.5 rounded font-medium ${getStatusBadgeClass(a.status)}`}>{a.status}</span>
-                {a.status === 'ALLOCATED' && (
-                  <button onClick={() => void platformApi.acknowledgeMyAsset(a.id).then(load)} className="px-2.5 py-1 rounded bg-emerald-600 text-white">
-                    Acknowledge Receipt
-                  </button>
-                )}
-              </div>
-            </div>
-          ))}
+          </div>
         </div>
-      )}
 
-      {subTab === 'orientation' && (
-        <div className="bg-white p-5 rounded-xl border border-slate-200 space-y-3">
-          <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
-            <GraduationCap className="h-4 w-4 text-brand-600" /> Orientation & Training
-          </h3>
-          {current.orientationSessions.map((s) => (
-            <div key={s.id} className="border-t border-slate-100 pt-2.5 text-xs flex justify-between items-center">
-              <div>
-                <div className="font-medium text-slate-900">{s.title} ({s.sessionType.replace(/_/g, ' ')})</div>
-                <div className="text-slate-500">{s.scheduledAt ? new Date(s.scheduledAt).toLocaleString() : 'TBD'} · {s.meetingLink || s.location || 'Virtual'}</div>
+        <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+          <div className="h-full bg-brand-600 rounded-full transition-all" style={{ width: `${rec.progressPercent}%` }} />
+        </div>
+      </div>
+
+      {/* Main Split: Vertical Stepper (Left) + Active Stage Workspace (Right) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Vertical Stage Stepper */}
+        <div className="lg:col-span-4 bg-white p-4 rounded-2xl border border-slate-200 space-y-2">
+          <div className="text-xs font-bold uppercase tracking-wider text-slate-500 px-2 pb-1">
+            Onboarding Stages
+          </div>
+          {stages.map((st, idx) => {
+            const stTasks = current.tasks.filter((t) => t.stageId === st.id || t.stageCode === st.code);
+            const stDocs = current.documents.filter((d) => d.stageId === st.id || d.stageCode === st.code);
+            const allDone =
+              (stTasks.length > 0 || stDocs.length > 0) &&
+              stTasks.every((t) => t.status === 'COMPLETED') &&
+              stDocs.every((d) => d.status === 'APPROVED' || d.status === 'UPLOADED');
+            const isSelected = activeStage?.id === st.id;
+
+            return (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => setActiveStageId(st.id)}
+                className={`w-full text-left p-3 rounded-xl border transition flex items-start gap-3 ${
+                  isSelected
+                    ? 'bg-brand-50/70 border-brand-400 shadow-sm'
+                    : 'bg-white border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                <div
+                  className={`h-6 w-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0 mt-0.5 ${
+                    allDone
+                      ? 'bg-emerald-600 text-white'
+                      : isSelected
+                        ? 'bg-brand-600 text-white'
+                        : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  {allDone ? <Check className="h-3.5 w-3.5" /> : idx + 1}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-bold text-slate-900">{st.name}</div>
+                  {st.description && (
+                    <div className="text-[11px] text-slate-500 line-clamp-2 mt-0.5">{st.description}</div>
+                  )}
+                  <div className="text-[10px] text-slate-400 mt-1">
+                    {stTasks.filter((t) => t.status === 'COMPLETED').length}/{stTasks.length} tasks ·{' '}
+                    {stDocs.filter((d) => d.hasFile).length}/{stDocs.length} docs
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Active Stage Details */}
+        <div className="lg:col-span-8 space-y-5">
+          {activeStage && (
+            <div className="bg-white p-5 rounded-2xl border border-slate-200">
+              <div className="text-xs font-semibold text-brand-600 uppercase tracking-wider">
+                Stage {activeStage.sortOrder}
               </div>
-              <span className={`px-2 py-0.5 rounded font-medium ${getStatusBadgeClass(s.status)}`}>{s.status}</span>
-            </div>
-          ))}
-          {current.trainings.map((t) => (
-            <div key={t.id} className="border-t border-slate-100 pt-2.5 text-xs flex justify-between items-center">
-              <div>
-                <div className="font-medium text-slate-900">{t.title}</div>
-                <div className="text-slate-500">Due: {t.dueDate || '—'}</div>
-              </div>
-              {t.status !== 'COMPLETED' ? (
-                <button onClick={() => void platformApi.completeMyTraining(t.id).then(load)} className="px-2.5 py-1 rounded bg-brand-600 text-white">
-                  Complete Training
-                </button>
-              ) : (
-                <span className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 font-medium">COMPLETED</span>
+              <h3 className="text-lg font-bold text-slate-900 mt-0.5">{activeStage.name}</h3>
+              {activeStage.description && (
+                <p className="text-xs text-slate-600 mt-1">{activeStage.description}</p>
               )}
             </div>
-          ))}
+          )}
+
+          {/* Employee Tasks for this Stage */}
+          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-slate-200 font-semibold text-sm text-slate-900">
+              Your Tasks in This Stage ({stageTasks.length})
+            </div>
+            {stageTasks.length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-500">
+                No employee tasks assigned in this stage.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {stageTasks.map((task) => (
+                  <div key={task.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                    <div className="space-y-1">
+                      <div className="font-semibold text-slate-900 text-sm">{task.title}</div>
+                      {task.description && <p className="text-slate-600">{task.description}</p>}
+                      <div className="flex items-center gap-3 text-[11px] text-slate-500">
+                        {task.dueDate && (
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="h-3 w-3" /> Due: {task.dueDate}
+                          </span>
+                        )}
+                        {task.approvalRequired && (
+                          <span className="text-amber-700 font-medium">Requires HR/Manager approval</span>
+                        )}
+                        {task.blockedByPrerequisite && (
+                          <span className="text-rose-600 font-medium">
+                            Sequential: Complete "{task.dependsOnTaskTitle || 'prerequisite'}" first
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${getStatusBadgeClass(task.status)}`}>
+                        {task.status}
+                      </span>
+                      {task.status !== 'COMPLETED' && (
+                        <button
+                          type="button"
+                          disabled={Boolean(task.blockedByPrerequisite)}
+                          onClick={() => void handleTaskAction(task.id, 'COMPLETED')}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-semibold"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" /> Complete
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Requested Documents for this Stage */}
+          {stageDocs.length > 0 && (
+            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-200 font-semibold text-sm text-slate-900">
+                Requested Documents ({stageDocs.length})
+              </div>
+              <div className="divide-y divide-slate-100">
+                {stageDocs.map((doc) => (
+                  <div key={doc.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                    <div>
+                      <div className="font-semibold text-slate-900 text-sm">{doc.documentName}</div>
+                      <div className="text-slate-500 mt-0.5">
+                        {doc.category} · {doc.fileName || 'Pending upload'}
+                      </div>
+                      {doc.rejectionReason && (
+                        <div className="mt-1 inline-flex items-center gap-1 text-rose-600 font-medium">
+                          <AlertCircle className="h-3.5 w-3.5" /> Rejected: {doc.rejectionReason}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${getStatusBadgeClass(doc.status)}`}>
+                        {doc.status}
+                      </span>
+                      {doc.hasFile && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void platformApi
+                              .downloadMyOnboardingDocument(doc.id)
+                              .then((b) => triggerBlobDownload(b, doc.fileName || 'document.pdf'))
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-50"
+                        >
+                          <Download className="h-3.5 w-3.5" /> View
+                        </button>
+                      )}
+                      {doc.status !== 'APPROVED' && (
+                        <label className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 text-white font-semibold cursor-pointer">
+                          <Upload className="h-3.5 w-3.5" /> {doc.hasFile ? 'Re-upload' : 'Upload'}
+                          <input
+                            type="file"
+                            accept=".pdf,.png,.jpg,.jpeg,.doc,.docx"
+                            className="hidden"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) void handleUploadDoc(doc.id, f);
+                            }}
+                          />
+                        </label>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Configurable Employee Information Forms for this Stage */}
+          {stageFormSections.length > 0 && (
+            <form onSubmit={(e) => void handleSaveForms(e)} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-5">
+              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                <h4 className="text-sm font-bold text-slate-900">Information Forms</h4>
+                <button
+                  type="submit"
+                  disabled={savingForm}
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold disabled:opacity-50"
+                >
+                  <Save className="h-3.5 w-3.5" /> {savingForm ? 'Saving...' : 'Save Information'}
+                </button>
+              </div>
+
+              {stageFormSections.map(([sectionName, fields]) => (
+                <div key={sectionName} className="space-y-3">
+                  <div className="text-xs font-bold uppercase tracking-wider text-slate-500">{sectionName}</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    {fields.map((f) => {
+                      const val = formValues[f.fieldKey] || '';
+                      return (
+                        <div key={f.fieldKey} className={f.fieldType === 'TEXTAREA' ? 'sm:col-span-2' : ''}>
+                          <label className="block font-semibold text-slate-700 mb-1">
+                            {f.fieldLabel} {f.mandatory && <span className="text-rose-500">*</span>}
+                          </label>
+                          {f.fieldType === 'TEXTAREA' ? (
+                            <textarea
+                              rows={2}
+                              required={f.mandatory}
+                              value={val}
+                              placeholder={f.placeholder || ''}
+                              onChange={(e) => setFormValues((p) => ({ ...p, [f.fieldKey]: e.target.value }))}
+                              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                            />
+                          ) : f.fieldType === 'DROPDOWN' ? (
+                            <select
+                              required={f.mandatory}
+                              value={val}
+                              onChange={(e) => setFormValues((p) => ({ ...p, [f.fieldKey]: e.target.value }))}
+                              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
+                            >
+                              <option value="">-- Select --</option>
+                              {f.options.map((opt) => (
+                                <option key={opt} value={opt}>{opt}</option>
+                              ))}
+                            </select>
+                          ) : f.fieldType === 'RADIO' ? (
+                            <div className="flex flex-wrap gap-3 pt-1">
+                              {f.options.map((o) => (
+                                <label key={o} className="inline-flex items-center gap-1.5 text-xs">
+                                  <input
+                                    type="radio"
+                                    name={f.fieldKey}
+                                    value={o}
+                                    checked={val === o}
+                                    onChange={(e) => setFormValues((p) => ({ ...p, [f.fieldKey]: e.target.value }))}
+                                  />
+                                  {o}
+                                </label>
+                              ))}
+                            </div>
+                          ) : f.fieldType === 'CHECKBOX' ? (
+                            <label className="inline-flex items-center gap-2 text-xs pt-1">
+                              <input
+                                type="checkbox"
+                                checked={val === 'true'}
+                                onChange={(e) => setFormValues((p) => ({ ...p, [f.fieldKey]: String(e.target.checked) }))}
+                              />
+                              <span>{f.placeholder || 'Yes / Confirmed'}</span>
+                            </label>
+                          ) : (
+                            <input
+                              type={
+                                f.fieldType === 'DATE'
+                                  ? 'date'
+                                  : f.fieldType === 'NUMBER'
+                                    ? 'number'
+                                    : f.fieldType === 'EMAIL'
+                                      ? 'email'
+                                      : f.fieldType === 'PHONE'
+                                        ? 'tel'
+                                        : 'text'
+                              }
+                              required={f.mandatory}
+                              value={val}
+                              placeholder={f.placeholder || ''}
+                              onChange={(e) => setFormValues((p) => ({ ...p, [f.fieldKey]: e.target.value }))}
+                              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                            />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </form>
+          )}
+
+          {/* Company Agreements & Policies */}
+          {current.agreements.length > 0 && (
+            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-200 font-semibold text-sm text-slate-900 flex items-center gap-2">
+                <FileSignature className="h-4 w-4 text-brand-600" /> Company Agreements & Policies ({current.agreements.length})
+              </div>
+              <div className="divide-y divide-slate-100">
+                {current.agreements.map((agr) => (
+                  <div key={agr.id} className="p-4 flex items-center justify-between gap-3 text-xs">
+                    <div>
+                      <div className="font-semibold text-slate-900">{agr.agreementTitle}</div>
+                      <div className="text-slate-500">v{agr.agreementVersion} · {agr.agreementType}</div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${getStatusBadgeClass(agr.status)}`}>
+                        {agr.status}
+                      </span>
+                      {agr.status !== 'SIGNED' ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleSignAgreement(agr.id)}
+                          className="px-3 py-1.5 rounded-lg bg-brand-600 text-white font-semibold hover:bg-brand-700"
+                        >
+                          Sign Agreement
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void platformApi
+                              .downloadMyAgreement(agr.id)
+                              .then((b: Blob) => triggerBlobDownload(b, `${agr.agreementTitle}_Signed.txt`))
+                          }
+                          className="px-2.5 py-1.5 rounded-lg border border-slate-300"
+                        >
+                          Receipt
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Allocated Assets & Welcome Kit */}
+          {current.assets && current.assets.length > 0 && (
+            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+              <div className="px-5 py-3.5 border-b border-slate-200 font-semibold text-sm text-slate-900">
+                Allocated Assets & Welcome Kit ({current.assets.length})
+              </div>
+              <div className="divide-y divide-slate-100">
+                {current.assets.map((asset) => (
+                  <div key={asset.id} className="p-4 flex items-center justify-between gap-3 text-xs">
+                    <div>
+                      <div className="font-semibold text-slate-900">
+                        {asset.assetType.replace(/_/g, ' ')} · {asset.assetName}
+                      </div>
+                      {asset.assetTag && <div className="text-slate-500">Tag / Size: {asset.assetTag}</div>}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${getStatusBadgeClass(asset.status)}`}>
+                        {asset.status}
+                      </span>
+                      {asset.status === 'ALLOCATED' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void platformApi
+                              .acknowledgeMyAsset(asset.id)
+                              .then(() => {
+                                onNotify('success', 'Item receipt acknowledged');
+                                return load();
+                              })
+                              .catch(() => onNotify('error', 'Unable to acknowledge item'))
+                          }
+                          className="px-3 py-1.5 rounded-lg bg-brand-600 text-white font-semibold hover:bg-brand-700"
+                        >
+                          Acknowledge Receipt
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
-      )}
+      </div>
     </div>
   );
 };

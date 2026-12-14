@@ -13,6 +13,7 @@ import { CreateJobOpeningPage } from './pages/CreateJobOpeningPage';
 import { CandidateDetailsPage } from './pages/CandidateDetailsPage';
 import { InterviewDetailsPage } from './pages/InterviewDetailsPage';
 import { GenerateOfferLetterPage } from './pages/GenerateOfferLetterPage';
+import { OnboardingEmployeeProfilePage } from './pages/OnboardingEmployeeProfilePage';
 import { CandidateDashboard } from './pages/CandidateDashboard';
 import { ActivateAccountPage } from './pages/ActivateAccountPage';
 
@@ -117,6 +118,15 @@ export const App: React.FC = () => {
             element={
               <ProtectedRoute allowedUserTypes={['COMPANY_USER']}>
                 <GenerateOfferLetterPage />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/dashboard/hr/onboarding/employees/:onboardingId"
+            element={
+              <ProtectedRoute allowedUserTypes={['COMPANY_USER']}>
+                <OnboardingEmployeeProfilePage />
               </ProtectedRoute>
             }
           />

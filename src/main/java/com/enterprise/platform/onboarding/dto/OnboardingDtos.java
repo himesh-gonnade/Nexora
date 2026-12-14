@@ -139,6 +139,16 @@ public class OnboardingDtos {
         private Boolean managerApproved;
         private Instant managerApprovedAt;
         private String managerApprovalNotes;
+        private UUID stageId;
+        private String stageCode;
+        private String stageName;
+        private String assignedToType;
+        private boolean mandatory;
+        private int sortOrder;
+        private String remarks;
+        private String executionMode;
+        private String dueDateRule;
+        private boolean blockedByPrerequisite;
     }
 
     @Data
@@ -174,7 +184,13 @@ public class OnboardingDtos {
         private UUID employeeUserId;
         private String employeeId;
         private String officialEmail;
+        private String recruitmentStatus;
+        private String accountStatus;
         private String employmentStatus;
+        private String probationStatus;
+        private boolean readyToStart;
+        private Instant readinessUpdatedAt;
+        private String readinessNotes;
         private boolean joiningConfirmed;
         private Instant joiningConfirmedAt;
         private String holdReason;
@@ -182,6 +198,10 @@ public class OnboardingDtos {
         private int progressPercent;
         private long completedTaskCount;
         private long totalTaskCount;
+        private UUID currentStageId;
+        private String currentStageCode;
+        private String currentStageName;
+        private List<ConfigurableOnboardingDtos.StageProgressDto> stageProgress;
         private List<OnboardingTaskResponse> tasks;
         private Instant createdAt;
         private Instant completedAt;
@@ -282,6 +302,12 @@ public class OnboardingDtos {
         private boolean approvalRequired;
         private UUID dependsOnTaskId;
         private String comments;
+        private UUID stageId;
+        private String assignedToType;
+        private Boolean mandatory;
+        private String remarks;
+        private String executionMode;
+        private String dueDateRule;
     }
 
     @Data
@@ -297,6 +323,12 @@ public class OnboardingDtos {
         private Boolean approvalRequired;
         private UUID dependsOnTaskId;
         private String comments;
+        private UUID stageId;
+        private String assignedToType;
+        private Boolean mandatory;
+        private String remarks;
+        private String executionMode;
+        private String dueDateRule;
     }
 
     @Data
@@ -387,6 +419,12 @@ public class OnboardingDtos {
         private boolean mandatory;
         private boolean verificationRequired;
         private boolean active;
+        private UUID stageId;
+        private String stageCode;
+        private String stageName;
+        private String uploadedByRole;
+        private int sortOrder;
+        private UUID templateId;
     }
 
     @Data
@@ -398,6 +436,11 @@ public class OnboardingDtos {
         private String description;
         private boolean mandatory = true;
         private boolean verificationRequired = true;
+        private Boolean active;
+        private UUID stageId;
+        private String uploadedByRole;
+        private Integer sortOrder;
+        private UUID templateId;
     }
 
     @Data
@@ -424,6 +467,10 @@ public class OnboardingDtos {
         private String verifiedByName;
         private Instant verifiedAt;
         private int versionNumber;
+        private UUID stageId;
+        private String stageCode;
+        private String stageName;
+        private String remarks;
     }
 
     @Data

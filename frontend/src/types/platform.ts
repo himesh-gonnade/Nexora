@@ -508,6 +508,16 @@ export interface OnboardingTask {
   managerApproved?: boolean;
   managerApprovedAt?: string;
   managerApprovalNotes?: string;
+  stageId?: string;
+  stageCode?: string;
+  stageName?: string;
+  assignedToType?: string;
+  mandatory?: boolean;
+  sortOrder?: number;
+  remarks?: string;
+  executionMode?: 'PARALLEL' | 'SEQUENTIAL' | string;
+  dueDateRule?: 'BEFORE_JOINING' | 'ON_JOINING' | 'AFTER_JOINING' | 'CUSTOM' | string;
+  blockedByPrerequisite?: boolean;
 }
 
 export interface OnboardingRecord {
@@ -539,7 +549,13 @@ export interface OnboardingRecord {
   employeeUserId?: string;
   employeeId?: string;
   officialEmail?: string;
+  recruitmentStatus?: string;
+  accountStatus?: string;
   employmentStatus?: string;
+  probationStatus?: string;
+  readyToStart?: boolean;
+  readinessUpdatedAt?: string;
+  readinessNotes?: string;
   joiningConfirmed: boolean;
   joiningConfirmedAt?: string;
   holdReason?: string;
@@ -547,6 +563,10 @@ export interface OnboardingRecord {
   progressPercent: number;
   completedTaskCount: number;
   totalTaskCount: number;
+  currentStageId?: string;
+  currentStageCode?: string;
+  currentStageName?: string;
+  stageProgress?: StageProgressItem[];
   tasks: OnboardingTask[];
   createdAt: string;
   completedAt?: string;
@@ -604,6 +624,147 @@ export interface OnboardingDocumentConfig {
   mandatory: boolean;
   verificationRequired: boolean;
   active: boolean;
+  stageId?: string;
+  stageCode?: string;
+  stageName?: string;
+  uploadedByRole?: string;
+  sortOrder?: number;
+}
+
+export interface OnboardingStageConfig {
+  id: string;
+  code: string;
+  name: string;
+  description?: string;
+  sortOrder: number;
+  active: boolean;
+  taskCount: number;
+  templateId?: string;
+}
+
+export interface StageTaskConfig {
+  id: string;
+  stageId: string;
+  stageName: string;
+  stageCode: string;
+  title: string;
+  description?: string;
+  assignedToType: string;
+  assignedUserId?: string;
+  assignedUserName?: string;
+  dueDaysOffset: number;
+  mandatory: boolean;
+  requiresApproval: boolean;
+  active: boolean;
+  sortOrder: number;
+  templateId?: string;
+  executionMode?: 'PARALLEL' | 'SEQUENTIAL' | string;
+  prerequisiteTaskId?: string;
+  prerequisiteTaskTitle?: string;
+  dueDateRule?: 'BEFORE_JOINING' | 'ON_JOINING' | 'AFTER_JOINING' | 'CUSTOM' | string;
+  customDueDate?: string;
+}
+
+export interface OnboardingFormFieldConfig {
+  id: string;
+  sectionName: string;
+  fieldKey: string;
+  fieldLabel: string;
+  fieldType: string;
+  options: string[];
+  placeholder?: string;
+  mandatory: boolean;
+  active: boolean;
+  stageId?: string;
+  stageName?: string;
+  stageCode?: string;
+  sortOrder: number;
+  templateId?: string;
+}
+
+export interface OnboardingFormFieldResponse {
+  fieldId: string;
+  sectionName: string;
+  fieldKey: string;
+  fieldLabel: string;
+  fieldType: string;
+  options: string[];
+  placeholder?: string;
+  mandatory: boolean;
+  stageId?: string;
+  stageCode?: string;
+  value: string;
+  updatedAt?: string;
+}
+
+export interface CentralizedOnboardingRow {
+  onboardingId: string;
+  fullName: string;
+  email: string;
+  employeeId?: string;
+  designation: string;
+  departmentId?: string;
+  departmentName?: string;
+  joiningDate: string;
+  currentStageId?: string;
+  currentStageName: string;
+  currentStageCode: string;
+  completionPercentage: number;
+  pendingTasksCount: number;
+  completedTasksCount: number;
+  responsiblePerson: string;
+  status: string;
+  activationStatus: string;
+  reportingManagerId?: string;
+  reportingManagerName?: string;
+  recruitmentStatus?: string;
+  accountStatus?: string;
+  employmentStatus?: string;
+  probationStatus?: string;
+  readyToStart?: boolean;
+  templateId?: string;
+  templateName?: string;
+}
+
+export interface StageProgressItem {
+  stageId: string;
+  stageCode: string;
+  stageName: string;
+  sortOrder: number;
+  status: 'PENDING' | 'IN_PROGRESS' | 'COMPLETED' | 'REOPENED' | string;
+  startedAt?: string;
+  completedAt?: string;
+  reopenedAt?: string;
+  reopenedByName?: string;
+  reopenReason?: string;
+  totalTasks: number;
+  completedTasks: number;
+  mandatoryPendingTasks: number;
+  pendingMandatoryDocs: number;
+}
+
+export interface OnboardingTemplateConfig {
+  id: string;
+  name: string;
+  description?: string;
+  employmentType?: string;
+  departmentId?: string;
+  departmentName?: string;
+  designation?: string;
+  defaultTemplate: boolean;
+  active: boolean;
+  stageCount: number;
+  taskCount: number;
+}
+
+export interface CentralizedOnboardingSummary {
+  totalOnboarding: number;
+  notStarted: number;
+  inProgress: number;
+  pendingEmployeeAction: number;
+  pendingHrAction: number;
+  completed: number;
+  records: CentralizedOnboardingRow[];
 }
 
 export interface OnboardingDocument {
@@ -624,6 +785,10 @@ export interface OnboardingDocument {
   verifiedByName?: string;
   verifiedAt?: string;
   versionNumber: number;
+  stageId?: string;
+  stageCode?: string;
+  stageName?: string;
+  remarks?: string;
 }
 
 export interface DocumentVerificationLog {

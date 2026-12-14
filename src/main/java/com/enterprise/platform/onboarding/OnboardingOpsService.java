@@ -32,6 +32,9 @@ public class OnboardingOpsService {
     private final OnboardingService onboardingService;
     private final OnboardingRecordRepository onboardingRecordRepository;
     private final OnboardingTaskRepository onboardingTaskRepository;
+    private final OnboardingStageRepository stageRepository;
+    private final OnboardingTemplateRepository templateRepository;
+    private final ConfigurableOnboardingService configurableOnboardingService;
     private final EmployeeOnboardingProfileRepository employeeProfileRepository;
     private final OnboardingDocumentConfigRepository documentConfigRepository;
     private final OnboardingDocumentRepository documentRepository;
@@ -56,11 +59,21 @@ public class OnboardingOpsService {
     // Document Configuration & Verification
     // =========================================================================
 
-    @Transactional(readOnly = true)
+    @Transactional
     public List<DocumentConfigDto> listDocumentConfigs() {
+        return listDocumentConfigs(null);
+    }
+
+    @Transactional
+    public List<DocumentConfigDto> listDocumentConfigs(UUID templateId) {
         UUID companyId = TenantContext.requireCompanyId();
-        return documentConfigRepository.findAllByCompanyIdOrderByCategoryAscDocumentNameAsc(companyId)
-                .stream().map(this::toDocConfigDto).toList();
+        Company company = companyRepository.findById(companyId)
+                .orElseThrow(() -> ApiException.notFound("Company not found"));
+        configurableOnboardingService.ensureDefaultWorkflowConfigured(company);
+        List<OnboardingDocumentConfig> list = templateId != null
+                ? documentConfigRepository.findAllByCompanyIdAndTemplateIdOrderByCategoryAscDocumentNameAsc(companyId, templateId)
+                : documentConfigRepository.findAllByCompanyIdAndTemplateIsNullOrderByCategoryAscDocumentNameAsc(companyId);
+        return list.stream().map(this::toDocConfigDto).toList();
     }
 
     @Transactional
@@ -68,16 +81,51 @@ public class OnboardingOpsService {
         UUID companyId = TenantContext.requireCompanyId();
         Company company = companyRepository.findById(companyId)
                 .orElseThrow(() -> ApiException.notFound("Company not found"));
+        OnboardingStage stage = request.getStageId() != null
+                ? stageRepository.findByIdAndCompanyId(request.getStageId(), companyId).orElse(null)
+                : null;
+        OnboardingTemplate template = request.getTemplateId() != null
+                ? templateRepository.findByIdAndCompanyId(request.getTemplateId(), companyId).orElse(stage != null ? stage.getTemplate() : null)
+                : (stage != null ? stage.getTemplate() : null);
         OnboardingDocumentConfig saved = documentConfigRepository.save(OnboardingDocumentConfig.builder()
                 .company(company)
+                .template(template)
                 .category(request.getCategory().trim().toUpperCase(Locale.ROOT))
                 .documentName(request.getDocumentName().trim())
                 .description(request.getDescription())
                 .mandatory(request.isMandatory())
                 .verificationRequired(request.isVerificationRequired())
-                .active(true)
+                .active(request.getActive() == null || request.getActive())
+                .stage(stage)
+                .stageCode(stage != null ? stage.getCode() : null)
+                .uploadedByRole(request.getUploadedByRole() != null && !request.getUploadedByRole().isBlank()
+                        ? request.getUploadedByRole().trim().toUpperCase(Locale.ROOT) : "EMPLOYEE")
+                .sortOrder(request.getSortOrder() != null ? request.getSortOrder() : 1)
                 .build());
         return toDocConfigDto(saved);
+    }
+
+    @Transactional
+    public DocumentConfigDto updateDocumentConfig(UUID configId, CreateDocumentConfigRequest request) {
+        UUID companyId = TenantContext.requireCompanyId();
+        OnboardingDocumentConfig cfg = documentConfigRepository.findByIdAndCompanyId(configId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Document configuration not found"));
+        cfg.setCategory(request.getCategory().trim().toUpperCase(Locale.ROOT));
+        cfg.setDocumentName(request.getDocumentName().trim());
+        if (request.getDescription() != null) cfg.setDescription(request.getDescription());
+        cfg.setMandatory(request.isMandatory());
+        cfg.setVerificationRequired(request.isVerificationRequired());
+        if (request.getActive() != null) cfg.setActive(request.getActive());
+        if (request.getStageId() != null) {
+            OnboardingStage stage = stageRepository.findByIdAndCompanyId(request.getStageId(), companyId).orElse(null);
+            cfg.setStage(stage);
+            cfg.setStageCode(stage != null ? stage.getCode() : null);
+        }
+        if (request.getUploadedByRole() != null && !request.getUploadedByRole().isBlank()) {
+            cfg.setUploadedByRole(request.getUploadedByRole().trim().toUpperCase(Locale.ROOT));
+        }
+        if (request.getSortOrder() != null) cfg.setSortOrder(request.getSortOrder());
+        return toDocConfigDto(documentConfigRepository.save(cfg));
     }
 
     @Transactional
@@ -85,6 +133,14 @@ public class OnboardingOpsService {
         UUID companyId = TenantContext.requireCompanyId();
         OnboardingDocumentConfig cfg = documentConfigRepository.findByIdAndCompanyId(configId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Document configuration not found"));
+        // Safely unlink historical uploaded documents so existing onboarding records are never lost
+        List<OnboardingDocument> existingDocs = documentRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
+        for (OnboardingDocument doc : existingDocs) {
+            if (doc.getConfig() != null && doc.getConfig().getId().equals(configId)) {
+                doc.setConfig(null);
+                documentRepository.save(doc);
+            }
+        }
         documentConfigRepository.delete(cfg);
     }
 
@@ -102,6 +158,35 @@ public class OnboardingOpsService {
                 ? documentRepository.findAllByOnboardingIdAndCompanyIdOrderByCreatedAtAsc(onboardingId, companyId)
                 : documentRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
         return docs.stream().map(this::toDocDto).toList();
+    }
+
+    @Transactional
+    public OnboardingDocumentDto requestDocumentForHire(UUID onboardingId, CreateDocumentConfigRequest request, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        OnboardingRecord record = onboardingRecordRepository.findByIdAndCompanyId(onboardingId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Onboarding record not found"));
+        OnboardingStage stage = request.getStageId() != null
+                ? stageRepository.findByIdAndCompanyId(request.getStageId(), companyId).orElse(record.getCurrentStage())
+                : record.getCurrentStage();
+        OnboardingDocument saved = documentRepository.save(OnboardingDocument.builder()
+                .onboarding(record)
+                .company(record.getCompany())
+                .category(request.getCategory().trim().toUpperCase(Locale.ROOT))
+                .documentName(request.getDocumentName().trim())
+                .stage(stage)
+                .stageCode(stage != null ? stage.getCode() : null)
+                .status(OnboardingDocumentStatus.PENDING_UPLOAD)
+                .remarks(request.getDescription())
+                .build());
+        onboardingService.createNotification(record.getCompany(), record, record.getCandidateUser(),
+                "Additional Document Requested: " + saved.getDocumentName(),
+                "HR requested an additional document: '" + saved.getDocumentName() + "'. Please upload it in My Onboarding.",
+                "DOCUMENT_REQUESTED");
+        onboardingService.logActivity(record.getCompany(), record, actor.getId(), actor.getEmail(),
+                "DOCUMENT_REQUESTED", "ONBOARDING_DOCUMENT", saved.getId().toString(),
+                "Requested additional document: " + saved.getDocumentName());
+        configurableOnboardingService.evaluateStageProgression(record);
+        return toDocDto(saved);
     }
 
     @Transactional
@@ -155,6 +240,7 @@ public class OnboardingOpsService {
                 "DOCUMENT_" + request.getStatus().name(), "ONBOARDING_DOCUMENT", saved.getId().toString(),
                 "Document " + saved.getDocumentName(), null);
         onboardingService.syncWorkflowTasks(saved.getOnboarding());
+        configurableOnboardingService.evaluateStageProgression(saved.getOnboarding());
 
         return toDocDto(saved);
     }
@@ -618,10 +704,16 @@ public class OnboardingOpsService {
             List<TrainingAssignment> trainings = trainingAssignmentRepository.findAllByOnboardingIdOrderByCreatedAtAsc(r.getId());
             List<OnboardingNotification> notifs = notificationRepository.findTop30ByRecipientUserIdOrderByCreatedAtDesc(principal.getId());
 
+            List<OnboardingTask> employeeTasks = tasks.stream()
+                    .filter(t -> "EMPLOYEE".equalsIgnoreCase(t.getAssignedToType())
+                            || t.getAssignedDepartment() == OnboardingDepartment.EMPLOYEE
+                            || (t.getAssignedToUser() != null && t.getAssignedToUser().getId().equals(principal.getId())))
+                    .toList();
+
             return SelfServiceOnboardingResponse.builder()
                     .record(onboardingService.toRecordResponse(r, tasks))
                     .profile(prof != null ? toEmpProfileDto(prof) : null)
-                    .tasks(tasks.stream().map(onboardingService::toTaskResponse).toList())
+                    .tasks(employeeTasks.stream().map(onboardingService::toTaskResponse).toList())
                     .documents(docs.stream().map(this::toDocDto).toList())
                     .agreements(sigs.stream().map(this::toSignatureDto).toList())
                     .itProvisioning(it != null ? toITDto(it) : null)
@@ -658,7 +750,9 @@ public class OnboardingOpsService {
     @Transactional
     public OnboardingDocumentDto uploadMyDocument(UUID onboardingId, UUID documentId, String category, String documentName, MultipartFile file, UserPrincipal principal) {
         OnboardingRecord record = requireOwnedOnboarding(onboardingId, principal.getId());
-        return saveUploadedDocument(record, documentId, category, documentName, file, principal);
+        OnboardingDocumentDto dto = saveUploadedDocument(record, documentId, category, documentName, file, principal);
+        configurableOnboardingService.evaluateStageProgression(record);
+        return dto;
     }
 
     @Transactional
@@ -756,6 +850,12 @@ public class OnboardingOpsService {
         if (task.getAssignedDepartment() != OnboardingDepartment.EMPLOYEE
                 && !principal.getId().equals(task.getAssignedToUser() != null ? task.getAssignedToUser().getId() : null)) {
             throw ApiException.forbidden("You can only update self-service tasks assigned to you");
+        }
+        if ((status == OnboardingTaskStatus.IN_PROGRESS || status == OnboardingTaskStatus.COMPLETED)
+                && "SEQUENTIAL".equalsIgnoreCase(task.getExecutionMode())
+                && task.getDependsOnTask() != null
+                && task.getDependsOnTask().getStatus() != OnboardingTaskStatus.COMPLETED) {
+            throw ApiException.badRequest("Sequential prerequisite task '" + task.getDependsOnTask().getTitle() + "' must be completed first");
         }
         if (status == OnboardingTaskStatus.COMPLETED && (task.isApprovalRequired() || task.isRequiresManagerApproval()) && task.getApprovedAt() == null && !Boolean.TRUE.equals(task.getManagerApproved())) {
             throw ApiException.badRequest("This task requires HR/manager approval");
@@ -1007,7 +1107,14 @@ public class OnboardingOpsService {
         return DocumentConfigDto.builder()
                 .id(c.getId()).category(c.getCategory()).documentName(c.getDocumentName())
                 .description(c.getDescription()).mandatory(c.isMandatory())
-                .verificationRequired(c.isVerificationRequired()).active(c.isActive()).build();
+                .verificationRequired(c.isVerificationRequired()).active(c.isActive())
+                .stageId(c.getStage() != null ? c.getStage().getId() : null)
+                .stageCode(c.getStageCode())
+                .stageName(c.getStage() != null ? c.getStage().getName() : null)
+                .uploadedByRole(c.getUploadedByRole())
+                .sortOrder(c.getSortOrder())
+                .templateId(c.getTemplate() != null ? c.getTemplate().getId() : null)
+                .build();
     }
 
     private OnboardingDocumentDto toDocDto(OnboardingDocument d) {
@@ -1024,7 +1131,12 @@ public class OnboardingOpsService {
                 .uploadedAt(d.getUploadedAt())
                 .verifiedBy(d.getVerifiedBy() != null ? d.getVerifiedBy().getId() : null)
                 .verifiedByName(d.getVerifiedBy() != null ? d.getVerifiedBy().getFullName() : null)
-                .verifiedAt(d.getVerifiedAt()).versionNumber(d.getVersionNumber()).build();
+                .verifiedAt(d.getVerifiedAt()).versionNumber(d.getVersionNumber())
+                .stageId(d.getStage() != null ? d.getStage().getId() : null)
+                .stageCode(d.getStageCode())
+                .stageName(d.getStage() != null ? d.getStage().getName() : null)
+                .remarks(d.getRemarks())
+                .build();
     }
 
     private AgreementDto toAgreementDto(Agreement a) {

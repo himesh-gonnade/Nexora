@@ -3,12 +3,6 @@ import { platformApi } from '../../api/platformApi';
 import type { CompanyUser, Department, OnboardingRecord } from '../../types/platform';
 import { OnboardingDashboardPanel } from './OnboardingDashboardPanel';
 import { NewHiresPanel } from './NewHiresPanel';
-import { DocumentVerificationPanel } from './DocumentVerificationPanel';
-import { AgreementsPanel } from './AgreementsPanel';
-import { OnboardingTasksPanel } from './OnboardingTasksPanel';
-import { ItAssetAllocationPanel } from './ItAssetAllocationPanel';
-import { PayrollBankSetupPanel } from './PayrollBankSetupPanel';
-import { OrientationTrainingPanel } from './OrientationTrainingPanel';
 import { OnboardingSettingsPanel } from './OnboardingSettingsPanel';
 import { OnboardingReportsPanel } from './OnboardingReportsPanel';
 
@@ -51,8 +45,22 @@ export const OnboardingModuleWorkspace: React.FC<Props> = ({
 
   switch (activeTab) {
     case 'onboarding.dashboard':
-      return <OnboardingDashboardPanel departments={departments} onNavigateTab={onNavigateTab} />;
+      return (
+        <OnboardingDashboardPanel
+          departments={departments}
+          companyUsers={companyUsers}
+          hasPerm={hasPerm}
+          onNavigateTab={onNavigateTab}
+          onNotify={onNotify}
+        />
+      );
     case 'onboarding.hires':
+    case 'onboarding.documents':
+    case 'onboarding.agreements':
+    case 'onboarding.tasks':
+    case 'onboarding.it':
+    case 'onboarding.payroll':
+    case 'onboarding.orientation':
       return (
         <NewHiresPanel
           onboards={onboards}
@@ -60,34 +68,6 @@ export const OnboardingModuleWorkspace: React.FC<Props> = ({
           companyUsers={companyUsers}
           hasPerm={hasPerm}
           onRefresh={onRefresh}
-          onNotify={onNotify}
-        />
-      );
-    case 'onboarding.documents':
-      return <DocumentVerificationPanel onboards={onboards} hasPerm={hasPerm} onNotify={onNotify} />;
-    case 'onboarding.agreements':
-      return <AgreementsPanel onboards={onboards} hasPerm={hasPerm} onNotify={onNotify} />;
-    case 'onboarding.tasks':
-      return (
-        <OnboardingTasksPanel
-          onboards={onboards}
-          companyUsers={companyUsers}
-          hasPerm={hasPerm}
-          onRefresh={onRefresh}
-          onNavigateTab={onNavigateTab}
-          onNotify={onNotify}
-        />
-      );
-    case 'onboarding.it':
-      return <ItAssetAllocationPanel onboards={onboards} hasPerm={hasPerm} onNotify={onNotify} />;
-    case 'onboarding.payroll':
-      return <PayrollBankSetupPanel hasPerm={hasPerm} onNotify={onNotify} />;
-    case 'onboarding.orientation':
-      return (
-        <OrientationTrainingPanel
-          onboards={onboards}
-          companyUsers={companyUsers}
-          hasPerm={hasPerm}
           onNotify={onNotify}
         />
       );

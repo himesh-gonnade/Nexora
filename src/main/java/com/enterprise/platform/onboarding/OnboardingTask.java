@@ -101,4 +101,40 @@ public class OnboardingTask extends BaseEntity {
 
     @Column(name = "manager_approval_notes", columnDefinition = "TEXT")
     private String managerApprovalNotes;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "stage_id")
+    private OnboardingStage configurableStage;
+
+    @Column(name = "stage_code", length = 80)
+    private String stageCode;
+
+    @Builder.Default
+    @Column(name = "assigned_to_type", nullable = false, length = 50)
+    private String assignedToType = "HR";
+
+    @Builder.Default
+    @Column(name = "mandatory", nullable = false)
+    private boolean mandatory = true;
+
+    @Builder.Default
+    @Column(name = "sort_order", nullable = false)
+    private int sortOrder = 1;
+
+    @Column(name = "remarks", columnDefinition = "TEXT")
+    private String remarks;
+
+    @Builder.Default
+    @Column(name = "execution_mode", nullable = false, length = 20)
+    private String executionMode = "PARALLEL";
+
+    @Builder.Default
+    @Column(name = "due_date_rule", nullable = false, length = 30)
+    private String dueDateRule = "ON_JOINING";
+
+    @Column(name = "approaching_reminder_sent_at")
+    private Instant approachingReminderSentAt;
+
+    @Column(name = "source_stage_task_id")
+    private java.util.UUID sourceStageTaskId;
 }

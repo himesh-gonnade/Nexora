@@ -27,6 +27,9 @@ public class OnboardingService {
 
     private final OnboardingRecordRepository onboardingRecordRepository;
     private final OnboardingTaskRepository onboardingTaskRepository;
+    private final OnboardingStageRepository onboardingStageRepository;
+    private final OnboardingStageTaskRepository onboardingStageTaskRepository;
+    private final ConfigurableOnboardingService configurableOnboardingService;
     private final OnboardingTemplateRepository templateRepository;
     private final OnboardingTemplateTaskRepository templateTaskRepository;
     private final OnboardingDocumentConfigRepository documentConfigRepository;
@@ -180,6 +183,7 @@ public class OnboardingService {
         logActivity(company, record, candidateUser.getId(), candidateUser.getEmail(),
                 "ONBOARDING_TRIGGERED", "ONBOARDING", record.getId().toString(),
                 "Triggered onboarding for " + positionTitle + " using template " + selectedTemplate.getName());
+        configurableOnboardingService.evaluateStageProgression(record);
 
         auditService.log(companyId, candidateUser.getId(), candidateUser.getEmail(),
                 "ONBOARDING_TRIGGERED", "ONBOARDING", record.getId().toString(),
@@ -538,7 +542,14 @@ public class OnboardingService {
             record.setJoiningConfirmedAt(Instant.now());
         }
         record.setLifecycleStage(OnboardingLifecycleStage.ACTIVATED);
+        record.setAccountStatus("ACTIVE");
+        record.setRecruitmentStatus("HIRED");
+        record.setEmploymentStatus(record.getStartDate() != null && !record.getStartDate().isAfter(LocalDate.now()) ? "ACTIVE" : "PRE_JOINING");
+        if ("NOT_APPLICABLE".equals(record.getProbationStatus())) {
+            record.setProbationStatus("IN_PROGRESS");
+        }
         OnboardingRecord saved = onboardingRecordRepository.save(record);
+        configurableOnboardingService.evaluateStageProgression(saved);
 
         createNotification(saved.getCompany(), saved, candidateUser,
                 "Employee Profile Activated",
@@ -628,6 +639,10 @@ public class OnboardingService {
                 ? onboardingTaskRepository.findByIdAndCompanyId(request.getDependsOnTaskId(), companyId).orElse(null)
                 : null;
 
+        OnboardingStage configStage = request.getStageId() != null
+                ? onboardingStageRepository.findByIdAndCompanyId(request.getStageId(), companyId).orElse(null)
+                : null;
+
         OnboardingTask task = onboardingTaskRepository.save(OnboardingTask.builder()
                 .onboarding(record)
                 .company(record.getCompany())
@@ -639,6 +654,16 @@ public class OnboardingService {
                 .assignedToUser(assignee)
                 .priority(request.getPriority() != null ? request.getPriority() : TaskPriority.MEDIUM)
                 .stage(request.getStage() != null ? request.getStage() : OnboardingLifecycleStage.PRE_JOINING)
+                .configurableStage(configStage)
+                .stageCode(configStage != null ? configStage.getCode() : null)
+                .assignedToType(request.getAssignedToType() != null && !request.getAssignedToType().isBlank()
+                        ? request.getAssignedToType().trim().toUpperCase(Locale.ROOT) : "HR")
+                .mandatory(request.getMandatory() == null || request.getMandatory())
+                .remarks(request.getRemarks())
+                .executionMode(request.getExecutionMode() != null && !request.getExecutionMode().isBlank()
+                        ? request.getExecutionMode().trim().toUpperCase(Locale.ROOT) : "PARALLEL")
+                .dueDateRule(request.getDueDateRule() != null && !request.getDueDateRule().isBlank()
+                        ? request.getDueDateRule().trim().toUpperCase(Locale.ROOT) : "ON_JOINING")
                 .approvalRequired(request.isApprovalRequired())
                 .dependsOnTask(dependency)
                 .comments(request.getComments())
@@ -679,6 +704,24 @@ public class OnboardingService {
         }
         if (request.getPriority() != null) task.setPriority(request.getPriority());
         if (request.getStage() != null) task.setStage(request.getStage());
+        if (request.getStageId() != null) {
+            OnboardingStage configStage = onboardingStageRepository.findByIdAndCompanyId(request.getStageId(), companyId).orElse(null);
+            if (configStage != null) {
+                task.setConfigurableStage(configStage);
+                task.setStageCode(configStage.getCode());
+            }
+        }
+        if (request.getAssignedToType() != null && !request.getAssignedToType().isBlank()) {
+            task.setAssignedToType(request.getAssignedToType().trim().toUpperCase(Locale.ROOT));
+        }
+        if (request.getMandatory() != null) task.setMandatory(request.getMandatory());
+        if (request.getRemarks() != null) task.setRemarks(request.getRemarks());
+        if (request.getExecutionMode() != null && !request.getExecutionMode().isBlank()) {
+            task.setExecutionMode(request.getExecutionMode().trim().toUpperCase(Locale.ROOT));
+        }
+        if (request.getDueDateRule() != null && !request.getDueDateRule().isBlank()) {
+            task.setDueDateRule(request.getDueDateRule().trim().toUpperCase(Locale.ROOT));
+        }
         if (request.getApprovalRequired() != null) task.setApprovalRequired(request.getApprovalRequired());
         if (request.getComments() != null) task.setComments(request.getComments());
         if (request.getStatus() != null) {
@@ -927,6 +970,13 @@ public class OnboardingService {
     // =========================================================================
 
     private void validateTaskCompletionRules(OnboardingTask task, OnboardingTaskStatus targetStatus) {
+        if (targetStatus == OnboardingTaskStatus.IN_PROGRESS || targetStatus == OnboardingTaskStatus.COMPLETED) {
+            if ("SEQUENTIAL".equalsIgnoreCase(task.getExecutionMode())
+                    && task.getDependsOnTask() != null
+                    && task.getDependsOnTask().getStatus() != OnboardingTaskStatus.COMPLETED) {
+                throw ApiException.badRequest("Sequential prerequisite task '" + task.getDependsOnTask().getTitle() + "' must be completed first");
+            }
+        }
         if (targetStatus == OnboardingTaskStatus.COMPLETED) {
             if (task.getDependsOnTask() != null && task.getDependsOnTask().getStatus() != OnboardingTaskStatus.COMPLETED) {
                 throw ApiException.badRequest("Cannot complete task until dependency '" + task.getDependsOnTask().getTitle() + "' is completed");
@@ -941,38 +991,94 @@ public class OnboardingService {
         if (record.getStatus() == OnboardingStatus.ON_HOLD || record.getStatus() == OnboardingStatus.CANCELLED) {
             return;
         }
-        List<OnboardingTask> allTasks = onboardingTaskRepository.findAllByOnboardingIdAndCompanyIdOrderByCreatedAtAsc(record.getId(), companyId);
-        if (allTasks.isEmpty()) return;
-
-        boolean allCompleted = allTasks.stream().allMatch(t -> t.getStatus() == OnboardingTaskStatus.COMPLETED);
-        boolean anyStarted = allTasks.stream().anyMatch(t -> t.getStatus() != OnboardingTaskStatus.PENDING);
-
-        if (allCompleted) {
-            record.setStatus(OnboardingStatus.COMPLETED);
-            if (record.getCompletedAt() == null) {
-                record.setCompletedAt(Instant.now());
-            }
-            if (record.getActivatedMembership() != null) {
-                record.getActivatedMembership().setEmploymentStatus("ACTIVE");
-                membershipRepository.save(record.getActivatedMembership());
-            }
-        } else if (anyStarted) {
-            record.setStatus(OnboardingStatus.IN_PROGRESS);
-            if (record.getActivatedMembership() != null && "PRE_ONBOARDING".equals(record.getActivatedMembership().getEmploymentStatus())) {
-                record.getActivatedMembership().setEmploymentStatus("ONBOARDING");
-                membershipRepository.save(record.getActivatedMembership());
-            }
-        } else {
-            record.setStatus(OnboardingStatus.NOT_STARTED);
+        configurableOnboardingService.evaluateStageProgression(record);
+        if (record.getStatus() == OnboardingStatus.COMPLETED && record.getActivatedMembership() != null) {
+            record.getActivatedMembership().setEmploymentStatus("ACTIVE");
+            membershipRepository.save(record.getActivatedMembership());
+        } else if (record.getActivatedMembership() != null && "PRE_ONBOARDING".equals(record.getActivatedMembership().getEmploymentStatus())) {
+            record.getActivatedMembership().setEmploymentStatus("ONBOARDING");
+            membershipRepository.save(record.getActivatedMembership());
         }
-        onboardingRecordRepository.save(record);
     }
 
     @Transactional
     public void ensureOnboardingInitialized(OnboardingRecord record) {
         Company company = record.getCompany();
         UUID companyId = company.getId();
+        configurableOnboardingService.ensureDefaultWorkflowConfigured(company);
         ensureDefaultDocumentConfigs(company);
+
+        UUID templateId = record.getTemplate() != null ? record.getTemplate().getId() : null;
+
+        if (record.getCurrentStage() == null) {
+            List<OnboardingStage> stages = templateId != null
+                    ? onboardingStageRepository.findAllByCompanyIdAndTemplateIdAndActiveTrueOrderBySortOrderAscCreatedAtAsc(companyId, templateId)
+                    : onboardingStageRepository.findAllByCompanyIdAndTemplateIsNullAndActiveTrueOrderBySortOrderAscCreatedAtAsc(companyId);
+            if (stages.isEmpty() && templateId != null) {
+                stages = onboardingStageRepository.findAllByCompanyIdAndTemplateIsNullAndActiveTrueOrderBySortOrderAscCreatedAtAsc(companyId);
+            }
+            if (!stages.isEmpty()) {
+                record.setCurrentStage(stages.get(0));
+                onboardingRecordRepository.save(record);
+            }
+        }
+
+        if (onboardingTaskRepository.findAllByOnboardingIdAndCompanyIdOrderByCreatedAtAsc(record.getId(), companyId).isEmpty()) {
+            List<OnboardingStageTask> stageTasks = templateId != null
+                    ? onboardingStageTaskRepository.findAllByCompanyIdAndTemplateIdAndActiveTrueOrderBySortOrderAscCreatedAtAsc(companyId, templateId)
+                    : onboardingStageTaskRepository.findAllByCompanyIdAndTemplateIsNullAndActiveTrueOrderBySortOrderAscCreatedAtAsc(companyId);
+            if (stageTasks.isEmpty() && templateId != null) {
+                stageTasks = onboardingStageTaskRepository.findAllByCompanyIdAndTemplateIsNullAndActiveTrueOrderBySortOrderAscCreatedAtAsc(companyId);
+            }
+
+            Map<UUID, OnboardingTask> createdByStageTaskId = new HashMap<>();
+            List<OnboardingStageTask> withPrereq = new ArrayList<>();
+            for (OnboardingStageTask st : stageTasks) {
+                if (!st.getStage().isActive()) continue;
+                OnboardingDepartment dept = switch (st.getAssignedToType()) {
+                    case "EMPLOYEE" -> OnboardingDepartment.EMPLOYEE;
+                    case "IT_ADMIN" -> OnboardingDepartment.IT;
+                    case "REPORTING_MANAGER" -> OnboardingDepartment.REPORTING_MANAGER;
+                    default -> OnboardingDepartment.HR;
+                };
+                LocalDate computedDue = configurableOnboardingService.computeDueDate(
+                        record.getStartDate(), st.getDueDateRule(), st.getDueDaysOffset(), st.getCustomDueDate());
+                OnboardingTask savedTask = onboardingTaskRepository.save(OnboardingTask.builder()
+                        .onboarding(record)
+                        .company(company)
+                        .title(st.getTitle())
+                        .description(st.getDescription())
+                        .status(OnboardingTaskStatus.PENDING)
+                        .dueDate(computedDue)
+                        .dueDateRule(st.getDueDateRule())
+                        .executionMode(st.getExecutionMode())
+                        .sourceStageTaskId(st.getId())
+                        .assignedDepartment(dept)
+                        .assignedToUser(st.getAssignedUser() != null ? st.getAssignedUser()
+                                : ("REPORTING_MANAGER".equals(st.getAssignedToType()) ? record.getReportingManager() : null))
+                        .configurableStage(st.getStage())
+                        .stageCode(st.getStage().getCode())
+                        .assignedToType(st.getAssignedToType())
+                        .mandatory(st.isMandatory())
+                        .approvalRequired(st.isRequiresApproval())
+                        .requiresManagerApproval("REPORTING_MANAGER".equals(st.getAssignedToType()) && st.isRequiresApproval())
+                        .sortOrder(st.getSortOrder())
+                        .build());
+                createdByStageTaskId.put(st.getId(), savedTask);
+                if (st.getPrerequisiteTask() != null) {
+                    withPrereq.add(st);
+                }
+                configurableOnboardingService.notifyTaskAssigned(savedTask);
+            }
+            for (OnboardingStageTask st : withPrereq) {
+                OnboardingTask t = createdByStageTaskId.get(st.getId());
+                OnboardingTask prereq = createdByStageTaskId.get(st.getPrerequisiteTask().getId());
+                if (t != null && prereq != null) {
+                    t.setDependsOnTask(prereq);
+                    onboardingTaskRepository.save(t);
+                }
+            }
+        }
 
         if (employeeProfileRepository.findByOnboardingId(record.getId()).isEmpty()) {
             employeeProfileRepository.save(EmployeeOnboardingProfile.builder()
@@ -1001,8 +1107,12 @@ public class OnboardingService {
                     .build());
         }
         if (documentRepository.findAllByOnboardingIdOrderByCreatedAtAsc(record.getId()).isEmpty()) {
-            List<OnboardingDocumentConfig> docConfigs = documentConfigRepository
-                    .findAllByCompanyIdAndActiveTrueOrderByCategoryAscDocumentNameAsc(companyId);
+            List<OnboardingDocumentConfig> docConfigs = templateId != null
+                    ? documentConfigRepository.findAllByCompanyIdAndTemplateIdAndActiveTrueOrderByCategoryAscDocumentNameAsc(companyId, templateId)
+                    : documentConfigRepository.findAllByCompanyIdAndTemplateIsNullAndActiveTrueOrderByCategoryAscDocumentNameAsc(companyId);
+            if (docConfigs.isEmpty() && templateId != null) {
+                docConfigs = documentConfigRepository.findAllByCompanyIdAndTemplateIsNullAndActiveTrueOrderByCategoryAscDocumentNameAsc(companyId);
+            }
             for (OnboardingDocumentConfig cfg : docConfigs) {
                 if (cfg.isMandatory()) {
                     documentRepository.save(OnboardingDocument.builder()
@@ -1011,6 +1121,8 @@ public class OnboardingService {
                             .config(cfg)
                             .category(cfg.getCategory())
                             .documentName(cfg.getDocumentName())
+                            .stage(cfg.getStage())
+                            .stageCode(cfg.getStageCode())
                             .status(OnboardingDocumentStatus.PENDING_UPLOAD)
                             .build());
                 }
@@ -1032,6 +1144,7 @@ public class OnboardingService {
                         .build());
             }
         }
+        configurableOnboardingService.evaluateStageProgression(record);
     }
 
     @Transactional
@@ -1131,35 +1244,102 @@ public class OnboardingService {
     }
 
     private void generateTasksFromTemplate(OnboardingRecord record, OnboardingTemplate template, OnboardingSettings settings) {
-        List<OnboardingTemplateTask> tplTasks = templateTaskRepository
-                .findAllByTemplateIdAndCompanyIdOrderBySortOrderAscCreatedAtAsc(template.getId(), record.getCompany().getId());
+        UUID companyId = record.getCompany().getId();
+        List<OnboardingStageTask> stageTasks = template != null
+                ? onboardingStageTaskRepository.findAllByCompanyIdAndTemplateIdAndActiveTrueOrderBySortOrderAscCreatedAtAsc(companyId, template.getId())
+                : List.of();
+        if (stageTasks.isEmpty()) {
+            List<OnboardingTemplateTask> tplTasks = template != null
+                    ? templateTaskRepository.findAllByTemplateIdAndCompanyIdOrderBySortOrderAscCreatedAtAsc(template.getId(), companyId)
+                    : List.of();
+            if (!tplTasks.isEmpty()) {
+                Map<Integer, OnboardingTask> createdByOrder = new HashMap<>();
+                for (OnboardingTemplateTask tt : tplTasks) {
+                    User defaultOwner = switch (tt.getAssignedDepartment()) {
+                        case HR -> settings.getDefaultHrOwner();
+                        case IT -> settings.getDefaultItOwner();
+                        case FINANCE -> settings.getDefaultFinanceOwner();
+                        case REPORTING_MANAGER -> record.getReportingManager();
+                        case EMPLOYEE -> record.getCandidateUser();
+                        default -> record.getCoordinatorUser();
+                    };
+                    OnboardingTask dep = tt.getDependencyOrder() != null ? createdByOrder.get(tt.getDependencyOrder()) : null;
+                    OnboardingTask saved = onboardingTaskRepository.save(OnboardingTask.builder()
+                            .onboarding(record)
+                            .company(record.getCompany())
+                            .title(tt.getTitle())
+                            .description(tt.getDescription())
+                            .assignedDepartment(tt.getAssignedDepartment())
+                            .assignedToUser(defaultOwner)
+                            .priority(tt.getPriority())
+                            .stage(tt.getStage())
+                            .approvalRequired(tt.isApprovalRequired())
+                            .dependsOnTask(dep)
+                            .status(OnboardingTaskStatus.PENDING)
+                            .dueDate(record.getStartDate().plusDays(tt.getDueDaysOffset()))
+                            .build());
+                    createdByOrder.put(tt.getSortOrder(), saved);
+                }
+                return;
+            }
+            stageTasks = onboardingStageTaskRepository
+                    .findAllByCompanyIdAndTemplateIsNullAndActiveTrueOrderBySortOrderAscCreatedAtAsc(companyId);
+        }
 
-        Map<Integer, OnboardingTask> createdByOrder = new HashMap<>();
-        for (OnboardingTemplateTask tt : tplTasks) {
-            User defaultOwner = switch (tt.getAssignedDepartment()) {
-                case HR -> settings.getDefaultHrOwner();
-                case IT -> settings.getDefaultItOwner();
-                case FINANCE -> settings.getDefaultFinanceOwner();
-                case REPORTING_MANAGER -> record.getReportingManager();
-                case EMPLOYEE -> record.getCandidateUser();
-                default -> record.getCoordinatorUser();
+        Map<UUID, OnboardingTask> createdByStageTaskId = new HashMap<>();
+        List<OnboardingStageTask> withPrereq = new ArrayList<>();
+        for (OnboardingStageTask st : stageTasks) {
+            if (!st.getStage().isActive()) continue;
+            OnboardingDepartment dept = switch (st.getAssignedToType()) {
+                case "EMPLOYEE" -> OnboardingDepartment.EMPLOYEE;
+                case "IT_ADMIN" -> OnboardingDepartment.IT;
+                case "REPORTING_MANAGER" -> OnboardingDepartment.REPORTING_MANAGER;
+                default -> OnboardingDepartment.HR;
             };
-            OnboardingTask dep = tt.getDependencyOrder() != null ? createdByOrder.get(tt.getDependencyOrder()) : null;
-            OnboardingTask saved = onboardingTaskRepository.save(OnboardingTask.builder()
+            User owner = st.getAssignedUser() != null ? st.getAssignedUser()
+                    : switch (dept) {
+                        case HR -> settings.getDefaultHrOwner();
+                        case IT -> settings.getDefaultItOwner();
+                        case FINANCE -> settings.getDefaultFinanceOwner();
+                        case REPORTING_MANAGER -> record.getReportingManager();
+                        case EMPLOYEE -> record.getCandidateUser();
+                        default -> record.getCoordinatorUser();
+                    };
+            LocalDate computedDue = configurableOnboardingService.computeDueDate(
+                    record.getStartDate(), st.getDueDateRule(), st.getDueDaysOffset(), st.getCustomDueDate());
+            OnboardingTask savedTask = onboardingTaskRepository.save(OnboardingTask.builder()
                     .onboarding(record)
                     .company(record.getCompany())
-                    .title(tt.getTitle())
-                    .description(tt.getDescription())
-                    .assignedDepartment(tt.getAssignedDepartment())
-                    .assignedToUser(defaultOwner)
-                    .priority(tt.getPriority())
-                    .stage(tt.getStage())
-                    .approvalRequired(tt.isApprovalRequired())
-                    .dependsOnTask(dep)
+                    .title(st.getTitle())
+                    .description(st.getDescription())
                     .status(OnboardingTaskStatus.PENDING)
-                    .dueDate(record.getStartDate().plusDays(tt.getDueDaysOffset()))
+                    .dueDate(computedDue)
+                    .dueDateRule(st.getDueDateRule())
+                    .executionMode(st.getExecutionMode())
+                    .sourceStageTaskId(st.getId())
+                    .assignedDepartment(dept)
+                    .assignedToUser(owner)
+                    .configurableStage(st.getStage())
+                    .stageCode(st.getStage().getCode())
+                    .assignedToType(st.getAssignedToType())
+                    .mandatory(st.isMandatory())
+                    .approvalRequired(st.isRequiresApproval())
+                    .requiresManagerApproval("REPORTING_MANAGER".equals(st.getAssignedToType()) && st.isRequiresApproval())
+                    .sortOrder(st.getSortOrder())
                     .build());
-            createdByOrder.put(tt.getSortOrder(), saved);
+            createdByStageTaskId.put(st.getId(), savedTask);
+            if (st.getPrerequisiteTask() != null) {
+                withPrereq.add(st);
+            }
+            configurableOnboardingService.notifyTaskAssigned(savedTask);
+        }
+        for (OnboardingStageTask st : withPrereq) {
+            OnboardingTask t = createdByStageTaskId.get(st.getId());
+            OnboardingTask prereq = createdByStageTaskId.get(st.getPrerequisiteTask().getId());
+            if (t != null && prereq != null) {
+                t.setDependsOnTask(prereq);
+                onboardingTaskRepository.save(t);
+            }
         }
     }
 
@@ -1357,7 +1537,14 @@ public class OnboardingService {
                         : (r.getActivatedMembership() != null ? r.getActivatedMembership().getEmployeeId() : null))
                 .officialEmail(r.getEmployeeUser() != null ? r.getEmployeeUser().getEmail()
                         : (r.getActivatedMembership() != null ? r.getActivatedMembership().getUser().getEmail() : null))
-                .employmentStatus(r.getActivatedMembership() != null ? r.getActivatedMembership().getEmploymentStatus() : null)
+                .recruitmentStatus(r.getRecruitmentStatus())
+                .accountStatus(r.getAccountStatus())
+                .employmentStatus(r.getEmploymentStatus() != null ? r.getEmploymentStatus()
+                        : (r.getActivatedMembership() != null ? r.getActivatedMembership().getEmploymentStatus() : null))
+                .probationStatus(r.getProbationStatus())
+                .readyToStart(r.isReadyToStart())
+                .readinessUpdatedAt(r.getReadinessUpdatedAt())
+                .readinessNotes(r.getReadinessNotes())
                 .joiningConfirmed(r.isJoiningConfirmed())
                 .joiningConfirmedAt(r.getJoiningConfirmedAt())
                 .holdReason(r.getHoldReason())
@@ -1365,6 +1552,10 @@ public class OnboardingService {
                 .progressPercent(pct)
                 .completedTaskCount(completed)
                 .totalTaskCount(tasks.size())
+                .currentStageId(r.getCurrentStage() != null ? r.getCurrentStage().getId() : null)
+                .currentStageCode(r.getCurrentStage() != null ? r.getCurrentStage().getCode() : null)
+                .currentStageName(r.getCurrentStage() != null ? r.getCurrentStage().getName() : null)
+                .stageProgress(configurableOnboardingService.buildStageProgressDtos(r))
                 .tasks(tasks.stream().map(this::toTaskResponse).toList())
                 .createdAt(r.getCreatedAt())
                 .completedAt(r.getCompletedAt())
@@ -1400,6 +1591,18 @@ public class OnboardingService {
                 .managerApproved(t.getManagerApproved())
                 .managerApprovedAt(t.getManagerApprovedAt())
                 .managerApprovalNotes(t.getManagerApprovalNotes())
+                .stageId(t.getConfigurableStage() != null ? t.getConfigurableStage().getId() : null)
+                .stageCode(t.getStageCode())
+                .stageName(t.getConfigurableStage() != null ? t.getConfigurableStage().getName() : null)
+                .assignedToType(t.getAssignedToType())
+                .mandatory(t.isMandatory())
+                .sortOrder(t.getSortOrder())
+                .remarks(t.getRemarks())
+                .executionMode(t.getExecutionMode())
+                .dueDateRule(t.getDueDateRule())
+                .blockedByPrerequisite("SEQUENTIAL".equalsIgnoreCase(t.getExecutionMode())
+                        && t.getDependsOnTask() != null
+                        && t.getDependsOnTask().getStatus() != OnboardingTaskStatus.COMPLETED)
                 .build();
     }
 

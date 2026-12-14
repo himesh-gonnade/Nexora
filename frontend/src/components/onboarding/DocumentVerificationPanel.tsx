@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Upload, Download, CheckCircle2, XCircle, RotateCcw, History } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Upload, Download, CheckCircle2, XCircle, RotateCcw, History, ArrowLeft, FileText, ChevronRight } from 'lucide-react';
 import { platformApi } from '../../api/platformApi';
 import type {
   DocumentVerificationLog,
@@ -11,13 +11,16 @@ import { DOCUMENT_CATEGORIES, getStatusBadgeClass, triggerBlobDownload } from '.
 
 interface Props {
   onboards: OnboardingRecord[];
+  initialHireId?: string;
   hasPerm: (code: string) => boolean;
   onNotify: (type: 'success' | 'error', text: string) => void;
 }
 
-export const DocumentVerificationPanel: React.FC<Props> = ({ onboards, hasPerm, onNotify }) => {
+export const DocumentVerificationPanel: React.FC<Props> = ({ onboards, initialHireId, hasPerm, onNotify }) => {
   const [docs, setDocs] = useState<OnboardingDocument[]>([]);
-  const [selectedHireId, setSelectedHireId] = useState('');
+  const [selectedHireId, setSelectedHireId] = useState(initialHireId || '');
+  const [showAllMode, setShowAllMode] = useState(false);
+  const [candidateSearch, setCandidateSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [reviewDoc, setReviewDoc] = useState<OnboardingDocument | null>(null);
   const [remarks, setRemarks] = useState('');
@@ -36,6 +39,13 @@ export const DocumentVerificationPanel: React.FC<Props> = ({ onboards, hasPerm, 
       onNotify('error', 'Failed to load onboarding documents');
     }
   }, [selectedHireId, onNotify]);
+
+  useEffect(() => {
+    if (initialHireId) {
+      setSelectedHireId(initialHireId);
+      setShowAllMode(false);
+    }
+  }, [initialHireId]);
 
   useEffect(() => {
     void load();
@@ -78,11 +88,141 @@ export const DocumentVerificationPanel: React.FC<Props> = ({ onboards, hasPerm, 
   };
 
   const filtered = docs.filter((d) => !statusFilter || d.status === statusFilter);
+  const selectedHire = onboards.find((o) => o.id === selectedHireId) || null;
+
+  const docStatsByHire = useMemo(() => {
+    const map = new Map<string, { total: number; pendingUpload: number; awaitingReview: number; approved: number; rejected: number }>();
+    for (const d of docs) {
+      const cur = map.get(d.onboardingId) || { total: 0, pendingUpload: 0, awaitingReview: 0, approved: 0, rejected: 0 };
+      cur.total += 1;
+      if (d.status === 'PENDING_UPLOAD') cur.pendingUpload += 1;
+      else if (d.status === 'UPLOADED') cur.awaitingReview += 1;
+      else if (d.status === 'APPROVED') cur.approved += 1;
+      else if (d.status === 'REJECTED' || d.status === 'REUPLOAD_REQUESTED') cur.rejected += 1;
+      map.set(d.onboardingId, cur);
+    }
+    return map;
+  }, [docs]);
+
+  const filteredCandidates = useMemo(() => {
+    const q = candidateSearch.trim().toLowerCase();
+    return onboards.filter(
+      (o) =>
+        !q ||
+        o.candidateName.toLowerCase().includes(q) ||
+        (o.officialEmail || o.candidateEmail).toLowerCase().includes(q) ||
+        o.positionTitle.toLowerCase().includes(q)
+    );
+  }, [onboards, candidateSearch]);
+
+  if (!selectedHireId && !showAllMode) {
+    return (
+      <div className="space-y-4">
+        <div className="bg-white p-4 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">Document Verification — Select Candidate</h3>
+            <p className="text-xs text-slate-500">Click any candidate/new hire to open and verify their onboarding documents.</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              value={candidateSearch}
+              onChange={(e) => setCandidateSearch(e.target.value)}
+              placeholder="Search candidate, email, role..."
+              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs w-56"
+            />
+            <button
+              type="button"
+              onClick={() => setShowAllMode(true)}
+              className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              View All Documents ({docs.length})
+            </button>
+          </div>
+        </div>
+
+        <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase">
+              <tr>
+                <th className="px-4 py-3">Candidate / New Hire</th>
+                <th className="px-4 py-3">Position & Department</th>
+                <th className="px-4 py-3">Joining Date</th>
+                <th className="px-4 py-3">Total Docs</th>
+                <th className="px-4 py-3">Awaiting Review</th>
+                <th className="px-4 py-3">Approved</th>
+                <th className="px-4 py-3">Rejected / Pending</th>
+                <th className="px-4 py-3 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filteredCandidates.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="px-4 py-8 text-center text-slate-500">No onboarding candidates found.</td>
+                </tr>
+              ) : (
+                filteredCandidates.map((hire) => {
+                  const st = docStatsByHire.get(hire.id) || { total: 0, pendingUpload: 0, awaitingReview: 0, approved: 0, rejected: 0 };
+                  return (
+                    <tr
+                      key={hire.id}
+                      onClick={() => { setSelectedHireId(hire.id); setUploadHireId(hire.id); }}
+                      className="hover:bg-brand-50/40 cursor-pointer transition"
+                    >
+                      <td className="px-4 py-3">
+                        <div className="font-semibold text-slate-900 text-sm">{hire.candidateName}</div>
+                        <div className="text-slate-500">{hire.officialEmail || hire.candidateEmail}</div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="font-medium text-slate-800">{hire.positionTitle}</div>
+                        <div className="text-slate-500">{hire.departmentName || '—'}</div>
+                      </td>
+                      <td className="px-4 py-3 text-slate-700">{hire.startDate}</td>
+                      <td className="px-4 py-3 font-semibold text-slate-800">{st.total}</td>
+                      <td className="px-4 py-3">
+                        <span className={`px-2 py-0.5 rounded-full font-semibold ${st.awaitingReview > 0 ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-500'}`}>
+                          {st.awaitingReview}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-semibold">{st.approved}</span>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className="text-rose-600 font-semibold">{st.rejected}</span>
+                        <span className="text-slate-400"> / {st.pendingUpload} pending</span>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-brand-600 text-white font-semibold">
+                          <FileText className="h-3.5 w-3.5" /> Open Docs <ChevronRight className="h-3.5 w-3.5" />
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">
       <div className="bg-white p-4 rounded-xl border border-slate-200 flex flex-wrap gap-3 items-center justify-between">
-        <div className="flex flex-wrap gap-3">
+        <div className="flex flex-wrap gap-3 items-center">
+          <button
+            type="button"
+            onClick={() => { setSelectedHireId(''); setShowAllMode(false); }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" /> Back to Candidates
+          </button>
+          {selectedHire && (
+            <div className="text-xs">
+              <div className="font-bold text-slate-900 text-sm">{selectedHire.candidateName}</div>
+              <div className="text-slate-500">{selectedHire.positionTitle} · Joining {selectedHire.startDate}</div>
+            </div>
+          )}
           <select value={selectedHireId} onChange={(e) => setSelectedHireId(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm bg-white">
             <option value="">All New Hires</option>
             {onboards.map((o) => <option key={o.id} value={o.id}>{o.candidateName}</option>)}

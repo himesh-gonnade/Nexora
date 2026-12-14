@@ -56,9 +56,14 @@ public class CompanyService {
 
         Company saved = companyRepository.save(company);
 
-        // Clone default company role templates for this tenant
-        cloneSystemRoleTemplate(saved, "COMPANY_ADMIN");
-        cloneSystemRoleTemplate(saved, "HR_MANAGER");
+        // Clone all default company role templates for this tenant
+        for (String roleCode : List.of(
+                "COMPANY_ADMIN", "HR_MANAGER", "RECRUITER", "MANAGER",
+                "TEAM_LEAD", "EMPLOYEE", "FINANCE_MANAGER", "IT_ADMIN"
+        )) {
+            roleRepository.findByCodeAndCompanyIsNull(roleCode)
+                    .ifPresent(ignored -> cloneSystemRoleTemplate(saved, roleCode));
+        }
 
         // Assign default-active modules
         User actorUser = actor != null ? userRepository.findById(actor.getId()).orElse(null) : null;

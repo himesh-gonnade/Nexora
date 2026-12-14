@@ -72,4 +72,14 @@ public class OnboardingDocument extends BaseEntity {
     @Builder.Default
     @Column(name = "version_number", nullable = false)
     private int versionNumber = 1;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "stage_id")
+    private OnboardingStage stage;
+
+    @Column(name = "stage_code", length = 80)
+    private String stageCode;
+
+    @Column(name = "remarks", columnDefinition = "TEXT")
+    private String remarks;
 }

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { LayoutList, Columns3, Plus, CheckCircle2, Trash2, AlertTriangle, ArrowUpRight } from 'lucide-react';
+import { LayoutList, Columns3, Plus, CheckCircle2, Trash2, AlertTriangle, ArrowUpRight, ArrowLeft, FileText, ChevronRight } from 'lucide-react';
 import { platformApi } from '../../api/platformApi';
 import type {
   CompanyUser,
@@ -14,9 +14,11 @@ import { getStatusBadgeClass } from './onboardingUtils';
 interface Props {
   onboards: OnboardingRecord[];
   companyUsers: CompanyUser[];
+  initialHireId?: string;
   hasPerm: (code: string) => boolean;
   onRefresh: () => Promise<void>;
   onNavigateTab: (tab: string) => void;
+  onNavigateToHireDocs?: (hireId: string) => void;
   onNotify: (type: 'success' | 'error', text: string) => void;
 }
 
@@ -43,17 +45,21 @@ function resolveTaskActionTarget(title: string): { tab: string; label: string } 
 export const OnboardingTasksPanel: React.FC<Props> = ({
   onboards,
   companyUsers,
+  initialHireId,
   hasPerm,
   onRefresh,
   onNavigateTab,
+  onNavigateToHireDocs,
   onNotify,
 }) => {
   const [tasks, setTasks] = useState<OnboardingTask[]>([]);
   const [viewMode, setViewMode] = useState<'list' | 'board'>('list');
+  const [showAllMode, setShowAllMode] = useState(false);
+  const [candidateSearch, setCandidateSearch] = useState('');
   const [search, setSearch] = useState('');
   const [deptFilter, setDeptFilter] = useState<OnboardingDepartment | ''>('');
   const [statusFilter, setStatusFilter] = useState<OnboardingTaskStatus | ''>('');
-  const [hireFilter, setHireFilter] = useState('');
+  const [hireFilter, setHireFilter] = useState(initialHireId || '');
   const [sortBy, setSortBy] = useState<'dueDate' | 'priority'>('dueDate');
 
   // Create task modal
@@ -79,6 +85,13 @@ export const OnboardingTasksPanel: React.FC<Props> = ({
       onNotify('error', 'Failed to load onboarding tasks');
     }
   }, [hireFilter, deptFilter, statusFilter, onNotify]);
+
+  useEffect(() => {
+    if (initialHireId) {
+      setHireFilter(initialHireId);
+      setShowAllMode(false);
+    }
+  }, [initialHireId]);
 
   useEffect(() => {
     void load();
@@ -154,12 +167,149 @@ export const OnboardingTasksPanel: React.FC<Props> = ({
   const canEdit = hasPerm('onboarding.tasks.edit') || hasPerm('onboarding.tasks.manage');
   const canCreate = hasPerm('onboarding.tasks.create') || hasPerm('onboarding.tasks.manage');
   const canDelete = hasPerm('onboarding.tasks.delete') || hasPerm('onboarding.tasks.manage');
+  const selectedHire = onboards.find((o) => o.id === hireFilter) || null;
+
+  const taskStatsByHire = useMemo(() => {
+    const map = new Map<string, { total: number; completed: number; overdue: number }>();
+    for (const t of tasks) {
+      const cur = map.get(t.onboardingId) || { total: 0, completed: 0, overdue: 0 };
+      cur.total += 1;
+      if (t.status === 'COMPLETED') cur.completed += 1;
+      if (t.overdue) cur.overdue += 1;
+      map.set(t.onboardingId, cur);
+    }
+    return map;
+  }, [tasks]);
+
+  const filteredCandidates = useMemo(() => {
+    const q = candidateSearch.trim().toLowerCase();
+    return onboards.filter(
+      (o) =>
+        !q ||
+        o.candidateName.toLowerCase().includes(q) ||
+        (o.officialEmail || o.candidateEmail).toLowerCase().includes(q) ||
+        o.positionTitle.toLowerCase().includes(q)
+    );
+  }, [onboards, candidateSearch]);
+
+  if (!hireFilter && !showAllMode) {
+    return (
+      <div className="space-y-4">
+        <div className="bg-white p-4 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">Onboarding Tasks — Select Candidate</h3>
+            <p className="text-xs text-slate-500">Click a candidate to manage their stage tasks, or jump directly to their documents.</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              value={candidateSearch}
+              onChange={(e) => setCandidateSearch(e.target.value)}
+              placeholder="Search candidate, email, role..."
+              className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs w-56"
+            />
+            <button
+              type="button"
+              onClick={() => setShowAllMode(true)}
+              className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              View All Tasks ({tasks.length})
+            </button>
+          </div>
+        </div>
+
+        <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase">
+              <tr>
+                <th className="px-4 py-3">Candidate / New Hire</th>
+                <th className="px-4 py-3">Position & Stage</th>
+                <th className="px-4 py-3">Joining Date</th>
+                <th className="px-4 py-3">Tasks Completed</th>
+                <th className="px-4 py-3">Overdue</th>
+                <th className="px-4 py-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filteredCandidates.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-8 text-center text-slate-500">No onboarding candidates found.</td>
+                </tr>
+              ) : (
+                filteredCandidates.map((hire) => {
+                  const st = taskStatsByHire.get(hire.id) || { total: hire.totalTaskCount || 0, completed: hire.completedTaskCount || 0, overdue: 0 };
+                  return (
+                    <tr
+                      key={hire.id}
+                      onClick={() => { setHireFilter(hire.id); setNewHireId(hire.id); }}
+                      className="hover:bg-brand-50/40 cursor-pointer transition"
+                    >
+                      <td className="px-4 py-3">
+                        <div className="font-semibold text-slate-900 text-sm">{hire.candidateName}</div>
+                        <div className="text-slate-500">{hire.officialEmail || hire.candidateEmail}</div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="font-medium text-slate-800">{hire.positionTitle}</div>
+                        <div className="text-slate-500">{hire.currentStageName || hire.lifecycleStage}</div>
+                      </td>
+                      <td className="px-4 py-3 text-slate-700">{hire.startDate}</td>
+                      <td className="px-4 py-3 font-semibold text-slate-800">
+                        {st.completed}/{st.total}
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className={`px-2 py-0.5 rounded-full font-semibold ${st.overdue > 0 ? 'bg-rose-100 text-rose-700' : 'bg-slate-100 text-slate-500'}`}>
+                          {st.overdue}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-right space-x-2" onClick={(e) => e.stopPropagation()}>
+                        {onNavigateToHireDocs && (
+                          <button
+                            type="button"
+                            onClick={() => onNavigateToHireDocs(hire.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold"
+                          >
+                            <FileText className="h-3.5 w-3.5" /> Documents
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => { setHireFilter(hire.id); setNewHireId(hire.id); }}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-brand-600 text-white font-semibold hover:bg-brand-700"
+                        >
+                          Tasks <ChevronRight className="h-3.5 w-3.5" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">
       <div className="bg-white p-4 rounded-xl border border-slate-200 flex flex-wrap gap-3 items-center justify-between">
         <div className="flex flex-wrap gap-2 items-center">
-          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search tasks or hires..." className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm w-52" />
+          <button
+            type="button"
+            onClick={() => { setHireFilter(''); setShowAllMode(false); }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" /> Back to Candidates
+          </button>
+          {selectedHire && onNavigateToHireDocs && (
+            <button
+              type="button"
+              onClick={() => onNavigateToHireDocs(selectedHire.id)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-brand-200 bg-brand-50 hover:bg-brand-100 text-xs font-semibold text-brand-700"
+            >
+              <FileText className="h-3.5 w-3.5" /> View {selectedHire.candidateName}&apos;s Documents
+            </button>
+          )}
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search tasks or hires..." className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm w-48" />
           <select value={hireFilter} onChange={(e) => setHireFilter(e.target.value)} className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm bg-white">
             <option value="">All New Hires</option>
             {onboards.map((o) => <option key={o.id} value={o.id}>{o.candidateName}</option>)}

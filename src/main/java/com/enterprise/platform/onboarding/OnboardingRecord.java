@@ -106,4 +106,34 @@ public class OnboardingRecord extends BaseEntity {
 
     @Column(name = "completed_at")
     private Instant completedAt;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "current_stage_id")
+    private OnboardingStage currentStage;
+
+    @Builder.Default
+    @Column(name = "recruitment_status", nullable = false, length = 40)
+    private String recruitmentStatus = "OFFER_ACCEPTED"; // OFFER_ACCEPTED, HIRED
+
+    @Builder.Default
+    @Column(name = "account_status", nullable = false, length = 40)
+    private String accountStatus = "PENDING_ACTIVATION"; // PENDING_ACTIVATION, ACTIVE, DISABLED
+
+    @Builder.Default
+    @Column(name = "employment_status", nullable = false, length = 40)
+    private String employmentStatus = "PRE_JOINING"; // PRE_JOINING, ACTIVE, ON_LEAVE, RESIGNED, TERMINATED
+
+    @Builder.Default
+    @Column(name = "probation_status", nullable = false, length = 40)
+    private String probationStatus = "NOT_APPLICABLE"; // NOT_APPLICABLE, PENDING, IN_PROGRESS, COMPLETED
+
+    @Builder.Default
+    @Column(name = "ready_to_start", nullable = false)
+    private boolean readyToStart = false;
+
+    @Column(name = "readiness_updated_at")
+    private Instant readinessUpdatedAt;
+
+    @Column(name = "readiness_notes", columnDefinition = "TEXT")
+    private String readinessNotes;
 }

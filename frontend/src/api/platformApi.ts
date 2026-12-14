@@ -393,6 +393,8 @@ export const platformApi = {
       assignedToUserId?: string;
       priority?: TaskPriority;
       stage?: OnboardingLifecycleStage;
+      stageId?: string;
+      assignedToType?: string;
       approvalRequired?: boolean;
       dependsOnTaskId?: string;
       comments?: string;
@@ -422,14 +424,17 @@ export const platformApi = {
     (await apiClient.delete<ApiResponse<void>>(`/api/v1/company/onboarding/tasks/${taskId}`)).data,
 
   // Onboarding Documents
-  listDocumentConfigs: async () =>
-    (await apiClient.get<ApiResponse<OnboardingDocumentConfig[]>>('/api/v1/company/onboarding/documents/configs')).data.data,
+  listDocumentConfigs: async (templateId?: string) =>
+    (await apiClient.get<ApiResponse<OnboardingDocumentConfig[]>>('/api/v1/company/onboarding/documents/configs', { params: { templateId } })).data.data,
   createDocumentConfig: async (payload: {
     category: string;
     documentName: string;
     description?: string;
     mandatory?: boolean;
     verificationRequired?: boolean;
+    stageId?: string;
+    uploadedByRole?: string;
+    templateId?: string;
   }) => (await apiClient.post<ApiResponse<OnboardingDocumentConfig>>('/api/v1/company/onboarding/documents/configs', payload)).data.data,
   deleteDocumentConfig: async (configId: string) =>
     (await apiClient.delete<ApiResponse<void>>(`/api/v1/company/onboarding/documents/configs/${configId}`)).data,
@@ -455,6 +460,10 @@ export const platformApi = {
   },
   reviewOnboardingDocument: async (documentId: string, status: OnboardingDocumentStatus, remarks?: string) =>
     (await apiClient.post<ApiResponse<OnboardingDocument>>(`/api/v1/company/onboarding/documents/${documentId}/review`, { status, remarks })).data.data,
+  requestOnboardingDocument: async (
+    onboardingId: string,
+    payload: { category: string; documentName: string; stageId?: string; description?: string }
+  ) => (await apiClient.post<ApiResponse<OnboardingDocument>>(`/api/v1/company/onboarding/${onboardingId}/documents/request`, payload)).data.data,
   getDocumentHistory: async (documentId: string) =>
     (await apiClient.get<ApiResponse<DocumentVerificationLog[]>>(`/api/v1/company/onboarding/documents/${documentId}/history`)).data.data,
   downloadOnboardingDocument: async (documentId: string) =>
@@ -819,4 +828,109 @@ export const platformApi = {
     (await apiClient.get<ApiResponse<import('../types/platform').OnboardingTask[]>>('/api/v1/company/onboarding/manager/approvals')).data.data,
   decideManagerApproval: async (taskId: string, approved: boolean, notes?: string) =>
     (await apiClient.post<ApiResponse<import('../types/platform').OnboardingTask>>(`/api/v1/company/onboarding/manager/approvals/${taskId}`, { approved, notes })).data.data,
+
+  // Configurable Onboarding Dashboard, Stages, Stage Tasks, Document Rules & Form Fields
+  getCentralizedOnboardingDashboard: async (params?: Record<string, string | undefined>) =>
+    (await apiClient.get<ApiResponse<import('../types/platform').CentralizedOnboardingSummary>>('/api/v1/company/onboarding/config/centralized-dashboard', { params })).data.data,
+  listOnboardingStages: async (activeOnly = false, templateId?: string) =>
+    (await apiClient.get<ApiResponse<import('../types/platform').OnboardingStageConfig[]>>('/api/v1/company/onboarding/config/stages', { params: { activeOnly, templateId } })).data.data,
+  createOnboardingStage: async (payload: { name: string; code?: string; description?: string; sortOrder?: number; active?: boolean; templateId?: string }) =>
+    (await apiClient.post<ApiResponse<import('../types/platform').OnboardingStageConfig>>('/api/v1/company/onboarding/config/stages', payload)).data.data,
+  updateOnboardingStage: async (stageId: string, payload: { name: string; description?: string; sortOrder?: number; active?: boolean }) =>
+    (await apiClient.put<ApiResponse<import('../types/platform').OnboardingStageConfig>>(`/api/v1/company/onboarding/config/stages/${stageId}`, payload)).data.data,
+  reorderOnboardingStages: async (orderedIds: string[]) =>
+    (await apiClient.put<ApiResponse<import('../types/platform').OnboardingStageConfig[]>>('/api/v1/company/onboarding/config/stages/reorder', { orderedIds })).data.data,
+  deleteOnboardingStage: async (stageId: string) => {
+    await apiClient.delete(`/api/v1/company/onboarding/config/stages/${stageId}`);
+  },
+  listStageTaskConfigs: async (stageId?: string, templateId?: string) =>
+    (await apiClient.get<ApiResponse<import('../types/platform').StageTaskConfig[]>>('/api/v1/company/onboarding/config/stage-tasks', { params: { stageId, templateId } })).data.data,
+  createStageTaskConfig: async (payload: {
+    stageId: string;
+    title: string;
+    description?: string;
+    assignedToType?: string;
+    assignedUserId?: string;
+    dueDaysOffset?: number;
+    mandatory?: boolean;
+    requiresApproval?: boolean;
+    active?: boolean;
+    templateId?: string;
+    executionMode?: string;
+    prerequisiteTaskId?: string;
+    dueDateRule?: string;
+    customDueDate?: string;
+  }) => (await apiClient.post<ApiResponse<import('../types/platform').StageTaskConfig>>('/api/v1/company/onboarding/config/stage-tasks', payload)).data.data,
+  updateStageTaskConfig: async (taskId: string, payload: Partial<import('../types/platform').StageTaskConfig>) =>
+    (await apiClient.put<ApiResponse<import('../types/platform').StageTaskConfig>>(`/api/v1/company/onboarding/config/stage-tasks/${taskId}`, payload)).data.data,
+  reorderStageTaskConfigs: async (orderedIds: string[], stageId?: string) =>
+    (await apiClient.put<ApiResponse<import('../types/platform').StageTaskConfig[]>>('/api/v1/company/onboarding/config/stage-tasks/reorder', { orderedIds }, { params: { stageId } })).data.data,
+  deleteStageTaskConfig: async (taskId: string) => {
+    await apiClient.delete(`/api/v1/company/onboarding/config/stage-tasks/${taskId}`);
+  },
+  updateDocumentConfig: async (configId: string, payload: {
+    category: string;
+    documentName: string;
+    description?: string;
+    mandatory: boolean;
+    verificationRequired: boolean;
+    active?: boolean;
+    stageId?: string;
+    uploadedByRole?: string;
+  }) => (await apiClient.put<ApiResponse<import('../types/platform').OnboardingDocumentConfig>>(`/api/v1/company/onboarding/documents/configs/${configId}`, payload)).data.data,
+  listOnboardingFormFields: async (activeOnly = false, templateId?: string) =>
+    (await apiClient.get<ApiResponse<import('../types/platform').OnboardingFormFieldConfig[]>>('/api/v1/company/onboarding/config/form-fields', { params: { activeOnly, templateId } })).data.data,
+  createOnboardingFormField: async (payload: {
+    sectionName: string;
+    fieldLabel: string;
+    fieldType: string;
+    options?: string[];
+    placeholder?: string;
+    mandatory: boolean;
+    active?: boolean;
+    stageId?: string;
+    templateId?: string;
+  }) => (await apiClient.post<ApiResponse<import('../types/platform').OnboardingFormFieldConfig>>('/api/v1/company/onboarding/config/form-fields', payload)).data.data,
+  updateOnboardingFormField: async (fieldId: string, payload: Partial<import('../types/platform').OnboardingFormFieldConfig>) =>
+    (await apiClient.put<ApiResponse<import('../types/platform').OnboardingFormFieldConfig>>(`/api/v1/company/onboarding/config/form-fields/${fieldId}`, payload)).data.data,
+  deleteOnboardingFormField: async (fieldId: string) => {
+    await apiClient.delete(`/api/v1/company/onboarding/config/form-fields/${fieldId}`);
+  },
+  getOnboardingFormResponses: async (onboardingId: string) =>
+    (await apiClient.get<ApiResponse<import('../types/platform').OnboardingFormFieldResponse[]>>(`/api/v1/company/onboarding/config/form-responses/${onboardingId}`)).data.data,
+  saveOnboardingFormResponses: async (onboardingId: string, responses: Array<{ fieldKey: string; value: string }>) =>
+    (await apiClient.put<ApiResponse<import('../types/platform').OnboardingFormFieldResponse[]>>(`/api/v1/company/onboarding/config/form-responses/${onboardingId}`, { responses })).data.data,
+  listOnboardingTemplateConfigs: async () =>
+    (await apiClient.get<ApiResponse<import('../types/platform').OnboardingTemplateConfig[]>>('/api/v1/company/onboarding/config/templates')).data.data,
+  createOnboardingTemplateConfig: async (payload: {
+    name: string;
+    description?: string;
+    employmentType?: string;
+    departmentId?: string;
+    designation?: string;
+    defaultTemplate?: boolean;
+    active?: boolean;
+  }) => (await apiClient.post<ApiResponse<import('../types/platform').OnboardingTemplateConfig>>('/api/v1/company/onboarding/config/templates', payload)).data.data,
+  updateOnboardingTemplateConfig: async (templateId: string, payload: Partial<import('../types/platform').OnboardingTemplateConfig>) =>
+    (await apiClient.put<ApiResponse<import('../types/platform').OnboardingTemplateConfig>>(`/api/v1/company/onboarding/config/templates/${templateId}`, payload)).data.data,
+  deleteOnboardingTemplateConfig: async (templateId: string) => {
+    await apiClient.delete(`/api/v1/company/onboarding/config/templates/${templateId}`);
+  },
+  getOnboardingStageProgress: async (onboardingId: string) =>
+    (await apiClient.get<ApiResponse<import('../types/platform').StageProgressItem[]>>(`/api/v1/company/onboarding/config/records/${onboardingId}/stage-progress`)).data.data,
+  reopenOnboardingStage: async (onboardingId: string, stageId: string, reason: string) =>
+    (await apiClient.post<ApiResponse<import('../types/platform').StageProgressItem[]>>(`/api/v1/company/onboarding/config/records/${onboardingId}/stages/${stageId}/reopen`, { reason })).data.data,
+  updateOnboardingBusinessStatuses: async (onboardingId: string, payload: {
+    recruitmentStatus?: string;
+    accountStatus?: string;
+    onboardingStatus?: string;
+    employmentStatus?: string;
+    probationStatus?: string;
+    readyToStart?: boolean;
+    readinessNotes?: string;
+  }) => {
+    await apiClient.put(`/api/v1/company/onboarding/config/records/${onboardingId}/statuses`, payload);
+  },
+  runOnboardingReminders: async () =>
+    (await apiClient.post<ApiResponse<{ approachingSent: number; overdueSent: number }>>('/api/v1/company/onboarding/config/reminders/run')).data.data,
 };

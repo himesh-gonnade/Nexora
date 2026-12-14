@@ -38,4 +38,23 @@ public class OnboardingDocumentConfig extends BaseEntity {
     @Builder.Default
     @Column(name = "active", nullable = false)
     private boolean active = true;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "stage_id")
+    private OnboardingStage stage;
+
+    @Column(name = "stage_code", length = 80)
+    private String stageCode;
+
+    @Builder.Default
+    @Column(name = "uploaded_by_role", nullable = false, length = 50)
+    private String uploadedByRole = "EMPLOYEE";
+
+    @Builder.Default
+    @Column(name = "sort_order", nullable = false)
+    private int sortOrder = 1;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "template_id")
+    private OnboardingTemplate template;
 }

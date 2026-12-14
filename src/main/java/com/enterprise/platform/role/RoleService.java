@@ -30,13 +30,40 @@ public class RoleService {
     private final CompanyRepository companyRepository;
     private final AuditService auditService;
 
-    @Transactional(readOnly = true)
+    private static final List<String> DEFAULT_COMPANY_ROLE_CODES = List.of(
+            "COMPANY_ADMIN", "HR_MANAGER", "RECRUITER", "MANAGER",
+            "TEAM_LEAD", "EMPLOYEE", "FINANCE_MANAGER", "IT_ADMIN"
+    );
+
+    @Transactional
     public List<RoleResponse> listCompanyRoles() {
         UUID companyId = TenantContext.requireCompanyId();
+        ensureDefaultRolesExist(companyId);
         return roleRepository.findAllByCompanyId(companyId).stream()
                 .map(r -> roleRepository.findByIdWithPermissions(r.getId()).orElse(r))
                 .map(this::toRoleResponse)
                 .toList();
+    }
+
+    private void ensureDefaultRolesExist(UUID companyId) {
+        Company company = companyRepository.findById(companyId).orElse(null);
+        if (company == null) return;
+        for (String code : DEFAULT_COMPANY_ROLE_CODES) {
+            if (roleRepository.findByCodeAndCompanyId(code, companyId).isEmpty()) {
+                roleRepository.findByCodeAndCompanyIsNull(code).ifPresent(template -> {
+                    Role loaded = roleRepository.findByIdWithPermissions(template.getId()).orElse(template);
+                    roleRepository.save(Role.builder()
+                            .company(company)
+                            .name(loaded.getName())
+                            .code(loaded.getCode())
+                            .scope(RoleScope.COMPANY)
+                            .system(loaded.isSystem())
+                            .description(loaded.getDescription())
+                            .permissions(new java.util.HashSet<>(loaded.getPermissions()))
+                            .build());
+                });
+            }
+        }
     }
 
     @Transactional
