@@ -8,10 +8,12 @@ import type {
   ProjectStatus,
   ProjectTaskStatus,
   RoundingRule,
+  WfAttendanceCorrection,
   WfAttendancePolicy,
   WfAttendanceRecord,
   WfAttendanceSummary,
   WfCompensation,
+  WfEmployeeCompensationProfile,
   WfEmployeeOption,
   WfEmployeeSelfDashboard,
   WfHoliday,
@@ -96,6 +98,8 @@ export const workforceApi = {
   },
   correctAttendance: async (attendanceId: string, status: AttendanceStatus, approvedMinutes: number, reason: string) =>
     (await apiClient.post<ApiResponse<WfAttendanceRecord>>(`/api/v1/workforce/attendance/${attendanceId}/correct`, { status, approvedMinutes, reason })).data.data,
+  listAttendanceCorrections: async (attendanceId: string) =>
+    (await apiClient.get<ApiResponse<WfAttendanceCorrection[]>>(`/api/v1/workforce/attendance/${attendanceId}/corrections`)).data.data,
   exportAttendanceCsv: async (from: string, to: string) =>
     (await apiClient.get<Blob>(`/api/v1/workforce/attendance/export?from=${from}&to=${to}`, { responseType: 'blob' })).data,
 
@@ -114,8 +118,12 @@ export const workforceApi = {
   saveCompensation: async (payload: {
     membershipId: string; salaryStructureId?: string; compensationModel: CompensationModel;
     monthlySalary?: number; dailyRate?: number; hourlyRate?: number;
-    defaultIncentives?: number; defaultBonus?: number; defaultDeductions?: number; effectiveFrom: string;
+    annualCtc?: number; allowances?: number;
+    projectId?: string; milestonePaymentType?: string; projectAmount?: number; completionCriteria?: string; notes?: string;
+    defaultIncentives?: number; defaultBonus?: number; defaultDeductions?: number; payrollFrequency?: string; effectiveFrom: string;
   }) => (await apiClient.post<ApiResponse<WfCompensation>>('/api/v1/workforce/payroll/compensations', payload)).data.data,
+  getEmployeeCompensationProfile: async (membershipId: string) =>
+    (await apiClient.get<ApiResponse<WfEmployeeCompensationProfile>>(`/api/v1/workforce/payroll/compensations/${membershipId}/profile`)).data.data,
   listPeriods: async () =>
     (await apiClient.get<ApiResponse<WfPayrollPeriod[]>>('/api/v1/workforce/payroll/periods')).data.data,
   createPeriod: async (payload: { name: string; startDate: string; endDate: string; scheduledWorkingDays?: number }) =>
@@ -128,6 +136,12 @@ export const workforceApi = {
     (await apiClient.post(`/api/v1/workforce/payroll/periods/${periodId}/finalize`)).data.data,
   finalizeRecord: async (recordId: string) =>
     (await apiClient.post(`/api/v1/workforce/payroll/records/${recordId}/finalize`)).data.data,
+  approveRecord: async (recordId: string) =>
+    (await apiClient.post<ApiResponse<WfPayrollRecord>>(`/api/v1/workforce/payroll/records/${recordId}/approve`)).data.data,
+  markRecordPaid: async (recordId: string, paymentReference?: string) =>
+    (await apiClient.post<ApiResponse<WfPayrollRecord>>(`/api/v1/workforce/payroll/records/${recordId}/pay`, { paymentReference })).data.data,
+  holdRecord: async (recordId: string) =>
+    (await apiClient.post<ApiResponse<WfPayrollRecord>>(`/api/v1/workforce/payroll/records/${recordId}/hold`)).data.data,
   addAdjustment: async (recordId: string, adjustmentType: AdjustmentType, amount: number, reason: string) =>
     (await apiClient.post(`/api/v1/workforce/payroll/records/${recordId}/adjustments`, { adjustmentType, amount, reason })).data.data,
   downloadPayslip: async (recordId: string) =>
@@ -145,7 +159,7 @@ export const workforceApi = {
     submit: boolean;
     entries: Array<{
       projectId?: string; taskId?: string; activityType: ActivityType;
-      description: string; durationMinutes: number; progressPercent?: number;
+      description: string; durationMinutes: number; hours?: number; minutes?: number; progressPercent?: number;
       deliverableNotes?: string; attachmentUrl?: string; remarks?: string;
     }>;
   }) => (await apiClient.post<ApiResponse<WfWorkReport>>('/api/v1/workforce/me/reports', payload)).data.data,

@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { Wallet, Calculator, Play, Lock, Download, Plus } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Wallet, Calculator, Play, Lock, Download, Plus, CheckCircle2, CreditCard, PauseCircle, ExternalLink } from 'lucide-react';
 import { workforceApi } from '../../api/workforceApi';
 import type {
   CompensationModel,
@@ -7,9 +8,11 @@ import type {
   WfEmployeeOption,
   WfPayrollPeriod,
   WfPayrollRecord,
+  WfProject,
   WfSalaryStructure,
 } from '../../types/workforce';
-import { formatStatusLabel, getStatusBadgeClass, triggerBlobDownload } from '../onboarding/onboardingUtils';
+import { formatDurationHM, formatStatusLabel, getStatusBadgeClass } from '../onboarding/onboardingUtils';
+import { PayslipModal } from './PayslipModal';
 
 interface Props {
   hasPerm: (code: string) => boolean;
@@ -17,14 +20,17 @@ interface Props {
 }
 
 export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) => {
+  const navigate = useNavigate();
   const [tab, setTab] = useState<'periods' | 'compensation' | 'formulas'>('periods');
   const [employees, setEmployees] = useState<WfEmployeeOption[]>([]);
+  const [projects, setProjects] = useState<WfProject[]>([]);
   const [structures, setStructures] = useState<WfSalaryStructure[]>([]);
   const [compensations, setCompensations] = useState<WfCompensation[]>([]);
   const [periods, setPeriods] = useState<WfPayrollPeriod[]>([]);
   const [selectedPeriodId, setSelectedPeriodId] = useState<string>('');
   const [records, setRecords] = useState<WfPayrollRecord[]>([]);
   const [variables, setVariables] = useState<string[]>([]);
+  const [payslipRecord, setPayslipRecord] = useState<WfPayrollRecord | null>(null);
 
   // Formula Builder
   const [fName, setFName] = useState('');
@@ -32,13 +38,21 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
   const [fExpr, setFExpr] = useState('BASIC_SALARY + INCENTIVES + BONUS - DEDUCTIONS');
   const [previewResult, setPreviewResult] = useState<string>('');
 
-  // Assign Compensation
+  // Dynamic Compensation Form
   const [cEmp, setCEmp] = useState('');
   const [cStruct, setCStruct] = useState('');
   const [cModel, setCModel] = useState<CompensationModel>('MONTHLY_FIXED');
-  const [cMonthly, setCMonthly] = useState('0');
-  const [cDaily, setCDaily] = useState('0');
-  const [cHourly, setCHourly] = useState('0');
+  const [cMonthly, setCMonthly] = useState('30000');
+  const [cAnnualCtc, setCAnnualCtc] = useState('360000');
+  const [cAllowances, setCAllowances] = useState('0');
+  const [cDaily, setCDaily] = useState('1000');
+  const [cHourly, setCHourly] = useState('150');
+  const [cProjectId, setCProjectId] = useState('');
+  const [cMilestoneType, setCMilestoneType] = useState('MILESTONE');
+  const [cProjectAmt, setCProjectAmt] = useState('0');
+  const [cCriteria, setCCriteria] = useState('');
+  const [cDeductions, setCDeductions] = useState('0');
+  const [cFreq, setCFreq] = useState('MONTHLY');
   const [cEffective, setCEffective] = useState(new Date().toISOString().slice(0, 10));
 
   // New Period
@@ -51,14 +65,16 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
 
   const loadAll = useCallback(async () => {
     try {
-      const [emps, structs, comps, pers, vars] = await Promise.all([
+      const [emps, projs, structs, comps, pers, vars] = await Promise.all([
         workforceApi.listEmployees(),
+        workforceApi.listProjects().catch(() => []),
         workforceApi.listStructures(),
         workforceApi.listCompensations(),
         workforceApi.listPeriods(),
         workforceApi.listFormulaVariables(),
       ]);
       setEmployees(emps);
+      setProjects(projs);
       setStructures(structs);
       setCompensations(comps);
       setPeriods(pers);
@@ -73,10 +89,34 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
     void loadAll();
   }, [loadAll]);
 
-  useEffect(() => {
+  const reloadRecords = useCallback(async () => {
     if (!selectedPeriodId) return;
-    void workforceApi.listPeriodRecords(selectedPeriodId).then(setRecords).catch(() => setRecords([]));
+    await workforceApi.listPeriodRecords(selectedPeriodId).then(setRecords).catch(() => setRecords([]));
   }, [selectedPeriodId]);
+
+  useEffect(() => {
+    void reloadRecords();
+  }, [reloadRecords]);
+
+  const kpis = useMemo(() => {
+    const eligible = compensations.filter((c) => c.active).length;
+    const pending = records.filter((r) => ['ESTIMATED', 'DRAFT', 'PENDING_REVIEW', 'PENDING_APPROVAL'].includes(r.status)).length;
+    const approved = records.filter((r) => ['APPROVED', 'PAID', 'FINALIZED'].includes(r.status)).length;
+    const paidCount = records.filter((r) => r.status === 'PAID').length;
+    const unpaidCount = records.filter((r) => r.status !== 'PAID').length;
+    const totalGross = records.reduce((s, r) => s + (r.grossSalary ?? r.basicSalary), 0);
+    const totalNet = records.reduce((s, r) => s + r.netSalary, 0);
+    return {
+      totalEmployees: employees.length,
+      eligible,
+      pending,
+      approved,
+      totalGross,
+      totalNet,
+      paidCount,
+      unpaidCount,
+    };
+  }, [employees.length, compensations, records]);
 
   const handlePreview = async () => {
     const res = await workforceApi.previewFormula(fExpr, {
@@ -109,9 +149,17 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
         membershipId: cEmp,
         salaryStructureId: cStruct || undefined,
         compensationModel: cModel,
-        monthlySalary: Number(cMonthly) || 0,
-        dailyRate: Number(cDaily) || 0,
-        hourlyRate: Number(cHourly) || 0,
+        monthlySalary: cModel === 'MONTHLY_FIXED' ? Number(cMonthly) || 0 : 0,
+        annualCtc: cModel === 'MONTHLY_FIXED' ? Number(cAnnualCtc) || 0 : 0,
+        allowances: Number(cAllowances) || 0,
+        dailyRate: cModel === 'DAILY_WAGE' ? Number(cDaily) || 0 : 0,
+        hourlyRate: cModel === 'HOURLY' ? Number(cHourly) || 0 : 0,
+        projectId: cModel === 'PROJECT_BASED' ? cProjectId || undefined : undefined,
+        milestonePaymentType: cModel === 'PROJECT_BASED' ? cMilestoneType : undefined,
+        projectAmount: cModel === 'PROJECT_BASED' ? Number(cProjectAmt) || 0 : 0,
+        completionCriteria: cModel === 'PROJECT_BASED' ? cCriteria : undefined,
+        defaultDeductions: Number(cDeductions) || 0,
+        payrollFrequency: cFreq,
         effectiveFrom: cEffective,
       });
       onNotify('success', 'Employee compensation updated');
@@ -134,6 +182,18 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
     }
   };
 
+  const handleRecordAction = async (action: () => Promise<unknown>, successMsg: string) => {
+    try {
+      await action();
+      onNotify('success', successMsg);
+      await reloadRecords();
+      await loadAll();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      onNotify('error', msg || 'Action failed');
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -141,13 +201,15 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
           <h2 className="text-lg font-semibold text-slate-900 flex items-center gap-2">
             <Wallet className="h-5 w-5 text-indigo-600" /> Payroll &amp; Salary Management
           </h2>
-          <p className="text-xs text-slate-500 mt-0.5">Supports Monthly Fixed, Daily Wage, Hourly, and Project-Based payments with a safe formula builder.</p>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Connected to employee compensation, approved attendance, verified bank accounts, and project milestones.
+          </p>
         </div>
         <div className="flex gap-1 bg-slate-100 p-1 rounded-lg text-xs">
           {([
-            ['periods', 'Payroll Periods'],
+            ['periods', 'Payroll Dashboard'],
             ['compensation', 'Employee Compensation'],
-            ['formulas', 'Formula Builder'],
+            ['formulas', 'Salary Formulas'],
           ] as const).map(([id, label]) => (
             <button key={id} type="button" onClick={() => setTab(id)} className={`px-3 py-1.5 rounded-md font-medium transition ${tab === id ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'}`}>
               {label}
@@ -158,13 +220,34 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
 
       {tab === 'periods' && (
         <div className="space-y-5">
+          {/* 8 KPI Summary Cards */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {[
+              { label: 'Total Employees', value: kpis.totalEmployees, cls: 'text-slate-900' },
+              { label: 'Eligible for Payroll', value: kpis.eligible, cls: 'text-indigo-700' },
+              { label: 'Payroll Pending', value: kpis.pending, cls: 'text-amber-700' },
+              { label: 'Payroll Approved', value: kpis.approved, cls: 'text-emerald-700' },
+              { label: 'Total Gross Payroll', value: `₹${kpis.totalGross.toLocaleString()}`, cls: 'text-slate-900' },
+              { label: 'Total Net Payroll', value: `₹${kpis.totalNet.toLocaleString()}`, cls: 'text-indigo-700' },
+              { label: 'Payments Completed', value: kpis.paidCount, cls: 'text-emerald-700' },
+              { label: 'Payments Pending', value: kpis.unpaidCount, cls: 'text-rose-700' },
+            ].map((k) => (
+              <div key={k.label} className="bg-white rounded-xl border border-slate-200 p-4">
+                <div className="text-[11px] font-medium text-slate-500 uppercase">{k.label}</div>
+                <div className={`text-lg font-semibold mt-1 tabular-nums ${k.cls}`}>{k.value}</div>
+              </div>
+            ))}
+          </div>
+
           {canManage && (
             <form onSubmit={(e) => void handleCreatePeriod(e)} className="bg-white rounded-xl border border-slate-200 p-4 grid grid-cols-1 sm:grid-cols-5 gap-2 text-xs">
               <input required value={pName} onChange={(e) => setPName(e.target.value)} placeholder="Period name (e.g. Dec 2026)" className="rounded-lg border border-slate-200 px-3 py-1.5" />
               <input required type="date" value={pStart} onChange={(e) => setPStart(e.target.value)} className="rounded-lg border border-slate-200 px-2.5 py-1.5" />
               <input required type="date" value={pEnd} onChange={(e) => setPEnd(e.target.value)} className="rounded-lg border border-slate-200 px-2.5 py-1.5" />
               <input type="number" value={pDays} onChange={(e) => setPDays(e.target.value)} placeholder="Working days" className="rounded-lg border border-slate-200 px-2.5 py-1.5" />
-              <button type="submit" className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-medium"><Plus className="h-3.5 w-3.5" /> Create Period</button>
+              <button type="submit" className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-medium hover:bg-indigo-700">
+                <Plus className="h-3.5 w-3.5" /> Create Period
+              </button>
             </form>
           )}
 
@@ -177,7 +260,7 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
                 className={`rounded-xl border px-4 py-2.5 text-left text-xs transition ${selectedPeriodId === p.id ? 'border-indigo-500 bg-indigo-50/50' : 'border-slate-200 bg-white'}`}
               >
                 <div className="font-semibold text-slate-900">{p.name}</div>
-                <div className="text-slate-500">{p.status} · ₹{p.totalNetSalary.toLocaleString()}</div>
+                <div className="text-slate-500">{formatStatusLabel(p.status)} · ₹{p.totalNetSalary.toLocaleString()}</div>
               </button>
             ))}
           </div>
@@ -190,15 +273,15 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
                   <div className="flex gap-2">
                     <button
                       type="button"
-                      onClick={() => void workforceApi.processPeriod(selectedPeriodId).then((r) => { setRecords(r); onNotify('success', 'Payroll processed from approved attendance & milestones'); return loadAll(); })}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-medium"
+                      onClick={() => void handleRecordAction(() => workforceApi.processPeriod(selectedPeriodId), 'Payroll calculated from approved attendance & compensation')}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-medium hover:bg-indigo-700"
                     >
                       <Play className="h-3.5 w-3.5" /> Process Payroll
                     </button>
                     <button
                       type="button"
-                      onClick={() => void workforceApi.finalizePeriod(selectedPeriodId).then(() => { onNotify('success', 'Payroll finalized & locked'); return workforceApi.listPeriodRecords(selectedPeriodId).then(setRecords); })}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 text-white font-medium"
+                      onClick={() => void handleRecordAction(() => workforceApi.finalizePeriod(selectedPeriodId), 'Payroll period finalized & locked')}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 text-white font-medium hover:bg-slate-800"
                     >
                       <Lock className="h-3.5 w-3.5" /> Finalize All
                     </button>
@@ -212,29 +295,60 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
                       <th className="px-4 py-2.5">Employee</th>
                       <th className="px-4 py-2.5">Model</th>
                       <th className="px-4 py-2.5">Days / Hours</th>
-                      <th className="px-4 py-2.5">Base</th>
-                      <th className="px-4 py-2.5">Projects</th>
-                      <th className="px-4 py-2.5">Net Salary</th>
+                      <th className="px-4 py-2.5">Gross</th>
+                      <th className="px-4 py-2.5">Deductions</th>
+                      <th className="px-4 py-2.5">Net Pay</th>
+                      <th className="px-4 py-2.5">Bank</th>
                       <th className="px-4 py-2.5">Status</th>
-                      <th className="px-4 py-2.5 text-right">Payslip</th>
+                      <th className="px-4 py-2.5 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {records.length === 0 ? (
-                      <tr><td colSpan={8} className="px-4 py-8 text-center text-slate-400">No records yet. Click &ldquo;Process Payroll&rdquo; to compute salaries.</td></tr>
+                      <tr><td colSpan={9} className="px-4 py-8 text-center text-slate-400">No records yet. Click &ldquo;Process Payroll&rdquo; to compute salaries.</td></tr>
                     ) : (
                       records.map((r) => (
-                        <tr key={r.id}>
-                          <td className="px-4 py-2.5 font-medium text-slate-900">{r.employeeName}</td>
+                        <tr key={r.id} className="hover:bg-slate-50/70">
+                          <td className="px-4 py-2.5">
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/dashboard/hr/workforce/compensation/${r.membershipId}`)}
+                              className="font-medium text-indigo-700 hover:underline text-left"
+                            >
+                              {r.employeeName}
+                            </button>
+                          </td>
                           <td className="px-4 py-2.5">{formatStatusLabel(r.compensationModel)}</td>
-                          <td className="px-4 py-2.5">{r.payableDays}d · {r.approvedHours}h</td>
-                          <td className="px-4 py-2.5">₹{r.basicSalary.toLocaleString()}</td>
-                          <td className="px-4 py-2.5">₹{r.projectEarnings.toLocaleString()}</td>
+                          <td className="px-4 py-2.5">{r.payableDays}d · {formatDurationHM(Math.round(r.approvedHours * 60))}</td>
+                          <td className="px-4 py-2.5">₹{(r.grossSalary ?? r.basicSalary).toLocaleString()}</td>
+                          <td className="px-4 py-2.5 text-rose-700">₹{(r.deductions + r.leaveDeductions).toLocaleString()}</td>
                           <td className="px-4 py-2.5 font-semibold text-slate-900">₹{r.netSalary.toLocaleString()}</td>
+                          <td className="px-4 py-2.5">
+                            {r.bankVerified ? (
+                              <span className="font-mono text-emerald-700">{r.bankAccountMasked || 'Verified'}</span>
+                            ) : (
+                              <span className="text-amber-700">Unverified</span>
+                            )}
+                          </td>
                           <td className="px-4 py-2.5"><span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${getStatusBadgeClass(r.status)}`}>{formatStatusLabel(r.status)}</span></td>
-                          <td className="px-4 py-2.5 text-right">
-                            <button type="button" onClick={() => void workforceApi.downloadPayslip(r.id).then((b) => triggerBlobDownload(b, `payslip_${r.employeeName}.txt`))} className="inline-flex items-center gap-1 text-indigo-600 hover:underline font-medium">
-                              <Download className="h-3.5 w-3.5" /> Download
+                          <td className="px-4 py-2.5 text-right space-x-2 whitespace-nowrap">
+                            {canManage && ['ESTIMATED', 'DRAFT', 'PENDING_REVIEW', 'PENDING_APPROVAL', 'ON_HOLD'].includes(r.status) && (
+                              <button type="button" onClick={() => void handleRecordAction(() => workforceApi.approveRecord(r.id), 'Payroll approved')} className="inline-flex items-center gap-0.5 text-emerald-700 hover:underline font-medium">
+                                <CheckCircle2 className="h-3.5 w-3.5" /> Approve
+                              </button>
+                            )}
+                            {canManage && ['APPROVED', 'FINALIZED'].includes(r.status) && (
+                              <button type="button" onClick={() => void handleRecordAction(() => workforceApi.markRecordPaid(r.id), 'Payment recorded as Paid')} className="inline-flex items-center gap-0.5 text-indigo-700 hover:underline font-medium">
+                                <CreditCard className="h-3.5 w-3.5" /> Mark Paid
+                              </button>
+                            )}
+                            {canManage && ['PENDING_APPROVAL', 'PENDING_REVIEW', 'APPROVED'].includes(r.status) && (
+                              <button type="button" onClick={() => void handleRecordAction(() => workforceApi.holdRecord(r.id), 'Payroll placed On Hold')} className="inline-flex items-center gap-0.5 text-amber-700 hover:underline font-medium">
+                                <PauseCircle className="h-3.5 w-3.5" /> Hold
+                              </button>
+                            )}
+                            <button type="button" onClick={() => setPayslipRecord(r)} className="inline-flex items-center gap-0.5 text-slate-700 hover:text-indigo-700 font-medium">
+                              <Download className="h-3.5 w-3.5" /> Payslip
                             </button>
                           </td>
                         </tr>
@@ -251,47 +365,169 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
       {tab === 'compensation' && (
         <div className="space-y-5">
           {canManage && (
-            <form onSubmit={(e) => void handleSaveComp(e)} className="bg-white rounded-xl border border-slate-200 p-5 grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
-              <select required value={cEmp} onChange={(e) => setCEmp(e.target.value)} className="rounded-lg border border-slate-200 px-2.5 py-2 bg-white">
-                <option value="">Select Employee *</option>
-                {employees.map((emp) => <option key={emp.membershipId} value={emp.membershipId}>{emp.fullName}</option>)}
-              </select>
-              <select value={cModel} onChange={(e) => setCModel(e.target.value as CompensationModel)} className="rounded-lg border border-slate-200 px-2.5 py-2 bg-white">
-                <option value="MONTHLY_FIXED">Fixed Monthly Salary</option>
-                <option value="DAILY_WAGE">Daily Wage</option>
-                <option value="HOURLY">Hourly Payment</option>
-                <option value="PROJECT_BASED">Project-Based Payment</option>
-              </select>
-              <select value={cStruct} onChange={(e) => setCStruct(e.target.value)} className="rounded-lg border border-slate-200 px-2.5 py-2 bg-white">
-                <option value="">Default Formula</option>
-                {structures.map((s) => <option key={s.id} value={s.id}>{s.name} (v{s.currentVersion})</option>)}
-              </select>
-              <input type="date" value={cEffective} onChange={(e) => setCEffective(e.target.value)} className="rounded-lg border border-slate-200 px-2.5 py-2" />
-              <input type="number" step="0.01" value={cMonthly} onChange={(e) => setCMonthly(e.target.value)} placeholder="Monthly ₹" className="rounded-lg border border-slate-200 px-2.5 py-2" />
-              <input type="number" step="0.01" value={cDaily} onChange={(e) => setCDaily(e.target.value)} placeholder="Daily Rate ₹" className="rounded-lg border border-slate-200 px-2.5 py-2" />
-              <input type="number" step="0.01" value={cHourly} onChange={(e) => setCHourly(e.target.value)} placeholder="Hourly Rate ₹" className="rounded-lg border border-slate-200 px-2.5 py-2" />
-              <button type="submit" className="px-4 py-2 rounded-lg bg-indigo-600 text-white font-medium">Assign Compensation</button>
+            <form onSubmit={(e) => void handleSaveComp(e)} className="bg-white rounded-xl border border-slate-200 p-5 space-y-4 text-xs">
+              <div className="font-semibold text-sm text-slate-900">Assign Employee Compensation</div>
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <label className="space-y-1">
+                  <span className="font-medium text-slate-700">Employee *</span>
+                  <select required value={cEmp} onChange={(e) => setCEmp(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-2 bg-white">
+                    <option value="">Select Employee</option>
+                    {employees.map((emp) => <option key={emp.membershipId} value={emp.membershipId}>{emp.fullName}</option>)}
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className="font-medium text-slate-700">Compensation Model *</span>
+                  <select value={cModel} onChange={(e) => setCModel(e.target.value as CompensationModel)} className="w-full rounded-lg border border-slate-200 px-2.5 py-2 bg-white">
+                    <option value="MONTHLY_FIXED">Fixed Monthly Salary</option>
+                    <option value="DAILY_WAGE">Daily Wage</option>
+                    <option value="HOURLY">Hourly Wage</option>
+                    <option value="PROJECT_BASED">Project-Based Payment</option>
+                  </select>
+                </label>
+                <label className="space-y-1">
+                  <span className="font-medium text-slate-700">Effective Date *</span>
+                  <input required type="date" value={cEffective} onChange={(e) => setCEffective(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-2" />
+                </label>
+                <label className="space-y-1">
+                  <span className="font-medium text-slate-700">Payment Frequency</span>
+                  <select value={cFreq} onChange={(e) => setCFreq(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-2 bg-white">
+                    <option value="MONTHLY">Monthly</option>
+                    <option value="BIWEEKLY">Bi-Weekly</option>
+                    <option value="MILESTONE">Per Milestone</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 bg-slate-50 rounded-xl border border-slate-200 p-4">
+                {cModel === 'MONTHLY_FIXED' && (
+                  <>
+                    <label className="space-y-1">
+                      <span className="font-medium text-slate-700">Monthly Gross Salary (₹) *</span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={cMonthly}
+                        onChange={(e) => {
+                          setCMonthly(e.target.value);
+                          setCAnnualCtc(String((Number(e.target.value) || 0) * 12));
+                        }}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2"
+                      />
+                      <span className="text-[11px] text-slate-500">Example: ₹30,000/mo</span>
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-medium text-slate-700">Annual CTC / Package (₹)</span>
+                      <input type="number" step="0.01" value={cAnnualCtc} onChange={(e) => setCAnnualCtc(e.target.value)} className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2" />
+                      <span className="text-[11px] text-slate-500">Example: ₹3,60,000/yr</span>
+                    </label>
+                  </>
+                )}
+
+                {cModel === 'DAILY_WAGE' && (
+                  <label className="space-y-1 sm:col-span-2">
+                    <span className="font-medium text-slate-700">Daily Rate (₹) *</span>
+                    <input type="number" step="0.01" value={cDaily} onChange={(e) => setCDaily(e.target.value)} className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2" />
+                    <span className="text-[11px] text-slate-500">Calculation: Payable Days × Daily Rate (e.g. 20 days × ₹1,000 = ₹20,000)</span>
+                  </label>
+                )}
+
+                {cModel === 'HOURLY' && (
+                  <label className="space-y-1 sm:col-span-2">
+                    <span className="font-medium text-slate-700">Hourly Rate (₹) *</span>
+                    <input type="number" step="0.01" value={cHourly} onChange={(e) => setCHourly(e.target.value)} className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2" />
+                    <span className="text-[11px] text-slate-500">Calculation: Approved Hours × Hourly Rate (e.g. 160h × ₹150 = ₹24,000)</span>
+                  </label>
+                )}
+
+                {cModel === 'PROJECT_BASED' && (
+                  <>
+                    <label className="space-y-1">
+                      <span className="font-medium text-slate-700">Project</span>
+                      <select value={cProjectId} onChange={(e) => setCProjectId(e.target.value)} className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2">
+                        <option value="">Select Project</option>
+                        {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                      </select>
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-medium text-slate-700">Payment Type</span>
+                      <select value={cMilestoneType} onChange={(e) => setCMilestoneType(e.target.value)} className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2">
+                        <option value="MILESTONE">Milestone-Based</option>
+                        <option value="FIXED_PROJECT">Fixed Project</option>
+                      </select>
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-medium text-slate-700">Project / Milestone Amount (₹)</span>
+                      <input type="number" step="0.01" value={cProjectAmt} onChange={(e) => setCProjectAmt(e.target.value)} className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2" />
+                      <span className="text-[11px] text-slate-500">Only completed &amp; approved milestones become payable.</span>
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-medium text-slate-700">Completion Criteria</span>
+                      <input value={cCriteria} onChange={(e) => setCCriteria(e.target.value)} placeholder="Deliverables & approval criteria" className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2" />
+                    </label>
+                  </>
+                )}
+
+                <label className="space-y-1">
+                  <span className="font-medium text-slate-700">Allowances (₹)</span>
+                  <input type="number" step="0.01" value={cAllowances} onChange={(e) => setCAllowances(e.target.value)} className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2" />
+                </label>
+                <label className="space-y-1">
+                  <span className="font-medium text-slate-700">Deductions (₹)</span>
+                  <input type="number" step="0.01" value={cDeductions} onChange={(e) => setCDeductions(e.target.value)} className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2" />
+                </label>
+                <label className="space-y-1">
+                  <span className="font-medium text-slate-700">Formula Structure</span>
+                  <select value={cStruct} onChange={(e) => setCStruct(e.target.value)} className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2">
+                    <option value="">Default Formula</option>
+                    {structures.map((s) => <option key={s.id} value={s.id}>{s.name} (v{s.currentVersion})</option>)}
+                  </select>
+                </label>
+                <div className="flex items-end">
+                  <button type="submit" className="w-full px-4 py-2 rounded-lg bg-indigo-600 text-white font-semibold hover:bg-indigo-700">
+                    Assign Compensation
+                  </button>
+                </div>
+              </div>
             </form>
           )}
+
           <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 border-b border-slate-200 uppercase text-slate-500">
                 <tr>
                   <th className="px-4 py-2.5">Employee</th>
-                  <th className="px-4 py-2.5">Model</th>
-                  <th className="px-4 py-2.5">Rates</th>
-                  <th className="px-4 py-2.5">Formula Structure</th>
-                  <th className="px-4 py-2.5">Effective</th>
+                  <th className="px-4 py-2.5">Compensation Model</th>
+                  <th className="px-4 py-2.5">Applicable Rate / Salary</th>
+                  <th className="px-4 py-2.5">Frequency</th>
+                  <th className="px-4 py-2.5">Effective From</th>
+                  <th className="px-4 py-2.5 text-right">Profile</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {compensations.map((c) => (
-                  <tr key={c.id}>
+                  <tr key={c.id} className="hover:bg-slate-50/70">
                     <td className="px-4 py-2.5 font-medium text-slate-900">{c.employeeName}</td>
                     <td className="px-4 py-2.5">{formatStatusLabel(c.compensationModel)}</td>
-                    <td className="px-4 py-2.5">₹{c.monthlySalary}/mo · ₹{c.dailyRate}/d · ₹{c.hourlyRate}/h</td>
-                    <td className="px-4 py-2.5">{c.salaryStructureName || 'Default'}</td>
+                    <td className="px-4 py-2.5 font-medium">
+                      {c.compensationModel === 'MONTHLY_FIXED'
+                        ? `₹${c.monthlySalary.toLocaleString()}/mo (CTC ₹${(c.annualCtc || c.monthlySalary * 12).toLocaleString()})`
+                        : c.compensationModel === 'DAILY_WAGE'
+                          ? `₹${c.dailyRate.toLocaleString()}/day`
+                          : c.compensationModel === 'HOURLY'
+                            ? `₹${c.hourlyRate.toLocaleString()}/hr`
+                            : `₹${(c.projectAmount || 0).toLocaleString()} (${c.projectName || 'Project'})`}
+                    </td>
+                    <td className="px-4 py-2.5">{formatStatusLabel(c.payrollFrequency)}</td>
                     <td className="px-4 py-2.5">{c.effectiveFrom}</td>
+                    <td className="px-4 py-2.5 text-right">
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/dashboard/hr/workforce/compensation/${c.membershipId}`)}
+                        className="inline-flex items-center gap-1 text-indigo-600 hover:underline font-medium"
+                      >
+                        View Full Profile <ExternalLink className="h-3 w-3" />
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -312,7 +548,7 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
                 <select value={fModel} onChange={(e) => setFModel(e.target.value as CompensationModel)} className="rounded-lg border border-slate-200 px-3 py-2 bg-white">
                   <option value="MONTHLY_FIXED">Fixed Monthly Salary</option>
                   <option value="DAILY_WAGE">Daily Wage</option>
-                  <option value="HOURLY">Hourly Payment</option>
+                  <option value="HOURLY">Hourly Wage</option>
                   <option value="PROJECT_BASED">Project-Based</option>
                 </select>
               </div>
@@ -344,6 +580,8 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
           </div>
         </div>
       )}
+
+      {payslipRecord && <PayslipModal record={payslipRecord} onClose={() => setPayslipRecord(null)} />}
     </div>
   );
 };

@@ -68,6 +68,12 @@ public class WorkforceAttendanceService {
             p.setDefaultInternalApprover(userRepository.findById(req.getDefaultInternalApproverId()).orElse(null));
         }
         if (req.getTimezone() != null && !req.getTimezone().isBlank()) p.setTimezone(req.getTimezone().trim());
+        if (req.getBelowThresholdPolicy() != null && !req.getBelowThresholdPolicy().isBlank()) {
+            p.setBelowThresholdPolicy(req.getBelowThresholdPolicy().trim().toUpperCase(Locale.ROOT));
+        }
+        if (req.getMaxDailyReportHours() != null && req.getMaxDailyReportHours().compareTo(BigDecimal.ZERO) > 0) {
+            p.setMaxDailyReportHours(req.getMaxDailyReportHours());
+        }
         WfAttendancePolicy saved = policyRepository.save(p);
         auditService.log(companyId, actor.getId(), actor.getEmail(),
                 "WF_ATTENDANCE_POLICY_UPDATED", "WF_ATTENDANCE_POLICY", saved.getId().toString(),
@@ -160,14 +166,15 @@ public class WorkforceAttendanceService {
         }
 
         // 2. Approved leave check
-        boolean onApprovedLeave = leaveRepository
+        Optional<WfEmployeeLeave> approvedLeave = leaveRepository
                 .findAllByCompanyIdAndMembershipIdAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
                         companyId, member.getId(), date, date)
-                .stream().anyMatch(l -> l.getStatus() == LeaveStatus.APPROVED);
-        if (onApprovedLeave) {
+                .stream().filter(l -> l.getStatus() == LeaveStatus.APPROVED).findFirst();
+        if (approvedLeave.isPresent()) {
+            boolean unpaid = "UNPAID".equalsIgnoreCase(approvedLeave.get().getLeaveType());
             rec.setStatus(AttendanceStatus.LEAVE);
             rec.setSource(AttendanceSource.LEAVE);
-            rec.setPayableDayFraction(BigDecimal.ONE);
+            rec.setPayableDayFraction(unpaid ? BigDecimal.ZERO : BigDecimal.ONE);
             return attendanceRepository.save(rec);
         }
 
@@ -192,7 +199,11 @@ public class WorkforceAttendanceService {
         rec.setSource(AttendanceSource.AUTO_WORK_REPORT);
 
         if (reportOpt.isEmpty() || approvedMinutes == 0) {
-            rec.setStatus(AttendanceStatus.PENDING_VERIFICATION);
+            if (reportOpt.isPresent() && reportOpt.get().getStatus() == WorkReportStatus.REJECTED) {
+                rec.setStatus(AttendanceStatus.ABSENT);
+            } else {
+                rec.setStatus(AttendanceStatus.PENDING_VERIFICATION);
+            }
             rec.setPayableDayFraction(BigDecimal.ZERO);
         } else if (approvedMinutes >= fullMin) {
             rec.setStatus(AttendanceStatus.PRESENT);
@@ -201,7 +212,14 @@ public class WorkforceAttendanceService {
             rec.setStatus(AttendanceStatus.HALF_DAY);
             rec.setPayableDayFraction(new BigDecimal("0.50"));
         } else {
-            rec.setStatus(AttendanceStatus.BELOW_THRESHOLD);
+            String belowPolicy = policy.getBelowThresholdPolicy() != null ? policy.getBelowThresholdPolicy() : "ABSENT";
+            if ("REQUIRES_REVIEW".equalsIgnoreCase(belowPolicy)) {
+                rec.setStatus(AttendanceStatus.PENDING_VERIFICATION);
+            } else if ("BELOW_THRESHOLD".equalsIgnoreCase(belowPolicy)) {
+                rec.setStatus(AttendanceStatus.BELOW_THRESHOLD);
+            } else {
+                rec.setStatus(AttendanceStatus.ABSENT);
+            }
             rec.setPayableDayFraction(BigDecimal.ZERO);
         }
         return attendanceRepository.save(rec);
@@ -246,6 +264,25 @@ public class WorkforceAttendanceService {
                 "WF_ATTENDANCE_CORRECTED", "WF_ATTENDANCE", saved.getId().toString(),
                 prevStatus + " -> " + saved.getStatus() + " (" + req.getReason() + ")", null);
         return toRecordDto(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public List<AttendanceCorrectionDto> listCorrections(UUID attendanceId) {
+        UUID companyId = TenantContext.requireCompanyId();
+        attendanceRepository.findByIdAndCompanyId(attendanceId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Attendance record not found"));
+        return correctionRepository.findAllByAttendanceIdOrderByCorrectedAtDesc(attendanceId).stream()
+                .map(c -> AttendanceCorrectionDto.builder()
+                        .id(c.getId())
+                        .previousStatus(c.getPreviousStatus())
+                        .newStatus(c.getNewStatus())
+                        .previousMinutes(c.getPreviousMinutes())
+                        .newMinutes(c.getNewMinutes())
+                        .reason(c.getReason())
+                        .correctedByName(c.getCorrectedBy() != null ? c.getCorrectedBy().getFullName() : null)
+                        .correctedAt(c.getCorrectedAt())
+                        .build())
+                .toList();
     }
 
     @Transactional(readOnly = true)
@@ -345,6 +382,8 @@ public class WorkforceAttendanceService {
                 .defaultInternalApproverId(p.getDefaultInternalApprover() != null ? p.getDefaultInternalApprover().getId() : null)
                 .defaultInternalApproverName(p.getDefaultInternalApprover() != null ? p.getDefaultInternalApprover().getFullName() : null)
                 .timezone(p.getTimezone())
+                .belowThresholdPolicy(p.getBelowThresholdPolicy())
+                .maxDailyReportHours(p.getMaxDailyReportHours())
                 .build();
     }
 

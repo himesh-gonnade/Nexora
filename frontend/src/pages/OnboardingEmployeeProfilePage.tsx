@@ -161,9 +161,31 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
   const [payBankName, setPayBankName] = useState('');
   const [payAccHolder, setPayAccHolder] = useState('');
   const [payIfsc, setPayIfsc] = useState('');
+  const [payBranch, setPayBranch] = useState('');
   const [payPan, setPayPan] = useState('');
   const [payPf, setPayPf] = useState('');
   const [payTaxRegime, setPayTaxRegime] = useState('');
+  const [bankChangeRequests, setBankChangeRequests] = useState<Array<{ id: string; reason: string; status: string; requestedByName?: string; reviewRemarks?: string; createdAt: string }>>([]);
+  const [bankHistory, setBankHistory] = useState<Array<{ id: string; action: string; status: string; bankName?: string; accountNumberMasked?: string; actorName?: string; remarks?: string; createdAt: string }>>([]);
+  const [bankRejectMode, setBankRejectMode] = useState<'REJECTED' | 'CORRECTION_REQUIRED' | null>(null);
+  const [bankRejectReason, setBankRejectReason] = useState('');
+
+  // Orientation & Training creation
+  const [showAddSession, setShowAddSession] = useState(false);
+  const [sessTitle, setSessTitle] = useState('');
+  const [sessType, setSessType] = useState<'DAY_1_ORIENTATION' | 'COMPANY_INTRO' | 'POLICY_INTRO' | 'DEPARTMENT_INTRO' | 'MANAGER_INTRO' | 'TRAINING'>('DAY_1_ORIENTATION');
+  const [sessDesc, setSessDesc] = useState('');
+  const [sessAt, setSessAt] = useState('');
+  const [sessDuration, setSessDuration] = useState('60');
+  const [sessMeetingLink, setSessMeetingLink] = useState('');
+  const [sessMaterialsUrl, setSessMaterialsUrl] = useState('');
+  const [sessLocation, setSessLocation] = useState('');
+
+  const [showAddTraining, setShowAddTraining] = useState(false);
+  const [trTitle, setTrTitle] = useState('');
+  const [trDesc, setTrDesc] = useState('');
+  const [trMaterialUrl, setTrMaterialUrl] = useState('');
+  const [trDueDate, setTrDueDate] = useState('');
 
   const permSet = useMemo(() => new Set(user?.permissions || []), [user?.permissions]);
   const hasPerm = useCallback((code: string) => permSet.has(code), [permSet]);
@@ -229,6 +251,12 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
       setTemplates(tplList);
       setAgreements(agrs);
       setSignatures(sigs);
+      if (hasPerm('onboarding.payroll.view') || hasPerm('onboarding.payroll.approve')) {
+        platformApi.getBankHistory(onboardingId).then((bh) => {
+          setBankChangeRequests(bh.changeRequests || []);
+          setBankHistory(bh.verificationHistory || []);
+        }).catch(() => {});
+      }
       if (agrs.length > 0 && !assignAgrId) setAssignAgrId(agrs[0].id);
       if (stageList.length > 0 && !newTaskStageId) setNewTaskStageId(stageList[0].id);
 
@@ -554,14 +582,80 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
     }
   };
 
-  const handleReviewPayroll = async (status: 'VERIFIED' | 'REJECTED') => {
+  const handleReviewPayroll = async (status: 'VERIFIED' | 'REJECTED' | 'CORRECTION_REQUIRED', reason?: string) => {
     if (!record) return;
+    if ((status === 'REJECTED' || status === 'CORRECTION_REQUIRED') && (!reason || !reason.trim())) {
+      notify('error', 'Please provide a reason');
+      return;
+    }
     try {
-      await platformApi.reviewPayrollDetails(record.id, status, status === 'REJECTED' ? 'Needs correction' : undefined);
-      notify('success', `Payroll marked ${formatStatusLabel(status)}`);
+      await platformApi.reviewPayrollDetails(record.id, status, reason?.trim());
+      setBankRejectMode(null);
+      setBankRejectReason('');
+      notify('success', `Bank & payroll marked ${formatStatusLabel(status)}`);
       await loadAll();
     } catch {
-      notify('error', 'Failed to review payroll');
+      notify('error', 'Failed to review bank & payroll');
+    }
+  };
+
+  const handleReviewBankChange = async (requestId: string, status: 'APPROVED' | 'REJECTED') => {
+    if (!record) return;
+    let remarks = '';
+    if (status === 'REJECTED') {
+      remarks = window.prompt('Enter rejection remarks:') || '';
+      if (!remarks.trim()) return;
+    }
+    try {
+      await platformApi.reviewBankChangeRequest(record.id, requestId, status, remarks.trim() || undefined);
+      notify('success', `Bank change request ${status.toLowerCase()}`);
+      await loadAll();
+    } catch {
+      notify('error', 'Failed to review bank change request');
+    }
+  };
+
+  const handleCreateOrientationSession = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!record || !sessTitle.trim()) return;
+    try {
+      await platformApi.createOrientationSession({
+        onboardingId: record.id,
+        sessionType: sessType,
+        title: sessTitle.trim(),
+        description: sessDesc.trim() || undefined,
+        scheduledAt: sessAt ? new Date(sessAt).toISOString() : undefined,
+        durationMinutes: Number(sessDuration) || 60,
+        meetingLink: sessMeetingLink.trim() || undefined,
+        materialsUrl: sessMaterialsUrl.trim() || undefined,
+        location: sessLocation.trim() || undefined,
+      });
+      setShowAddSession(false);
+      setSessTitle(''); setSessDesc(''); setSessAt(''); setSessMeetingLink(''); setSessMaterialsUrl(''); setSessLocation('');
+      notify('success', 'Orientation session scheduled');
+      await loadAll();
+    } catch {
+      notify('error', 'Failed to schedule orientation session');
+    }
+  };
+
+  const handleCreateTraining = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!record || !trTitle.trim()) return;
+    try {
+      await platformApi.createTraining({
+        onboardingId: record.id,
+        title: trTitle.trim(),
+        description: trDesc.trim() || undefined,
+        materialUrl: trMaterialUrl.trim() || undefined,
+        dueDate: trDueDate || undefined,
+      });
+      setShowAddTraining(false);
+      setTrTitle(''); setTrDesc(''); setTrMaterialUrl(''); setTrDueDate('');
+      notify('success', 'Training assignment added');
+      await loadAll();
+    } catch {
+      notify('error', 'Failed to assign training');
     }
   };
 
@@ -1854,12 +1948,36 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
                         </>
                       )}
                       {hasPerm('onboarding.payroll.approve') && (
-                        <button type="button" onClick={() => void handleReviewPayroll('VERIFIED')} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700">
-                          Verify
-                        </button>
+                        <>
+                          <button type="button" onClick={() => void handleReviewPayroll('VERIFIED')} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700">
+                            Verify &amp; Approve
+                          </button>
+                          <button type="button" onClick={() => setBankRejectMode('CORRECTION_REQUIRED')} className="px-3 py-1.5 rounded-lg bg-amber-500 text-white text-xs font-medium hover:bg-amber-600">
+                            Request Correction
+                          </button>
+                          <button type="button" onClick={() => setBankRejectMode('REJECTED')} className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-medium hover:bg-rose-700">
+                            Reject
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>
+                  {bankRejectMode && (
+                    <div className="rounded-lg bg-rose-50 border border-rose-200 p-3 flex flex-wrap items-center gap-2 text-xs">
+                      <input
+                        value={bankRejectReason}
+                        onChange={(e) => setBankRejectReason(e.target.value)}
+                        placeholder={`Enter reason for ${bankRejectMode === 'REJECTED' ? 'rejection' : 'correction request'}...`}
+                        className="flex-1 min-w-[200px] rounded-lg border border-rose-300 bg-white px-3 py-1.5"
+                      />
+                      <button type="button" onClick={() => void handleReviewPayroll(bankRejectMode, bankRejectReason)} className="px-3 py-1.5 rounded-lg bg-rose-600 text-white font-medium">
+                        Confirm
+                      </button>
+                      <button type="button" onClick={() => { setBankRejectMode(null); setBankRejectReason(''); }} className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white">
+                        Cancel
+                      </button>
+                    </div>
+                  )}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                     <label className="space-y-1">
                       <span className="font-medium text-slate-600">Bank Name</span>
@@ -1868,6 +1986,14 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
                     <label className="space-y-1">
                       <span className="font-medium text-slate-600">Account Holder</span>
                       <input disabled={!editingPayroll} value={payAccHolder} onChange={(e) => setPayAccHolder(e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 disabled:bg-slate-50 disabled:text-slate-700" />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-medium text-slate-600">Account Number (Masked)</span>
+                      <input disabled value={payroll?.accountNumberMasked || 'Not submitted'} className="w-full rounded-lg border border-slate-200 px-3 py-2 disabled:bg-slate-50 disabled:text-slate-700 font-mono" />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="font-medium text-slate-600">Branch Name</span>
+                      <input disabled={!editingPayroll} value={payBranch || payroll?.branchName || ''} onChange={(e) => setPayBranch(e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 disabled:bg-slate-50 disabled:text-slate-700" />
                     </label>
                     <label className="space-y-1">
                       <span className="font-medium text-slate-600">IFSC / Routing Code</span>
@@ -1886,6 +2012,46 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
                       <input disabled={!editingPayroll} value={payTaxRegime} onChange={(e) => setPayTaxRegime(e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 disabled:bg-slate-50 disabled:text-slate-700" />
                     </label>
                   </div>
+                  {bankChangeRequests.length > 0 && (
+                    <div className="pt-3 border-t border-slate-100 space-y-2">
+                      <div className="text-xs font-semibold text-slate-700">Bank Change Requests</div>
+                      {bankChangeRequests.map((cr) => (
+                        <div key={cr.id} className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="font-medium text-slate-900">{cr.reason}</div>
+                            <div className="text-[11px] text-slate-500">
+                              Requested {new Date(cr.createdAt).toLocaleString()} · Status: <strong>{cr.status}</strong>
+                            </div>
+                          </div>
+                          {cr.status === 'PENDING' && hasPerm('onboarding.payroll.approve') && (
+                            <div className="flex gap-1.5">
+                              <button type="button" onClick={() => void handleReviewBankChange(cr.id, 'APPROVED')} className="px-2.5 py-1 rounded bg-emerald-600 text-white font-medium hover:bg-emerald-700">
+                                Approve Change
+                              </button>
+                              <button type="button" onClick={() => void handleReviewBankChange(cr.id, 'REJECTED')} className="px-2.5 py-1 rounded bg-rose-600 text-white font-medium hover:bg-rose-700">
+                                Reject
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {bankHistory.length > 0 && (
+                    <div className="pt-3 border-t border-slate-100 space-y-1.5">
+                      <div className="text-xs font-semibold text-slate-700">Verification Audit History</div>
+                      {bankHistory.slice(0, 6).map((h) => (
+                        <div key={h.id} className="text-[11px] text-slate-500 flex items-center justify-between border-b border-slate-100 pb-1">
+                          <span>
+                            <strong className="text-slate-700">{h.action.replace(/_/g, ' ')}</strong>
+                            {h.accountNumberMasked ? ` · ${h.bankName || ''} (${h.accountNumberMasked})` : ''}
+                            {h.remarks ? ` — ${h.remarks}` : ''}
+                          </span>
+                          <span>{new Date(h.createdAt).toLocaleString()}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1920,8 +2086,72 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="bg-white rounded-xl border border-slate-200/90 p-5 sm:p-6 space-y-4">
-                <h2 className="text-base font-semibold text-slate-900">Orientation & Training</h2>
+              <div className="bg-white rounded-xl border border-slate-200/90 p-5 sm:p-6 space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-base font-semibold text-slate-900">Orientation &amp; Training</h2>
+                  {(hasPerm('onboarding.orientation.manage') || canEdit) && (
+                    <div className="flex flex-wrap gap-2 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => setShowAddSession((v) => !v)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 font-medium hover:bg-indigo-100"
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Add Orientation Session
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShowAddTraining((v) => !v)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-medium hover:bg-indigo-700"
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Assign Training
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {showAddSession && (
+                  <form onSubmit={(e) => void handleCreateOrientationSession(e)} className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-4 space-y-3 text-xs">
+                    <div className="font-semibold text-slate-900">Schedule Orientation Session</div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <input required value={sessTitle} onChange={(e) => setSessTitle(e.target.value)} placeholder="Session Title *" className="rounded-lg border border-slate-200 bg-white px-3 py-1.5" />
+                      <select value={sessType} onChange={(e) => setSessType(e.target.value as typeof sessType)} className="rounded-lg border border-slate-200 bg-white px-3 py-1.5">
+                        <option value="DAY_1_ORIENTATION">Day 1 Orientation</option>
+                        <option value="COMPANY_INTRO">Company Intro</option>
+                        <option value="POLICY_INTRO">Policy Intro</option>
+                        <option value="DEPARTMENT_INTRO">Department Intro</option>
+                        <option value="MANAGER_INTRO">Manager Intro</option>
+                        <option value="TRAINING">Training Session</option>
+                      </select>
+                      <input type="datetime-local" value={sessAt} onChange={(e) => setSessAt(e.target.value)} className="rounded-lg border border-slate-200 bg-white px-3 py-1.5" />
+                      <input type="number" min={15} value={sessDuration} onChange={(e) => setSessDuration(e.target.value)} placeholder="Duration (minutes)" className="rounded-lg border border-slate-200 bg-white px-3 py-1.5" />
+                      <input value={sessMeetingLink} onChange={(e) => setSessMeetingLink(e.target.value)} placeholder="Meeting Link (https://...)" className="rounded-lg border border-slate-200 bg-white px-3 py-1.5" />
+                      <input value={sessMaterialsUrl} onChange={(e) => setSessMaterialsUrl(e.target.value)} placeholder="Materials / Deck URL (https://...)" className="rounded-lg border border-slate-200 bg-white px-3 py-1.5" />
+                      <input value={sessLocation} onChange={(e) => setSessLocation(e.target.value)} placeholder="Location / Room (optional)" className="sm:col-span-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5" />
+                      <textarea rows={2} value={sessDesc} onChange={(e) => setSessDesc(e.target.value)} placeholder="Agenda / Notes (optional)" className="sm:col-span-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5" />
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button type="button" onClick={() => setShowAddSession(false)} className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white">Cancel</button>
+                      <button type="submit" className="px-3.5 py-1.5 rounded-lg bg-indigo-600 text-white font-medium hover:bg-indigo-700">Save Session</button>
+                    </div>
+                  </form>
+                )}
+
+                {showAddTraining && (
+                  <form onSubmit={(e) => void handleCreateTraining(e)} className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-4 space-y-3 text-xs">
+                    <div className="font-semibold text-slate-900">Assign Training / Material</div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <input required value={trTitle} onChange={(e) => setTrTitle(e.target.value)} placeholder="Training Title *" className="rounded-lg border border-slate-200 bg-white px-3 py-1.5" />
+                      <input type="date" value={trDueDate} onChange={(e) => setTrDueDate(e.target.value)} className="rounded-lg border border-slate-200 bg-white px-3 py-1.5" />
+                      <input value={trMaterialUrl} onChange={(e) => setTrMaterialUrl(e.target.value)} placeholder="Training Link / Material URL (https://...)" className="sm:col-span-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5" />
+                      <textarea rows={2} value={trDesc} onChange={(e) => setTrDesc(e.target.value)} placeholder="Instructions / Description (optional)" className="sm:col-span-2 rounded-lg border border-slate-200 bg-white px-3 py-1.5" />
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <button type="button" onClick={() => setShowAddTraining(false)} className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white">Cancel</button>
+                      <button type="submit" className="px-3.5 py-1.5 rounded-lg bg-indigo-600 text-white font-medium hover:bg-indigo-700">Assign Training</button>
+                    </div>
+                  </form>
+                )}
+
                 <div className="space-y-3 text-xs">
                   <div>
                     <div className="font-semibold text-slate-700 mb-1">Orientation Sessions ({sessions.length})</div>
@@ -1929,8 +2159,25 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
                       <div className="text-slate-400">No orientation sessions scheduled.</div>
                     ) : (
                       sessions.map((s) => (
-                        <div key={s.id} className="py-2 border-t border-slate-100 flex items-center justify-between">
-                          <span><strong>{s.title}</strong> {s.scheduledAt ? `· ${new Date(s.scheduledAt).toLocaleDateString()}` : ''}</span>
+                        <div key={s.id} className="py-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="font-medium text-slate-900">
+                              {s.title} {s.scheduledAt ? `· ${new Date(s.scheduledAt).toLocaleString()}` : ''}
+                            </div>
+                            <div className="text-[11px] text-slate-500 flex flex-wrap gap-3 mt-0.5">
+                              {s.meetingLink && (
+                                <a href={s.meetingLink} target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline">
+                                  Meeting Link
+                                </a>
+                              )}
+                              {s.materialsUrl && (
+                                <a href={s.materialsUrl} target="_blank" rel="noreferrer" className="text-indigo-600 hover:underline">
+                                  Materials
+                                </a>
+                              )}
+                              {s.location && <span>Location: {s.location}</span>}
+                            </div>
+                          </div>
                           <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${getStatusBadgeClass(s.status)}`}>{formatStatusLabel(s.status)}</span>
                         </div>
                       ))
@@ -1942,8 +2189,17 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
                       <div className="text-slate-400">No training assignments yet.</div>
                     ) : (
                       trainings.map((tr) => (
-                        <div key={tr.id} className="py-2 border-t border-slate-100 flex items-center justify-between">
-                          <span><strong>{tr.title}</strong> {tr.dueDate ? `· Due ${tr.dueDate}` : ''}</span>
+                        <div key={tr.id} className="py-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <div className="font-medium text-slate-900">
+                              {tr.title} {tr.dueDate ? `· Due ${tr.dueDate}` : ''}
+                            </div>
+                            {tr.materialUrl && (
+                              <a href={tr.materialUrl} target="_blank" rel="noreferrer" className="text-[11px] text-indigo-600 hover:underline">
+                                Open Training Material
+                              </a>
+                            )}
+                          </div>
                           <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${getStatusBadgeClass(tr.status)}`}>{formatStatusLabel(tr.status)}</span>
                         </div>
                       ))

@@ -14,6 +14,7 @@ import { CandidateDetailsPage } from './pages/CandidateDetailsPage';
 import { InterviewDetailsPage } from './pages/InterviewDetailsPage';
 import { GenerateOfferLetterPage } from './pages/GenerateOfferLetterPage';
 import { OnboardingEmployeeProfilePage } from './pages/OnboardingEmployeeProfilePage';
+import { EmployeeCompensationProfilePage } from './pages/EmployeeCompensationProfilePage';
 import { CandidateDashboard } from './pages/CandidateDashboard';
 import { ActivateAccountPage } from './pages/ActivateAccountPage';
 
@@ -127,6 +128,15 @@ export const App: React.FC = () => {
             element={
               <ProtectedRoute allowedUserTypes={['COMPANY_USER']}>
                 <OnboardingEmployeeProfilePage />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/dashboard/hr/workforce/compensation/:membershipId"
+            element={
+              <ProtectedRoute allowedUserTypes={['COMPANY_USER']}>
+                <EmployeeCompensationProfilePage />
               </ProtectedRoute>
             }
           />

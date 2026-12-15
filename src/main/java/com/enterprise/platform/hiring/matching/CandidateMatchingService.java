@@ -44,7 +44,8 @@ public class CandidateMatchingService {
 
         return jobs.stream().map(job -> {
             int applicants = applicationRepository.findAllByJobId(job.getId()).size();
-            Optional<MatchingRun> latest = matchingRunRepository.findFirstByCompanyIdAndJobIdOrderByRunVersionDesc(companyId, job.getId());
+            Optional<MatchingRun> latest = matchingRunRepository
+                    .findFirstByCompanyIdAndJobIdOrderByRunVersionDesc(companyId, job.getId());
             return JobMatchingOverviewDto.builder()
                     .jobId(job.getId())
                     .jobTitle(job.getTitle())
@@ -53,7 +54,8 @@ public class CandidateMatchingService {
                     .applicantCount(applicants)
                     .analyzedCount(latest.map(MatchingRun::getAnalyzedCount).orElse(0))
                     .lastAnalysisDate(latest.map(MatchingRun::getCreatedAt).orElse(null))
-                    .analysisStatus(latest.map(r -> r.getAnalyzedCount() < applicants ? "OUTDATED" : "ANALYZED").orElse("NOT_ANALYZED"))
+                    .analysisStatus(latest.map(r -> r.getAnalyzedCount() < applicants ? "OUTDATED" : "ANALYZED")
+                            .orElse("NOT_ANALYZED"))
                     .latestRunId(latest.map(MatchingRun::getId).orElse(null))
                     .latestRunVersion(latest.map(MatchingRun::getRunVersion).orElse(null))
                     .build();
@@ -71,18 +73,22 @@ public class CandidateMatchingService {
         User triggeredBy = userRepository.findById(actor.getId()).orElse(null);
 
         MatchingWeights weights = request != null && request.getWeights() != null
-                ? request.getWeights() : MatchingWeights.builder().build();
+                ? request.getWeights()
+                : MatchingWeights.builder().build();
         List<String> customCriteria = request != null && request.getCustomCriteria() != null
-                ? request.getCustomCriteria() : List.of();
+                ? request.getCustomCriteria()
+                : List.of();
         boolean force = request != null && request.isForceReanalyze();
 
         List<JobApplication> applications = applicationRepository.findAllByJobId(jobId);
         String weightsJson = toJson(weights);
         String reqHash = computeRequirementsHash(job, applications, weightsJson, customCriteria);
 
-        Optional<MatchingRun> previousOpt = matchingRunRepository.findFirstByCompanyIdAndJobIdOrderByRunVersionDesc(companyId, jobId);
+        Optional<MatchingRun> previousOpt = matchingRunRepository
+                .findFirstByCompanyIdAndJobIdOrderByRunVersionDesc(companyId, jobId);
         if (!force && previousOpt.isPresent() && reqHash.equals(previousOpt.get().getJobRequirementsHash())) {
-            throw ApiException.conflict("An identical analysis already exists for the current job requirements, criteria weights, and applicants. Enable re-analysis to force a new run.");
+            throw ApiException.conflict(
+                    "An identical analysis already exists for the current job requirements, criteria weights, and applicants. Enable re-analysis to force a new run.");
         }
 
         Map<UUID, Double> previousScoresByApp = new HashMap<>();
@@ -110,7 +116,8 @@ public class CandidateMatchingService {
         List<CandidateMatch> savedMatches = new ArrayList<>();
         for (JobApplication app : applications) {
             CandidateProfile profile = candidateProfileRepository.findByUserId(app.getCandidate().getId()).orElse(null);
-            SemanticMatchingEngine.EvaluationResult eval = matchingEngine.evaluate(job, app, profile, weights, customCriteria);
+            SemanticMatchingEngine.EvaluationResult eval = matchingEngine.evaluate(job, app, profile, weights,
+                    customCriteria);
 
             Double prevScore = previousScoresByApp.get(app.getId());
             Double delta = prevScore != null ? Math.round((eval.overallScore() - prevScore) * 10.0) / 10.0 : null;
@@ -152,7 +159,8 @@ public class CandidateMatchingService {
 
         auditService.log(companyId, actor.getId(), actor.getEmail(),
                 "AI_MATCHING_RUN_COMPLETED", "AI_MATCHING_RUN", run.getId().toString(),
-                "Analyzed " + applications.size() + " applicants for job " + job.getTitle() + " (v" + nextVersion + ")", null);
+                "Analyzed " + applications.size() + " applicants for job " + job.getTitle() + " (v" + nextVersion + ")",
+                null);
 
         return MatchingRunResultsDto.builder()
                 .run(toRunDto(run))
@@ -167,7 +175,8 @@ public class CandidateMatchingService {
                 .orElseThrow(() -> ApiException.notFound("Job opening not found"));
         MatchingRun run = matchingRunRepository.findFirstByCompanyIdAndJobIdOrderByRunVersionDesc(companyId, jobId)
                 .orElseThrow(() -> ApiException.notFound("No AI matching analysis has been run for this job yet"));
-        List<CandidateMatch> matches = candidateMatchRepository.findAllByRunIdAndCompanyIdOrderByOverallScoreDesc(run.getId(), companyId);
+        List<CandidateMatch> matches = candidateMatchRepository
+                .findAllByRunIdAndCompanyIdOrderByOverallScoreDesc(run.getId(), companyId);
         return MatchingRunResultsDto.builder()
                 .run(toRunDto(run))
                 .matches(matches.stream().map(this::toMatchDto).toList())
@@ -179,7 +188,8 @@ public class CandidateMatchingService {
         UUID companyId = TenantContext.requireCompanyId();
         MatchingRun run = matchingRunRepository.findByIdAndCompanyId(runId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Matching run not found"));
-        List<CandidateMatch> matches = candidateMatchRepository.findAllByRunIdAndCompanyIdOrderByOverallScoreDesc(runId, companyId);
+        List<CandidateMatch> matches = candidateMatchRepository.findAllByRunIdAndCompanyIdOrderByOverallScoreDesc(runId,
+                companyId);
         return MatchingRunResultsDto.builder()
                 .run(toRunDto(run))
                 .matches(matches.stream().map(this::toMatchDto).toList())
@@ -242,7 +252,8 @@ public class CandidateMatchingService {
     }
 
     @Transactional
-    public CandidateMatchDto overrideRecommendation(UUID matchId, OverrideRecommendationRequest request, UserPrincipal actor) {
+    public CandidateMatchDto overrideRecommendation(UUID matchId, OverrideRecommendationRequest request,
+            UserPrincipal actor) {
         UUID companyId = TenantContext.requireCompanyId();
         CandidateMatch match = candidateMatchRepository.findByIdAndCompanyId(matchId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Candidate match not found"));
@@ -267,7 +278,8 @@ public class CandidateMatchingService {
                 .jobTitle(r.getJob().getTitle())
                 .runVersion(r.getRunVersion())
                 .engineVersion(r.getEngineVersion())
-                .weights(fromJson(r.getCriteriaWeightsJson(), new TypeReference<>() {}, MatchingWeights.builder().build()))
+                .weights(fromJson(r.getCriteriaWeightsJson(), new TypeReference<>() {
+                }, MatchingWeights.builder().build()))
                 .status(r.getStatus())
                 .totalApplicants(r.getTotalApplicants())
                 .analyzedCount(r.getAnalyzedCount())
@@ -304,14 +316,19 @@ public class CandidateMatchingService {
                 .noticePeriodScore(m.getNoticePeriodScore())
                 .salaryCompatibility(m.getSalaryCompatibility())
                 .noticePeriodCompatibility(m.getNoticePeriodCompatibility())
-                .matchedSkills(fromJson(m.getMatchedSkillsJson(), new TypeReference<>() {}, List.of()))
-                .missingMandatorySkills(fromJson(m.getMissingMandatorySkillsJson(), new TypeReference<>() {}, List.of()))
-                .partiallyMatchedSkills(fromJson(m.getPartiallyMatchedSkillsJson(), new TypeReference<>() {}, List.of()))
-                .relevantProjects(fromJson(m.getRelevantProjectsJson(), new TypeReference<>() {}, List.of()))
+                .matchedSkills(fromJson(m.getMatchedSkillsJson(), new TypeReference<>() {
+                }, List.of()))
+                .missingMandatorySkills(fromJson(m.getMissingMandatorySkillsJson(), new TypeReference<>() {
+                }, List.of()))
+                .partiallyMatchedSkills(fromJson(m.getPartiallyMatchedSkillsJson(), new TypeReference<>() {
+                }, List.of()))
+                .relevantProjects(fromJson(m.getRelevantProjectsJson(), new TypeReference<>() {
+                }, List.of()))
                 .experienceAlignment(m.getExperienceAlignment())
                 .educationAlignment(m.getEducationAlignment())
                 .responsibilityAlignment(m.getResponsibilityAlignment())
-                .resumeEvidence(fromJson(m.getResumeEvidenceJson(), new TypeReference<>() {}, List.of()))
+                .resumeEvidence(fromJson(m.getResumeEvidenceJson(), new TypeReference<>() {
+                }, List.of()))
                 .aiExplanation(m.getAiExplanation())
                 .suggestedNextAction(m.getSuggestedNextAction())
                 .previousScore(m.getPreviousScore())
@@ -327,7 +344,8 @@ public class CandidateMatchingService {
                 .build();
     }
 
-    private String computeRequirementsHash(JobOpening job, List<JobApplication> apps, String weightsJson, List<String> customCriteria) {
+    private String computeRequirementsHash(JobOpening job, List<JobApplication> apps, String weightsJson,
+            List<String> customCriteria) {
         String raw = String.join("|",
                 Optional.ofNullable(job.getTitle()).orElse(""),
                 Optional.ofNullable(job.getRequiredSkills()).orElse(""),
@@ -338,13 +356,13 @@ public class CandidateMatchingService {
                 Optional.ofNullable(job.getSalaryRange()).orElse(""),
                 weightsJson,
                 String.join(",", customCriteria),
-                String.valueOf(apps.size())
-        );
+                String.valueOf(apps.size()));
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             byte[] digest = md.digest(raw.getBytes(StandardCharsets.UTF_8));
             StringBuilder sb = new StringBuilder();
-            for (byte b : digest) sb.append(String.format("%02x", b));
+            for (byte b : digest)
+                sb.append(String.format("%02x", b));
             return sb.toString();
         } catch (Exception e) {
             return String.valueOf(raw.hashCode());
@@ -360,7 +378,8 @@ public class CandidateMatchingService {
     }
 
     private <T> T fromJson(String json, TypeReference<T> ref, T fallback) {
-        if (json == null || json.isBlank()) return fallback;
+        if (json == null || json.isBlank())
+            return fallback;
         try {
             return objectMapper.readValue(json, ref);
         } catch (Exception e) {

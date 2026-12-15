@@ -230,10 +230,29 @@ class OnboardingModuleIntegrationTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.status").value("SIGNED"));
 
-        // Complete critical tasks & tasks requiring approval via REST API
+        // Tasks cannot be performed until the employee's official email & portal account are active
+        java.util.List<OnboardingTaskResponse> initialTasks;
         com.enterprise.platform.tenant.TenantContext.setCompanyId(companyA.getId());
         try {
-            for (OnboardingTaskResponse t : onboardingService.listAllTasks(rec.getId(), null, null)) {
+            initialTasks = onboardingService.listAllTasks(rec.getId(), null, null);
+        } finally {
+            com.enterprise.platform.tenant.TenantContext.clear();
+        }
+        OnboardingTaskResponse blockedTask = initialTasks.stream()
+                .filter(t -> !t.isApprovalRequired() && t.getPriority() == TaskPriority.CRITICAL)
+                .findFirst().orElse(null);
+        if (blockedTask != null) {
+            mockMvc.perform(put("/api/v1/company/onboarding/tasks/" + blockedTask.getId() + "/status")
+                            .header("Authorization", "Bearer " + tokenHrA)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"status\":\"COMPLETED\"}"))
+                    .andExpect(status().isBadRequest());
+        }
+        rec = onboardingRecordRepository.findById(rec.getId()).orElseThrow();
+        rec.setAccountStatus("ACTIVE");
+        rec = onboardingRecordRepository.save(rec);
+
+        for (OnboardingTaskResponse t : initialTasks) {
                 if (t.isApprovalRequired()) {
                     mockMvc.perform(post("/api/v1/company/onboarding/tasks/" + t.getId() + "/approve")
                                     .header("Authorization", "Bearer " + tokenHrA))
@@ -244,10 +263,7 @@ class OnboardingModuleIntegrationTests {
                                     .contentType(MediaType.APPLICATION_JSON)
                                     .content("{\"status\":\"COMPLETED\"}"))
                             .andExpect(status().isOk());
-                }
             }
-        } finally {
-            com.enterprise.platform.tenant.TenantContext.clear();
         }
 
         // Activate employee in Core HR
@@ -491,6 +507,18 @@ class OnboardingModuleIntegrationTests {
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
         String seqTaskId = mapper.readTree(seqTaskRes).path("data").path("id").asText();
+
+        // Attempting to complete task before official account is activated fails
+        mockMvc.perform(put("/api/v1/company/onboarding/tasks/" + firstTask.getId() + "/status")
+                        .header("Authorization", "Bearer " + tokenHrA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"COMPLETED\"}"))
+                .andExpect(status().isBadRequest());
+
+        // Activate employee account, then verify sequential task rule
+        ftRec.setAccountStatus("ACTIVE");
+        ftRec.setActivationStatus(EmployeeActivationStatus.ACTIVATED);
+        onboardingRecordRepository.save(ftRec);
 
         // Attempting to complete sequential task before prerequisite fails
         mockMvc.perform(put("/api/v1/company/onboarding/tasks/" + seqTaskId + "/status")

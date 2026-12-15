@@ -106,6 +106,28 @@ public class CandidateOnboardingController {
         return ResponseEntity.ok(ApiResponse.ok("Payroll & bank details submitted", opsService.updateMyPayroll(onboardingId, request, principal)));
     }
 
+    @PostMapping("/{onboardingId}/bank-change-request")
+    @Operation(summary = "Request permission to modify verified bank details")
+    public ResponseEntity<ApiResponse<BankChangeRequestDto>> requestBankChange(
+            @PathVariable UUID onboardingId,
+            @Valid @RequestBody CreateBankChangeRequest request,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok("Bank change request submitted", opsService.requestBankChange(onboardingId, request, principal)));
+    }
+
+    @GetMapping("/{onboardingId}/bank-history")
+    @Operation(summary = "View own bank change requests and verification history")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> getMyBankHistory(
+            @PathVariable UUID onboardingId,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(Map.of(
+                "changeRequests", opsService.listBankChangeRequests(onboardingId, principal, false),
+                "verificationHistory", opsService.listBankVerificationHistory(onboardingId, principal, false)
+        )));
+    }
+
     @PostMapping("/assets/{assetId}/acknowledge")
     @Operation(summary = "Acknowledge receipt of an allocated IT asset")
     public ResponseEntity<ApiResponse<AssetAllocationDto>> acknowledgeMyAsset(

@@ -65,11 +65,36 @@ public class WorkforceReportService {
 
         int totalMinutes = 0;
         List<WfWorkReportEntry> savedEntries = new ArrayList<>();
+        java.util.Set<String> seenEntries = new java.util.HashSet<>();
         for (WorkReportEntryInput input : req.getEntries()) {
+            int entryMinutes;
+            if (input.getHours() != null || input.getMinutes() != null) {
+                int h = input.getHours() != null ? input.getHours() : 0;
+                int m = input.getMinutes() != null ? input.getMinutes() : 0;
+                if (h < 0 || m < 0 || m > 59) {
+                    throw ApiException.badRequest("Hours must be >= 0 and minutes must be between 0 and 59");
+                }
+                entryMinutes = h * 60 + m;
+            } else {
+                entryMinutes = input.getDurationMinutes();
+            }
+            if (entryMinutes <= 0) {
+                throw ApiException.badRequest("Time spent must be greater than 0 minutes");
+            }
+
             WfProject project = input.getProjectId() != null
                     ? projectRepository.findByIdAndCompanyId(input.getProjectId(), companyId).orElse(null) : null;
             WfProjectTask task = input.getTaskId() != null
                     ? taskRepository.findByIdAndCompanyId(input.getTaskId(), companyId).orElse(null) : null;
+
+            ActivityType actType = input.getActivityType() != null ? input.getActivityType()
+                    : (project != null ? ActivityType.PROJECT : ActivityType.OTHER_INTERNAL);
+            String dedupeKey = (project != null ? project.getId().toString() : "") + "|"
+                    + (task != null ? task.getId().toString() : "") + "|"
+                    + actType.name() + "|" + input.getDescription().trim().toLowerCase();
+            if (!seenEntries.add(dedupeKey)) {
+                throw ApiException.badRequest("Duplicate work entry detected for the same project/task and description");
+            }
 
             User approver = null;
             if (project != null && project.getManagerUser() != null) {
@@ -80,9 +105,6 @@ public class WorkforceReportService {
                 approver = me.getReportingManager();
             }
 
-            ActivityType actType = input.getActivityType() != null ? input.getActivityType()
-                    : (project != null ? ActivityType.PROJECT : ActivityType.OTHER_INTERNAL);
-
             WfWorkReportEntry entry = entryRepository.save(WfWorkReportEntry.builder()
                     .company(me.getCompany())
                     .report(report)
@@ -90,7 +112,7 @@ public class WorkforceReportService {
                     .task(task)
                     .activityType(actType)
                     .description(input.getDescription().trim())
-                    .durationMinutes(input.getDurationMinutes())
+                    .durationMinutes(entryMinutes)
                     .progressPercent(input.getProgressPercent())
                     .deliverableNotes(input.getDeliverableNotes())
                     .attachmentUrl(input.getAttachmentUrl())
@@ -99,7 +121,15 @@ public class WorkforceReportService {
                     .status(WorkEntryStatus.PENDING)
                     .build());
             savedEntries.add(entry);
-            totalMinutes += input.getDurationMinutes();
+            totalMinutes += entryMinutes;
+        }
+
+        int maxDailyMinutes = policy.getMaxDailyReportHours() != null
+                ? policy.getMaxDailyReportHours().multiply(java.math.BigDecimal.valueOf(60)).intValue()
+                : 960;
+        if (totalMinutes > maxDailyMinutes) {
+            throw ApiException.badRequest("Total daily working time (" + (totalMinutes / 60) + "h " + (totalMinutes % 60)
+                    + "m) exceeds the configured daily limit of " + policy.getMaxDailyReportHours() + " hours");
         }
 
         report.setTotalMinutes(totalMinutes);
@@ -107,7 +137,7 @@ public class WorkforceReportService {
             report.setStatus(WorkReportStatus.SUBMITTED);
             report.setSubmittedAt(Instant.now());
             attendanceService.recalculateForEmployeeDate(companyId, me, report.getWorkDate());
-        } else if (report.getStatus() == WorkReportStatus.REJECTED) {
+        } else if (report.getStatus() == WorkReportStatus.REJECTED || report.getStatus() == WorkReportStatus.CORRECTION_REQUESTED) {
             report.setStatus(WorkReportStatus.DRAFT);
         }
         WfDailyWorkReport saved = reportRepository.save(report);
@@ -143,8 +173,9 @@ public class WorkforceReportService {
         if (report.getStatus() == WorkReportStatus.FINALIZED) {
             throw ApiException.badRequest("Finalized work report cannot be modified directly");
         }
-        if (req.getStatus() == WorkEntryStatus.REJECTED && (req.getFeedback() == null || req.getFeedback().isBlank())) {
-            throw ApiException.badRequest("Feedback / rejection reason is required when rejecting an entry");
+        if ((req.getStatus() == WorkEntryStatus.REJECTED || req.getStatus() == WorkEntryStatus.CORRECTION_REQUESTED)
+                && (req.getFeedback() == null || req.getFeedback().isBlank())) {
+            throw ApiException.badRequest("Feedback / reason is required when rejecting or requesting correction");
         }
         User reviewer = userRepository.findById(actor.getId()).orElse(null);
         entry.setStatus(req.getStatus());
@@ -163,11 +194,15 @@ public class WorkforceReportService {
         report.setReviewedAt(Instant.now());
 
         boolean anyPending = allEntries.stream().anyMatch(e -> e.getStatus() == WorkEntryStatus.PENDING);
+        boolean anyCorrection = allEntries.stream().anyMatch(e -> e.getStatus() == WorkEntryStatus.CORRECTION_REQUESTED);
         boolean allRejected = !allEntries.isEmpty() && allEntries.stream().allMatch(e -> e.getStatus() == WorkEntryStatus.REJECTED);
         boolean anyApproved = allEntries.stream().anyMatch(e -> e.getStatus() == WorkEntryStatus.APPROVED);
 
         if (allRejected) {
             report.setStatus(WorkReportStatus.REJECTED);
+            report.setManagerFeedback(req.getFeedback());
+        } else if (!anyPending && anyCorrection) {
+            report.setStatus(WorkReportStatus.CORRECTION_REQUESTED);
             report.setManagerFeedback(req.getFeedback());
         } else if (!anyPending && anyApproved) {
             report.setStatus(WorkReportStatus.APPROVED);

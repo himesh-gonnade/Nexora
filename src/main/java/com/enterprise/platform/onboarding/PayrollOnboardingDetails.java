@@ -43,6 +43,12 @@ public class PayrollOnboardingDetails extends BaseEntity {
     @Column(name = "ifsc_or_routing_code", length = 50)
     private String ifscOrRoutingCode;
 
+    @Column(name = "branch_name", length = 150)
+    private String branchName;
+
+    @Column(name = "change_request_status", length = 40)
+    private String changeRequestStatus;
+
     @Column(name = "pan_number", length = 50)
     private String panNumber;
 

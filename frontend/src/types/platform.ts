@@ -38,7 +38,14 @@ export type AgreementType =
   | 'CUSTOM';
 export type AgreementSignatureStatus = 'PENDING' | 'SENT_FOR_SIGNATURE' | 'VIEWED' | 'SIGNED' | 'DECLINED' | 'EXPIRED';
 export type AssetAllocationStatus = 'REQUESTED' | 'ALLOCATED' | 'ACKNOWLEDGED' | 'RETURNED';
-export type PayrollSetupStatus = 'PENDING' | 'SUBMITTED' | 'VERIFIED' | 'APPROVED' | 'REJECTED';
+export type PayrollSetupStatus =
+  | 'PENDING'
+  | 'SUBMITTED'
+  | 'VERIFIED'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'CORRECTION_REQUIRED'
+  | 'AWAITING_REVERIFICATION';
 export type OrientationSessionType =
   | 'DAY_1_ORIENTATION'
   | 'COMPANY_INTRO'
@@ -877,6 +884,10 @@ export interface PayrollOnboarding {
   accountHolderName?: string;
   accountNumberMasked?: string;
   ifscOrRoutingCode?: string;
+  branchName?: string;
+  changeRequestStatus?: string;
+  lockedForEmployee?: boolean;
+  canEmployeeEdit?: boolean;
   panNumber?: string;
   pfUanNumber?: string;
   taxRegime?: string;
@@ -886,6 +897,33 @@ export interface PayrollOnboarding {
   rejectionReason?: string;
   verifiedByName?: string;
   verifiedAt?: string;
+}
+
+export interface BankChangeRequest {
+  id: string;
+  onboardingId: string;
+  requestedByName?: string;
+  reason: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'COMPLETED';
+  reviewedByName?: string;
+  reviewedAt?: string;
+  reviewRemarks?: string;
+  createdAt: string;
+}
+
+export interface BankVerificationHistoryItem {
+  id: string;
+  onboardingId: string;
+  action: string;
+  status: string;
+  bankName?: string;
+  accountHolderName?: string;
+  accountNumberMasked?: string;
+  ifscOrRoutingCode?: string;
+  branchName?: string;
+  actorName?: string;
+  remarks?: string;
+  createdAt: string;
 }
 
 export interface OrientationTemplate {

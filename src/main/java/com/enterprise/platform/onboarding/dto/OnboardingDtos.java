@@ -663,6 +663,10 @@ public class OnboardingDtos {
         private String accountHolderName;
         private String accountNumberMasked;
         private String ifscOrRoutingCode;
+        private String branchName;
+        private String changeRequestStatus;
+        private boolean lockedForEmployee;
+        private boolean canEmployeeEdit;
         private String panNumber;
         private String pfUanNumber;
         private String taxRegime;
@@ -679,7 +683,9 @@ public class OnboardingDtos {
         private String bankName;
         private String accountHolderName;
         private String accountNumber;
+        private String confirmAccountNumber;
         private String ifscOrRoutingCode;
+        private String branchName;
         private String panNumber;
         private String pfUanNumber;
         private String taxRegime;
@@ -692,6 +698,54 @@ public class OnboardingDtos {
         @NotNull(message = "Status is required")
         private PayrollSetupStatus status;
         private String rejectionReason;
+    }
+
+    @Data
+    public static class CreateBankChangeRequest {
+        @NotBlank(message = "Reason for bank details modification is required")
+        private String reason;
+    }
+
+    @Data
+    public static class ReviewBankChangeRequest {
+        @NotBlank(message = "Decision is required")
+        private String status; // APPROVED or REJECTED
+        private String remarks;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class BankChangeRequestDto {
+        private UUID id;
+        private UUID onboardingId;
+        private String requestedByName;
+        private String reason;
+        private String status;
+        private String reviewedByName;
+        private Instant reviewedAt;
+        private String reviewRemarks;
+        private Instant createdAt;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class BankVerificationHistoryDto {
+        private UUID id;
+        private UUID onboardingId;
+        private String action;
+        private String status;
+        private String bankName;
+        private String accountHolderName;
+        private String accountNumberMasked;
+        private String ifscOrRoutingCode;
+        private String branchName;
+        private String actorName;
+        private String remarks;
+        private Instant createdAt;
     }
 
     // =========================================================================

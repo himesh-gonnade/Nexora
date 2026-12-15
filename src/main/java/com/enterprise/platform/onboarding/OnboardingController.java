@@ -468,6 +468,29 @@ public class OnboardingController {
         return ResponseEntity.ok(ApiResponse.ok("Payroll setup reviewed", opsService.reviewPayrollDetails(onboardingId, request, principal)));
     }
 
+    @GetMapping("/{onboardingId}/bank-history")
+    @PreAuthorize("hasAnyAuthority('onboarding.payroll.view', 'onboarding.payroll.manage', 'onboarding.payroll.approve')")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> getBankHistory(
+            @PathVariable UUID onboardingId,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(Map.of(
+                "changeRequests", opsService.listBankChangeRequests(onboardingId, principal, true),
+                "verificationHistory", opsService.listBankVerificationHistory(onboardingId, principal, true)
+        )));
+    }
+
+    @PostMapping("/{onboardingId}/bank-change-request/{requestId}/review")
+    @PreAuthorize("hasAnyAuthority('onboarding.payroll.approve', 'onboarding.payroll.manage')")
+    public ResponseEntity<ApiResponse<BankChangeRequestDto>> reviewBankChangeRequest(
+            @PathVariable UUID onboardingId,
+            @PathVariable UUID requestId,
+            @Valid @RequestBody ReviewBankChangeRequest request,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok("Bank change request reviewed", opsService.reviewBankChangeRequest(onboardingId, requestId, request, principal)));
+    }
+
     // =========================================================================
     // 8. Orientation & Training
     // =========================================================================

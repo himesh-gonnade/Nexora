@@ -8,14 +8,14 @@ public final class WorkforceEnums {
     public enum ProjectTaskStatus { PENDING, IN_PROGRESS, SUBMITTED_FOR_REVIEW, APPROVED, REJECTED, COMPLETED }
     public enum MilestoneStatus { PENDING, SUBMITTED, APPROVED, REJECTED, PAID }
     public enum ActivityType { PROJECT, TEAM_MEETING, TRAINING, DOCUMENTATION, ADMIN, OTHER_INTERNAL }
-    public enum WorkReportStatus { DRAFT, SUBMITTED, APPROVED, REJECTED, FINALIZED }
-    public enum WorkEntryStatus { PENDING, APPROVED, REJECTED }
+    public enum WorkReportStatus { DRAFT, SUBMITTED, APPROVED, REJECTED, CORRECTION_REQUESTED, FINALIZED }
+    public enum WorkEntryStatus { PENDING, APPROVED, REJECTED, CORRECTION_REQUESTED }
     public enum AttendanceStatus { PRESENT, HALF_DAY, BELOW_THRESHOLD, PENDING_VERIFICATION, ABSENT, LEAVE, HOLIDAY, WEEKLY_OFF }
     public enum AttendanceSource { AUTO_WORK_REPORT, LEAVE, HOLIDAY, WEEKLY_OFF, MANUAL_CORRECTION }
     public enum LeaveStatus { PENDING, APPROVED, REJECTED }
     public enum CompensationModel { MONTHLY_FIXED, DAILY_WAGE, HOURLY, PROJECT_BASED }
     public enum RoundingRule { NONE, NEAREST_INTEGER, ROUND_HALF_UP_2 }
     public enum PayrollPeriodStatus { DRAFT, PROCESSING, APPROVED, FINALIZED }
-    public enum PayrollRecordStatus { ESTIMATED, PENDING_REVIEW, APPROVED, FINALIZED }
+    public enum PayrollRecordStatus { ESTIMATED, DRAFT, PENDING_REVIEW, PENDING_APPROVAL, APPROVED, PAID, ON_HOLD, FINALIZED }
     public enum AdjustmentType { BONUS, INCENTIVE, DEDUCTION, CORRECTION }
 }

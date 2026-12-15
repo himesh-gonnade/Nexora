@@ -143,25 +143,37 @@ public class ConfigurableOnboardingService {
 
     private void seedDefaultFormFields(Company c, OnboardingTemplate tpl, OnboardingStage pre, OnboardingStage day1) {
         List<OnboardingFormField> fields = List.of(
-                ff(c, tpl, "Personal Information", "date_of_birth", "Date of Birth", "DATE", true, pre, 1),
-                ff(c, tpl, "Personal Information", "blood_group", "Blood Group", "TEXT", false, pre, 2),
-                ff(c, tpl, "Address Details", "current_address", "Current Residential Address", "TEXTAREA", true, pre, 3),
-                ff(c, tpl, "Address Details", "permanent_address", "Permanent Address", "TEXTAREA", false, pre, 4),
-                ff(c, tpl, "Emergency Contact", "emergency_contact_name", "Emergency Contact Name", "TEXT", true, pre, 5),
-                ff(c, tpl, "Emergency Contact", "emergency_contact_phone", "Emergency Contact Phone", "PHONE", true, pre, 6),
-                ff(c, tpl, "Bank Details", "bank_name", "Bank Name", "TEXT", true, day1, 7),
-                ff(c, tpl, "Bank Details", "account_number", "Bank Account Number", "TEXT", true, day1, 8),
-                ff(c, tpl, "Bank Details", "ifsc_code", "IFSC / Routing Code", "TEXT", true, day1, 9),
-                ff(c, tpl, "Educational Details", "highest_qualification", "Highest Qualification", "TEXT", false, pre, 10),
-                ff(c, tpl, "Previous Employment Details", "previous_employer", "Previous Employer", "TEXT", false, pre, 11)
+                ff(c, tpl, "Personal Information", "full_name", "Full Name", "TEXT", true, pre, 1),
+                ff(c, tpl, "Personal Information", "date_of_birth", "Date of Birth", "DATE", true, pre, 2),
+                ff(c, tpl, "Personal Information", "gender", "Gender", "DROPDOWN", false, pre, 3, "[\"Male\",\"Female\",\"Other\",\"Prefer not to say\"]"),
+                ff(c, tpl, "Personal Information", "blood_group", "Blood Group", "DROPDOWN", false, pre, 4, "[\"A+\",\"A-\",\"B+\",\"B-\",\"AB+\",\"AB-\",\"O+\",\"O-\"]"),
+                ff(c, tpl, "Personal Information", "contact_number", "Contact Number", "PHONE", true, pre, 5),
+                ff(c, tpl, "Personal Information", "personal_email", "Personal Email", "EMAIL", true, pre, 6),
+                ff(c, tpl, "Address Details", "current_address", "Current Residential Address", "TEXTAREA", true, pre, 7),
+                ff(c, tpl, "Address Details", "same_as_current_address", "Same as Current Address", "CHECKBOX", false, pre, 8),
+                ff(c, tpl, "Address Details", "permanent_address", "Permanent Address", "TEXTAREA", false, pre, 9),
+                ff(c, tpl, "Emergency Contact", "emergency_contact_name", "Emergency Contact Name", "TEXT", true, pre, 10),
+                ff(c, tpl, "Emergency Contact", "emergency_contact_relationship", "Relationship", "TEXT", false, pre, 11),
+                ff(c, tpl, "Emergency Contact", "emergency_contact_phone", "Emergency Contact Phone", "PHONE", true, pre, 12),
+                ff(c, tpl, "Educational Details", "highest_qualification", "Highest Qualification", "TEXT", false, pre, 13),
+                ff(c, tpl, "Educational Details", "university_institution", "University / Institution", "TEXT", false, pre, 14),
+                ff(c, tpl, "Educational Details", "passing_year", "Passing Year", "NUMBER", false, pre, 15),
+                ff(c, tpl, "Previous Employment Details", "previous_employer", "Previous Company", "TEXT", false, pre, 16),
+                ff(c, tpl, "Previous Employment Details", "previous_designation", "Designation", "TEXT", false, pre, 17),
+                ff(c, tpl, "Previous Employment Details", "previous_experience", "Experience", "TEXT", false, pre, 18),
+                ff(c, tpl, "Previous Employment Details", "previous_employment_details", "Relevant Employment Details", "TEXTAREA", false, pre, 19)
         );
         formFieldRepository.saveAll(fields);
     }
 
     private OnboardingFormField ff(Company c, OnboardingTemplate tpl, String section, String key, String label, String type, boolean mandatory, OnboardingStage stage, int order) {
+        return ff(c, tpl, section, key, label, type, mandatory, stage, order, null);
+    }
+
+    private OnboardingFormField ff(Company c, OnboardingTemplate tpl, String section, String key, String label, String type, boolean mandatory, OnboardingStage stage, int order, String optionsJson) {
         return OnboardingFormField.builder()
                 .company(c).template(tpl).sectionName(section).fieldKey(key).fieldLabel(label)
-                .fieldType(type).mandatory(mandatory).active(true)
+                .fieldType(type).optionsJson(optionsJson).mandatory(mandatory).active(true)
                 .stage(stage).stageCode(stage.getCode()).sortOrder(order).build();
     }
 
@@ -543,13 +555,40 @@ public class ConfigurableOnboardingService {
     public List<FormFieldResponseDto> getFormResponsesForOnboarding(UUID onboardingId) {
         OnboardingRecord rec = recordRepository.findById(onboardingId)
                 .orElseThrow(() -> ApiException.notFound("Onboarding record not found"));
-        List<OnboardingFormField> fields = formFieldRepository
-                .findAllByCompanyIdAndActiveTrueOrderBySortOrderAscCreatedAtAsc(rec.getCompany().getId());
-        Map<String, OnboardingFormResponse> responseByKey = formResponseRepository.findAllByOnboardingId(onboardingId)
-                .stream().collect(Collectors.toMap(OnboardingFormResponse::getFieldKey, r -> r, (a, b) -> a));
+        UUID companyId = rec.getCompany().getId();
+        List<OnboardingFormField> rawFields = rec.getTemplate() != null
+                ? formFieldRepository.findAllByCompanyIdAndTemplateIdAndActiveTrueOrderBySortOrderAscCreatedAtAsc(companyId, rec.getTemplate().getId())
+                : List.of();
+        if (rawFields.isEmpty()) {
+            rawFields = formFieldRepository.findAllByCompanyIdAndTemplateIsNullAndActiveTrueOrderBySortOrderAscCreatedAtAsc(companyId);
+        }
+        if (rawFields.isEmpty()) {
+            rawFields = formFieldRepository.findAllByCompanyIdAndActiveTrueOrderBySortOrderAscCreatedAtAsc(companyId);
+        }
 
-        return fields.stream().map(f -> {
-            OnboardingFormResponse resp = responseByKey.get(f.getFieldKey());
+        // Deduplicate by fieldKey and exclude bank fields (handled in secure Section F)
+        Set<String> bankKeys = Set.of("bank_name", "account_number", "ifsc_code", "confirm_account_number", "account_holder_name", "branch_name");
+        Map<String, OnboardingFormField> uniqueFields = new LinkedHashMap<>();
+        for (OnboardingFormField f : rawFields) {
+            if (f.getFieldKey() == null) continue;
+            String normalizedKey = f.getFieldKey().trim().toLowerCase(Locale.ROOT);
+            if (bankKeys.contains(normalizedKey)) continue;
+            uniqueFields.putIfAbsent(normalizedKey, f);
+        }
+
+        Map<String, OnboardingFormResponse> responseByKey = formResponseRepository.findAllByOnboardingId(onboardingId)
+                .stream().collect(Collectors.toMap(r -> r.getFieldKey().trim().toLowerCase(Locale.ROOT), r -> r, (a, b) -> a));
+
+        User candidate = rec.getCandidateUser();
+        return uniqueFields.values().stream().map(f -> {
+            String normKey = f.getFieldKey().trim().toLowerCase(Locale.ROOT);
+            OnboardingFormResponse resp = responseByKey.get(normKey);
+            String val = resp != null && resp.getFieldValue() != null ? resp.getFieldValue() : "";
+            if (val.isBlank() && candidate != null) {
+                if ("full_name".equals(normKey)) val = Optional.ofNullable(candidate.getFullName()).orElse("");
+                else if ("personal_email".equals(normKey)) val = Optional.ofNullable(candidate.getEmail()).orElse("");
+                else if ("contact_number".equals(normKey)) val = Optional.ofNullable(candidate.getPhone()).orElse("");
+            }
             return FormFieldResponseDto.builder()
                     .fieldId(f.getId())
                     .sectionName(f.getSectionName())
@@ -561,7 +600,7 @@ public class ConfigurableOnboardingService {
                     .mandatory(f.isMandatory())
                     .stageId(f.getStage() != null ? f.getStage().getId() : null)
                     .stageCode(f.getStageCode())
-                    .value(resp != null ? resp.getFieldValue() : "")
+                    .value(val)
                     .updatedAt(resp != null ? resp.getUpdatedAt() : null)
                     .build();
         }).toList();
@@ -1054,42 +1093,38 @@ public class ConfigurableOnboardingService {
         OnboardingStage nextCurrent = null;
         boolean previousCompleted = true;
 
-        for (OnboardingStage stage : stages) {
+        for (int i = 0; i < stages.size(); i++) {
+            OnboardingStage stage = stages.get(i);
+            boolean isFirstStage = (i == 0);
             OnboardingStageProgress sp = stageProgressRepository.findByOnboardingIdAndStageId(rec.getId(), stage.getId())
                     .orElseGet(() -> OnboardingStageProgress.builder()
                             .company(rec.getCompany()).onboarding(rec).stage(stage).status("PENDING").build());
 
             List<OnboardingTask> stageTasks = tasks.stream()
-                    .filter(t -> (t.getConfigurableStage() != null && t.getConfigurableStage().getId().equals(stage.getId()))
-                            || (t.getStageCode() != null && t.getStageCode().equalsIgnoreCase(stage.getCode())))
+                    .filter(t -> taskBelongsToStage(t, stage, isFirstStage))
                     .toList();
 
-            List<OnboardingDocumentConfig> mandatoryStageDocConfigs = docConfigs.stream()
-                    .filter(dc -> dc.isMandatory() && dc.getStage() != null && dc.getStage().getId().equals(stage.getId()))
+            List<OnboardingDocument> mandatoryStageDocs = docs.stream()
+                    .filter(d -> docBelongsToStage(d, stage, isFirstStage) && isMandatoryDoc(d))
                     .toList();
 
             boolean allMandatoryTasksDone = stageTasks.stream()
                     .filter(OnboardingTask::isMandatory)
                     .allMatch(this::isTaskFullySatisfied);
 
-            boolean allMandatoryDocsApproved = mandatoryStageDocConfigs.stream()
-                    .allMatch(dc -> docs.stream().anyMatch(d ->
-                            ((d.getConfig() != null && d.getConfig().getId().equals(dc.getId()))
-                                    || d.getDocumentName().equalsIgnoreCase(dc.getDocumentName()))
-                                    && d.getStatus() == OnboardingDocumentStatus.APPROVED));
+            boolean allMandatoryDocsApproved = mandatoryStageDocs.stream()
+                    .allMatch(d -> d.getStatus() == OnboardingDocumentStatus.APPROVED);
 
             boolean anyRejectedDocInStage = docs.stream()
-                    .anyMatch(d -> d.getStatus() == OnboardingDocumentStatus.REJECTED &&
-                            ((d.getStage() != null && d.getStage().getId().equals(stage.getId()))
-                                    || (d.getStageCode() != null && d.getStageCode().equalsIgnoreCase(stage.getCode()))));
+                    .anyMatch(d -> d.getStatus() == OnboardingDocumentStatus.REJECTED && docBelongsToStage(d, stage, isFirstStage));
 
             boolean anyProgress = stageTasks.stream().anyMatch(t -> t.getStatus() != OnboardingTaskStatus.PENDING)
-                    || docs.stream().anyMatch(d -> (d.getStage() != null && d.getStage().getId().equals(stage.getId()))
+                    || docs.stream().anyMatch(d -> docBelongsToStage(d, stage, isFirstStage)
                             && d.getStatus() != OnboardingDocumentStatus.PENDING_UPLOAD);
 
             boolean stageCanComplete = previousCompleted && allMandatoryTasksDone && allMandatoryDocsApproved && !anyRejectedDocInStage;
 
-            if (stageCanComplete && (!stageTasks.isEmpty() || !mandatoryStageDocConfigs.isEmpty() || previousCompleted)) {
+            if (stageCanComplete && (!stageTasks.isEmpty() || !mandatoryStageDocs.isEmpty() || previousCompleted)) {
                 if (!"COMPLETED".equals(sp.getStatus())) {
                     if (sp.getStartedAt() == null) sp.setStartedAt(Instant.now());
                     sp.setStatus("COMPLETED");
@@ -1140,12 +1175,9 @@ public class ConfigurableOnboardingService {
         if (rec.getStatus() != OnboardingStatus.ON_HOLD && rec.getStatus() != OnboardingStatus.CANCELLED) {
             List<OnboardingTask> mandatoryTasks = tasks.stream().filter(OnboardingTask::isMandatory).toList();
             boolean allMandatoryTasksSatisfied = mandatoryTasks.stream().allMatch(this::isTaskFullySatisfied);
-            boolean allMandatoryDocsSatisfied = docConfigs.stream()
-                    .filter(OnboardingDocumentConfig::isMandatory)
-                    .allMatch(dc -> docs.stream().anyMatch(d ->
-                            ((d.getConfig() != null && d.getConfig().getId().equals(dc.getId()))
-                                    || d.getDocumentName().equalsIgnoreCase(dc.getDocumentName()))
-                                    && d.getStatus() == OnboardingDocumentStatus.APPROVED));
+            boolean allMandatoryDocsSatisfied = docs.stream()
+                    .filter(this::isMandatoryDoc)
+                    .allMatch(d -> d.getStatus() == OnboardingDocumentStatus.APPROVED);
             boolean anyRejectedDoc = docs.stream().anyMatch(d -> d.getStatus() == OnboardingDocumentStatus.REJECTED);
 
             boolean anyActivityStarted = tasks.stream().anyMatch(t -> t.getStatus() != OnboardingTaskStatus.PENDING)
@@ -1178,6 +1210,30 @@ public class ConfigurableOnboardingService {
             }
         }
         recordRepository.save(rec);
+    }
+
+    private boolean taskBelongsToStage(OnboardingTask t, OnboardingStage stage, boolean isFirstStage) {
+        if (t.getConfigurableStage() != null) return t.getConfigurableStage().getId().equals(stage.getId());
+        if (t.getStageCode() != null) return t.getStageCode().equalsIgnoreCase(stage.getCode());
+        if (t.getStage() != null) {
+            String code = stage.getCode() != null ? stage.getCode().toUpperCase(Locale.ROOT) : "";
+            return switch (t.getStage()) {
+                case DEPARTMENTAL_TASKS, JOINING_CONFIRMED -> code.contains("JOINING_SETUP") || code.contains("HR") || code.contains("FIRST_DAY");
+                case ORIENTATION, ACTIVATED -> code.contains("POST_JOINING") || code.contains("COMPLETION") || code.contains("FINAL") || code.contains("MANAGER");
+                default -> isFirstStage;
+            };
+        }
+        return isFirstStage;
+    }
+
+    private boolean docBelongsToStage(OnboardingDocument d, OnboardingStage stage, boolean isFirstStage) {
+        if (d.getStage() != null) return d.getStage().getId().equals(stage.getId());
+        if (d.getStageCode() != null) return d.getStageCode().equalsIgnoreCase(stage.getCode());
+        return isFirstStage;
+    }
+
+    private boolean isMandatoryDoc(OnboardingDocument d) {
+        return d.getConfig() == null || d.getConfig().isMandatory();
     }
 
     private boolean isTaskFullySatisfied(OnboardingTask t) {
@@ -1218,20 +1274,18 @@ public class ConfigurableOnboardingService {
                 .collect(Collectors.toMap(sp -> sp.getStage().getId(), sp -> sp, (a, b) -> a));
 
         List<StageProgressDto> out = new ArrayList<>();
-        for (OnboardingStage stage : stages) {
+        for (int i = 0; i < stages.size(); i++) {
+            OnboardingStage stage = stages.get(i);
+            boolean isFirstStage = (i == 0);
             OnboardingStageProgress sp = progressByStage.get(stage.getId());
             List<OnboardingTask> stageTasks = tasks.stream()
-                    .filter(t -> (t.getConfigurableStage() != null && t.getConfigurableStage().getId().equals(stage.getId()))
-                            || (t.getStageCode() != null && t.getStageCode().equalsIgnoreCase(stage.getCode())))
+                    .filter(t -> taskBelongsToStage(t, stage, isFirstStage))
                     .toList();
             long completedTasks = stageTasks.stream().filter(t -> t.getStatus() == OnboardingTaskStatus.COMPLETED).count();
             long mandatoryPending = stageTasks.stream().filter(t -> t.isMandatory() && !isTaskFullySatisfied(t)).count();
-            long pendingDocs = docConfigs.stream()
-                    .filter(dc -> dc.isMandatory() && dc.getStage() != null && dc.getStage().getId().equals(stage.getId()))
-                    .filter(dc -> docs.stream().noneMatch(d ->
-                            ((d.getConfig() != null && d.getConfig().getId().equals(dc.getId()))
-                                    || d.getDocumentName().equalsIgnoreCase(dc.getDocumentName()))
-                                    && d.getStatus() == OnboardingDocumentStatus.APPROVED))
+            long pendingDocs = docs.stream()
+                    .filter(d -> docBelongsToStage(d, stage, isFirstStage) && isMandatoryDoc(d))
+                    .filter(d -> d.getStatus() != OnboardingDocumentStatus.APPROVED)
                     .count();
             out.add(StageProgressDto.builder()
                     .stageId(stage.getId())

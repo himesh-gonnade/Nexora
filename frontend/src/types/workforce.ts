@@ -3,8 +3,8 @@ export type WorkPriority = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 export type ProjectTaskStatus = 'PENDING' | 'IN_PROGRESS' | 'SUBMITTED_FOR_REVIEW' | 'APPROVED' | 'REJECTED' | 'COMPLETED';
 export type MilestoneStatus = 'PENDING' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'PAID';
 export type ActivityType = 'PROJECT' | 'TEAM_MEETING' | 'TRAINING' | 'DOCUMENTATION' | 'ADMIN' | 'OTHER_INTERNAL';
-export type WorkReportStatus = 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'FINALIZED';
-export type WorkEntryStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+export type WorkReportStatus = 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'CORRECTION_REQUESTED' | 'FINALIZED';
+export type WorkEntryStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'CORRECTION_REQUESTED';
 export type AttendanceStatus =
   | 'PRESENT'
   | 'HALF_DAY'
@@ -137,6 +137,19 @@ export interface WfAttendancePolicy {
   reviewDeadlineDays: number;
   defaultInternalApproverId?: string;
   timezone: string;
+  belowThresholdPolicy?: string;
+  maxDailyReportHours?: number;
+}
+
+export interface WfAttendanceCorrection {
+  id: string;
+  previousStatus?: AttendanceStatus;
+  newStatus: AttendanceStatus;
+  previousMinutes: number;
+  newMinutes: number;
+  reason: string;
+  correctedByName?: string;
+  correctedAt: string;
 }
 
 export interface WfHoliday {
@@ -206,6 +219,14 @@ export interface WfCompensation {
   monthlySalary: number;
   dailyRate: number;
   hourlyRate: number;
+  annualCtc?: number;
+  allowances?: number;
+  projectId?: string;
+  projectName?: string;
+  milestonePaymentType?: string;
+  projectAmount?: number;
+  completionCriteria?: string;
+  notes?: string;
   defaultIncentives: number;
   defaultBonus: number;
   defaultDeductions: number;
@@ -251,8 +272,32 @@ export interface WfPayrollRecord {
   leaveDeductions: number;
   adjustmentsTotal: number;
   netSalary: number;
+  annualCtc?: number;
+  monthlyCtc?: number;
+  grossSalary?: number;
+  allowances?: number;
+  paymentDate?: string;
+  paymentReference?: string;
+  bankAccountMasked?: string;
+  bankVerified?: boolean;
+  companyName?: string;
+  designation?: string;
   formulaSnapshot?: string;
   salaryStructureVersion?: number;
+}
+
+export interface WfEmployeeCompensationProfile {
+  employee: WfEmployeeOption;
+  joiningDate?: string;
+  employmentType?: string;
+  bankAccountMasked?: string;
+  bankVerified: boolean;
+  assignedProjects: string[];
+  currentCompensation?: WfCompensation;
+  compensationHistory: WfCompensation[];
+  currentMonthAttendance: WfAttendanceSummary;
+  latestPayroll?: WfPayrollRecord;
+  payrollHistory: WfPayrollRecord[];
 }
 
 export interface WfEmployeeSelfDashboard {

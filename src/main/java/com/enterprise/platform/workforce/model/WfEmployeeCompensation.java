@@ -43,6 +43,30 @@ public class WfEmployeeCompensation extends BaseEntity {
     @Builder.Default
     private BigDecimal hourlyRate = BigDecimal.ZERO;
 
+    @Column(name = "annual_ctc", nullable = false, precision = 14, scale = 2)
+    @Builder.Default
+    private BigDecimal annualCtc = BigDecimal.ZERO;
+
+    @Column(name = "allowances", nullable = false, precision = 14, scale = 2)
+    @Builder.Default
+    private BigDecimal allowances = BigDecimal.ZERO;
+
+    @Column(name = "project_id")
+    private java.util.UUID projectId;
+
+    @Column(name = "milestone_payment_type", length = 40)
+    private String milestonePaymentType;
+
+    @Column(name = "project_amount", nullable = false, precision = 14, scale = 2)
+    @Builder.Default
+    private BigDecimal projectAmount = BigDecimal.ZERO;
+
+    @Column(name = "completion_criteria", columnDefinition = "TEXT")
+    private String completionCriteria;
+
+    @Column(name = "notes", columnDefinition = "TEXT")
+    private String notes;
+
     @Column(name = "default_incentives", nullable = false, precision = 14, scale = 2)
     @Builder.Default
     private BigDecimal defaultIncentives = BigDecimal.ZERO;

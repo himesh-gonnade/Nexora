@@ -5,5 +5,7 @@ public enum PayrollSetupStatus {
     SUBMITTED,
     VERIFIED,
     APPROVED,
-    REJECTED
+    REJECTED,
+    CORRECTION_REQUIRED,
+    AWAITING_REVERIFICATION
 }

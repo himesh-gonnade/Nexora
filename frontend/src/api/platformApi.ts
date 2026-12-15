@@ -5,6 +5,8 @@ import type {
   ApplicationFormField,
   ApplicationStage,
   AuditLog,
+  BankChangeRequest,
+  BankVerificationHistoryItem,
   CandidateProfile,
   Company,
   CompanyAdminInfo,
@@ -524,6 +526,10 @@ export const platformApi = {
   ) => (await apiClient.put<ApiResponse<PayrollOnboarding>>(`/api/v1/company/onboarding/${onboardingId}/payroll`, payload)).data.data,
   reviewPayrollDetails: async (onboardingId: string, status: PayrollSetupStatus, rejectionReason?: string) =>
     (await apiClient.post<ApiResponse<PayrollOnboarding>>(`/api/v1/company/onboarding/${onboardingId}/payroll/review`, { status, rejectionReason })).data.data,
+  getBankHistory: async (onboardingId: string) =>
+    (await apiClient.get<ApiResponse<{ changeRequests: BankChangeRequest[]; verificationHistory: BankVerificationHistoryItem[] }>>(`/api/v1/company/onboarding/${onboardingId}/bank-history`)).data.data,
+  reviewBankChangeRequest: async (onboardingId: string, requestId: string, status: 'APPROVED' | 'REJECTED', remarks?: string) =>
+    (await apiClient.post<ApiResponse<BankChangeRequest>>(`/api/v1/company/onboarding/${onboardingId}/bank-change-request/${requestId}/review`, { status, remarks })).data.data,
 
   // Orientation & Training
   listOrientationTemplates: async () =>
@@ -637,13 +643,19 @@ export const platformApi = {
       bankName?: string;
       accountHolderName?: string;
       accountNumber?: string;
+      confirmAccountNumber?: string;
       ifscOrRoutingCode?: string;
+      branchName?: string;
       panNumber?: string;
       pfUanNumber?: string;
       taxRegime?: string;
       taxDeclarations?: string;
     }
   ) => (await apiClient.put<ApiResponse<PayrollOnboarding>>(`/api/v1/candidate/onboarding/${onboardingId}/payroll`, payload)).data.data,
+  requestBankChange: async (onboardingId: string, reason: string) =>
+    (await apiClient.post<ApiResponse<BankChangeRequest>>(`/api/v1/candidate/onboarding/${onboardingId}/bank-change-request`, { reason })).data.data,
+  getMyBankHistory: async (onboardingId: string) =>
+    (await apiClient.get<ApiResponse<{ changeRequests: BankChangeRequest[]; verificationHistory: BankVerificationHistoryItem[] }>>(`/api/v1/candidate/onboarding/${onboardingId}/bank-history`)).data.data,
   acknowledgeMyAsset: async (assetId: string) =>
     (await apiClient.post<ApiResponse<AssetAllocation>>(`/api/v1/candidate/onboarding/assets/${assetId}/acknowledge`)).data.data,
   updateMyOnboardingTaskStatus: async (taskId: string, status: OnboardingTaskStatus) =>

@@ -6,6 +6,11 @@ import com.enterprise.platform.company.CompanyMembership;
 import com.enterprise.platform.company.CompanyMembershipRepository;
 import com.enterprise.platform.company.CompanyRepository;
 import com.enterprise.platform.exception.ApiException;
+import com.enterprise.platform.onboarding.OnboardingRecord;
+import com.enterprise.platform.onboarding.OnboardingRecordRepository;
+import com.enterprise.platform.onboarding.PayrollOnboardingDetails;
+import com.enterprise.platform.onboarding.PayrollOnboardingDetailsRepository;
+import com.enterprise.platform.onboarding.PayrollSetupStatus;
 import com.enterprise.platform.security.UserPrincipal;
 import com.enterprise.platform.tenant.TenantContext;
 import com.enterprise.platform.user.User;
@@ -42,7 +47,10 @@ public class WorkforcePayrollService {
     private final WfProjectMilestoneRepository milestoneRepository;
     private final WfProjectMemberRepository projectMemberRepository;
     private final WfProjectTaskRepository projectTaskRepository;
+    private final WfProjectRepository projectRepository;
     private final WfDailyWorkReportRepository reportRepository;
+    private final OnboardingRecordRepository onboardingRecordRepository;
+    private final PayrollOnboardingDetailsRepository payrollOnboardingRepository;
     private final WorkforceAttendanceService attendanceService;
     private final WorkforceProjectService projectService;
     private final AuditService auditService;
@@ -139,17 +147,33 @@ public class WorkforcePayrollService {
         compensationRepository.findAllByCompanyIdAndMembershipIdOrderByEffectiveFromDesc(companyId, member.getId())
                 .stream().filter(WfEmployeeCompensation::isActive).forEach(old -> {
                     old.setActive(false);
+                    if (old.getEffectiveTo() == null && req.getEffectiveFrom() != null) {
+                        old.setEffectiveTo(req.getEffectiveFrom().minusDays(1));
+                    }
                     compensationRepository.save(old);
                 });
+
+        BigDecimal monthly = nz(req.getMonthlySalary());
+        BigDecimal annualCtc = nz(req.getAnnualCtc());
+        if (req.getCompensationModel() == CompensationModel.MONTHLY_FIXED && annualCtc.compareTo(BigDecimal.ZERO) == 0 && monthly.compareTo(BigDecimal.ZERO) > 0) {
+            annualCtc = monthly.multiply(BigDecimal.valueOf(12)).setScale(2, RoundingMode.HALF_UP);
+        }
 
         WfEmployeeCompensation saved = compensationRepository.save(WfEmployeeCompensation.builder()
                 .company(member.getCompany())
                 .membership(member)
                 .salaryStructure(structure)
                 .compensationModel(req.getCompensationModel())
-                .monthlySalary(nz(req.getMonthlySalary()))
+                .monthlySalary(monthly)
                 .dailyRate(nz(req.getDailyRate()))
                 .hourlyRate(nz(req.getHourlyRate()))
+                .annualCtc(annualCtc)
+                .allowances(nz(req.getAllowances()))
+                .projectId(req.getProjectId())
+                .milestonePaymentType(req.getMilestonePaymentType())
+                .projectAmount(nz(req.getProjectAmount()))
+                .completionCriteria(req.getCompletionCriteria())
+                .notes(req.getNotes())
                 .defaultIncentives(nz(req.getDefaultIncentives()))
                 .defaultBonus(nz(req.getDefaultBonus()))
                 .defaultDeductions(nz(req.getDefaultDeductions()))
@@ -164,6 +188,45 @@ public class WorkforcePayrollService {
                 "WF_COMPENSATION_ASSIGNED", "WF_EMPLOYEE_COMPENSATION", saved.getId().toString(),
                 "Model=" + saved.getCompensationModel() + " for " + member.getUser().getEmail(), null);
         return toCompDto(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public EmployeeCompensationProfileDto getEmployeeCompensationProfile(UUID membershipId) {
+        UUID companyId = TenantContext.requireCompanyId();
+        CompanyMembership m = membershipRepository.findByIdAndCompanyId(membershipId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Employee not found"));
+        List<CompensationDto> history = compensationRepository
+                .findAllByCompanyIdAndMembershipIdOrderByEffectiveFromDesc(companyId, membershipId)
+                .stream().map(this::toCompDto).toList();
+        CompensationDto current = history.stream().filter(CompensationDto::isActive).findFirst()
+                .orElse(history.isEmpty() ? null : history.get(0));
+
+        LocalDate today = LocalDate.now();
+        AttendanceSummaryDto att = attendanceService.summarize(today.withDayOfMonth(1), today, membershipId);
+        List<PayrollRecordDto> payrollHistory = recordRepository
+                .findAllByCompanyIdAndMembershipIdOrderByCreatedAtDesc(companyId, membershipId)
+                .stream().map(this::toRecordDto).toList();
+
+        List<String> assignedProjects = projectMemberRepository
+                .findAllByCompanyIdAndMembershipIdAndActiveTrue(companyId, membershipId)
+                .stream().map(pm -> pm.getProject().getName()).distinct().toList();
+
+        Optional<PayrollOnboardingDetails> bankOpt = resolveVerifiedBankDetails(companyId, m);
+        String maskedBank = bankOpt.map(PayrollOnboardingDetails::getAccountNumberMasked).orElse(null);
+
+        return EmployeeCompensationProfileDto.builder()
+                .employee(projectService.toEmployeeOption(m))
+                .joiningDate(m.getJoiningDate())
+                .employmentType(m.getEmploymentType())
+                .bankAccountMasked(maskedBank)
+                .bankVerified(bankOpt.isPresent())
+                .assignedProjects(assignedProjects)
+                .currentCompensation(current)
+                .compensationHistory(history)
+                .currentMonthAttendance(att)
+                .latestPayroll(payrollHistory.isEmpty() ? null : payrollHistory.get(0))
+                .payrollHistory(payrollHistory)
+                .build();
     }
 
     @Transactional(readOnly = true)
@@ -213,7 +276,9 @@ public class WorkforcePayrollService {
         for (WfEmployeeCompensation comp : byMember.values()) {
             CompanyMembership m = comp.getMembership();
             WfPayrollRecord existing = recordRepository.findByPeriodIdAndMembershipId(periodId, m.getId()).orElse(null);
-            if (existing != null && existing.getStatus() == PayrollRecordStatus.FINALIZED) {
+            if (existing != null && (existing.getStatus() == PayrollRecordStatus.FINALIZED
+                    || existing.getStatus() == PayrollRecordStatus.APPROVED
+                    || existing.getStatus() == PayrollRecordStatus.PAID)) {
                 results.add(toRecordDto(existing));
                 continue;
             }
@@ -242,10 +307,13 @@ public class WorkforcePayrollService {
             BigDecimal effectiveProjectEarnings = comp.getCompensationModel() == CompensationModel.PROJECT_BASED
                     ? BigDecimal.ZERO : projectEarnings;
 
-            BigDecimal incentives = comp.getDefaultIncentives();
-            BigDecimal bonus = comp.getDefaultBonus();
-            BigDecimal deductions = comp.getDefaultDeductions();
+            BigDecimal allowances = nz(comp.getAllowances());
+            BigDecimal incentives = nz(comp.getDefaultIncentives());
+            BigDecimal bonus = nz(comp.getDefaultBonus());
+            BigDecimal deductions = nz(comp.getDefaultDeductions());
             BigDecimal leaveDeductions = BigDecimal.ZERO;
+            BigDecimal grossSalary = basicSalary.add(allowances).add(effectiveProjectEarnings).add(incentives).add(bonus)
+                    .setScale(2, RoundingMode.HALF_UP);
 
             Map<String, BigDecimal> vars = new HashMap<>();
             vars.put("BASIC_SALARY", basicSalary);
@@ -270,27 +338,35 @@ public class WorkforcePayrollService {
                     ? comp.getSalaryStructure().getRoundingRule()
                     : RoundingRule.ROUND_HALF_UP_2;
 
-            BigDecimal net = SalaryFormulaEngine.evaluate(formula, vars, rule);
+            BigDecimal net = SalaryFormulaEngine.evaluate(formula, vars, rule).add(allowances);
             if (effectiveProjectEarnings.compareTo(BigDecimal.ZERO) > 0 && !formula.toUpperCase(Locale.ROOT).contains("APPROVED_PROJECT_EARNINGS")) {
                 net = net.add(effectiveProjectEarnings);
             }
 
+            Optional<PayrollOnboardingDetails> verifiedBank = resolveVerifiedBankDetails(companyId, m);
+
             WfPayrollRecord rec = existing != null ? existing : WfPayrollRecord.builder()
                     .company(period.getCompany()).period(period).membership(m).build();
             rec.setCompensationModel(comp.getCompensationModel());
-            rec.setStatus(PayrollRecordStatus.PENDING_REVIEW);
+            rec.setStatus(PayrollRecordStatus.PENDING_APPROVAL);
             rec.setScheduledDays(scheduledDays);
             rec.setApprovedPresentDays(BigDecimal.valueOf(att.getPresentDays()));
             rec.setApprovedHalfDays(BigDecimal.valueOf(att.getHalfDays()));
             rec.setPayableDays(payableDays);
             rec.setApprovedHours(approvedHours);
             rec.setBasicSalary(basicSalary);
+            rec.setAllowances(allowances);
+            rec.setGrossSalary(grossSalary);
+            rec.setAnnualCtc(nz(comp.getAnnualCtc()));
+            rec.setMonthlyCtc(comp.getCompensationModel() == CompensationModel.MONTHLY_FIXED ? nz(comp.getMonthlySalary()) : grossSalary);
             rec.setProjectEarnings(projectEarnings);
             rec.setIncentives(incentives);
             rec.setBonus(bonus);
             rec.setDeductions(deductions);
             rec.setLeaveDeductions(leaveDeductions);
             rec.setNetSalary(net.add(rec.getAdjustmentsTotal()));
+            rec.setBankAccountMasked(verifiedBank.map(PayrollOnboardingDetails::getAccountNumberMasked).orElse(null));
+            rec.setBankVerified(verifiedBank.isPresent());
             rec.setFormulaSnapshot(formula);
             rec.setInputsSnapshotJson(vars.toString());
             rec.setSalaryStructureId(comp.getSalaryStructure() != null ? comp.getSalaryStructure().getId() : null);
@@ -310,6 +386,90 @@ public class WorkforcePayrollService {
     public List<PayrollRecordDto> listPeriodRecords(UUID periodId) {
         return recordRepository.findAllByPeriodIdOrderByCreatedAtAsc(periodId).stream()
                 .map(this::toRecordDto).toList();
+    }
+
+    @Transactional
+    public PayrollRecordDto approveRecord(UUID recordId, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        WfPayrollRecord rec = recordRepository.findByIdAndCompanyId(recordId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Payroll record not found"));
+        if (rec.getStatus() == PayrollRecordStatus.PAID || rec.getStatus() == PayrollRecordStatus.FINALIZED) {
+            return toRecordDto(rec);
+        }
+        User user = userRepository.findById(actor.getId()).orElse(null);
+        rec.setStatus(PayrollRecordStatus.APPROVED);
+        rec.setApprovedBy(user);
+        rec.setApprovedAt(Instant.now());
+        WfPayrollRecord saved = recordRepository.save(rec);
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "WF_PAYROLL_APPROVED", "WF_PAYROLL_RECORD", saved.getId().toString(),
+                "Approved netSalary=" + saved.getNetSalary(), null);
+        return toRecordDto(saved);
+    }
+
+    @Transactional
+    public PayrollRecordDto markRecordPaid(UUID recordId, String paymentReference, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        WfPayrollRecord rec = recordRepository.findByIdAndCompanyId(recordId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Payroll record not found"));
+        if (rec.getStatus() == PayrollRecordStatus.PAID) {
+            throw ApiException.badRequest("Payment has already been recorded for this payroll record");
+        }
+        if (rec.getStatus() == PayrollRecordStatus.ON_HOLD) {
+            throw ApiException.badRequest("Payroll record is On Hold. Approve it before recording payment.");
+        }
+        if (!rec.isBankVerified()) {
+            Optional<PayrollOnboardingDetails> verifiedBank = resolveVerifiedBankDetails(companyId, rec.getMembership());
+            if (verifiedBank.isEmpty()) {
+                throw ApiException.badRequest("Employee bank details must be verified by HR before payment can be recorded");
+            }
+            rec.setBankAccountMasked(verifiedBank.get().getAccountNumberMasked());
+            rec.setBankVerified(true);
+        }
+        User user = userRepository.findById(actor.getId()).orElse(null);
+        rec.setStatus(PayrollRecordStatus.PAID);
+        rec.setPaymentDate(LocalDate.now());
+        rec.setPaymentReference(paymentReference != null && !paymentReference.isBlank() ? paymentReference.trim() : "TXN-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase(Locale.ROOT));
+        if (rec.getApprovedBy() == null) {
+            rec.setApprovedBy(user);
+            rec.setApprovedAt(Instant.now());
+        }
+        rec.setFinalizedBy(user);
+        rec.setFinalizedAt(Instant.now());
+        WfPayrollRecord saved = recordRepository.save(rec);
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "WF_PAYROLL_PAID", "WF_PAYROLL_RECORD", saved.getId().toString(),
+                "Paid netSalary=" + saved.getNetSalary() + " ref=" + saved.getPaymentReference(), null);
+        return toRecordDto(saved);
+    }
+
+    @Transactional
+    public PayrollRecordDto holdRecord(UUID recordId, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        WfPayrollRecord rec = recordRepository.findByIdAndCompanyId(recordId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Payroll record not found"));
+        if (rec.getStatus() == PayrollRecordStatus.PAID || rec.getStatus() == PayrollRecordStatus.FINALIZED) {
+            throw ApiException.badRequest("Paid or finalized payroll cannot be placed on hold");
+        }
+        rec.setStatus(PayrollRecordStatus.ON_HOLD);
+        WfPayrollRecord saved = recordRepository.save(rec);
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "WF_PAYROLL_ON_HOLD", "WF_PAYROLL_RECORD", saved.getId().toString(),
+                "Placed payroll on hold", null);
+        return toRecordDto(saved);
+    }
+
+    private Optional<PayrollOnboardingDetails> resolveVerifiedBankDetails(UUID companyId, CompanyMembership m) {
+        if (m == null || m.getUser() == null) return Optional.empty();
+        List<OnboardingRecord> recs = onboardingRecordRepository.findAllByOwnerUserIdOrderByCreatedAtDesc(m.getUser().getId());
+        for (OnboardingRecord rec : recs) {
+            if (!rec.getCompany().getId().equals(companyId)) continue;
+            Optional<PayrollOnboardingDetails> p = payrollOnboardingRepository.findByOnboardingIdAndCompanyId(rec.getId(), companyId);
+            if (p.isPresent() && (p.get().getStatus() == PayrollSetupStatus.VERIFIED || p.get().getStatus() == PayrollSetupStatus.APPROVED)) {
+                return p;
+            }
+        }
+        return Optional.empty();
     }
 
     @Transactional
@@ -477,6 +637,9 @@ public class WorkforcePayrollService {
     }
 
     private CompensationDto toCompDto(WfEmployeeCompensation c) {
+        String projName = c.getProjectId() != null
+                ? projectRepository.findById(c.getProjectId()).map(WfProject::getName).orElse(null)
+                : null;
         return CompensationDto.builder()
                 .id(c.getId()).membershipId(c.getMembership().getId())
                 .employeeName(c.getMembership().getUser().getFullName())
@@ -485,6 +648,10 @@ public class WorkforcePayrollService {
                 .salaryStructureName(c.getSalaryStructure() != null ? c.getSalaryStructure().getName() : null)
                 .compensationModel(c.getCompensationModel())
                 .monthlySalary(c.getMonthlySalary()).dailyRate(c.getDailyRate()).hourlyRate(c.getHourlyRate())
+                .annualCtc(c.getAnnualCtc()).allowances(c.getAllowances())
+                .projectId(c.getProjectId()).projectName(projName)
+                .milestonePaymentType(c.getMilestonePaymentType()).projectAmount(c.getProjectAmount())
+                .completionCriteria(c.getCompletionCriteria()).notes(c.getNotes())
                 .defaultIncentives(c.getDefaultIncentives()).defaultBonus(c.getDefaultBonus())
                 .defaultDeductions(c.getDefaultDeductions()).payrollFrequency(c.getPayrollFrequency())
                 .effectiveFrom(c.getEffectiveFrom()).effectiveTo(c.getEffectiveTo()).active(c.isActive()).build();
@@ -519,6 +686,12 @@ public class WorkforcePayrollService {
                 .projectEarnings(r.getProjectEarnings()).incentives(r.getIncentives()).bonus(r.getBonus())
                 .deductions(r.getDeductions()).leaveDeductions(r.getLeaveDeductions())
                 .adjustmentsTotal(r.getAdjustmentsTotal()).netSalary(r.getNetSalary())
+                .annualCtc(r.getAnnualCtc()).monthlyCtc(r.getMonthlyCtc())
+                .grossSalary(r.getGrossSalary()).allowances(r.getAllowances())
+                .paymentDate(r.getPaymentDate()).paymentReference(r.getPaymentReference())
+                .bankAccountMasked(r.getBankAccountMasked()).bankVerified(r.isBankVerified())
+                .companyName(r.getCompany() != null ? r.getCompany().getName() : "Nexora")
+                .designation(r.getMembership().getDesignation())
                 .formulaSnapshot(r.getFormulaSnapshot()).salaryStructureVersion(r.getSalaryStructureVersion())
                 .approvedByName(r.getApprovedBy() != null ? r.getApprovedBy().getFullName() : null)
                 .approvedAt(r.getApprovedAt()).finalizedAt(r.getFinalizedAt()).adjustments(adjs).build();

@@ -47,4 +47,12 @@ public class WfAttendancePolicy extends BaseEntity {
     @Column(name = "timezone", nullable = false, length = 64)
     @Builder.Default
     private String timezone = "UTC";
+
+    @Column(name = "below_threshold_policy", nullable = false, length = 40)
+    @Builder.Default
+    private String belowThresholdPolicy = "ABSENT";
+
+    @Column(name = "max_daily_report_hours", nullable = false, precision = 5, scale = 2)
+    @Builder.Default
+    private BigDecimal maxDailyReportHours = new BigDecimal("16.00");
 }

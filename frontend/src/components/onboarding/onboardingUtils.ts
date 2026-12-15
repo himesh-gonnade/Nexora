@@ -61,6 +61,24 @@ export function getInitials(name?: string | null): string {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
+export function formatDurationHM(totalMinutes?: number | null): string {
+  const safe = Math.max(0, Math.round(totalMinutes || 0));
+  const h = Math.floor(safe / 60);
+  const m = safe % 60;
+  if (h === 0) return `${m}m`;
+  if (m === 0) return `${h}h 0m`;
+  return `${h}h ${m}m`;
+}
+
+export function formatDurationLong(totalMinutes?: number | null): string {
+  const safe = Math.max(0, Math.round(totalMinutes || 0));
+  const h = Math.floor(safe / 60);
+  const m = safe % 60;
+  const hLabel = h === 1 ? '1 hour' : `${h} hours`;
+  const mLabel = m === 1 ? '1 minute' : `${m} minutes`;
+  return `${hLabel} ${mLabel}`;
+}
+
 export function triggerBlobDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');

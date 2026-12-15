@@ -235,6 +235,12 @@ public class WorkforceController {
         return ResponseEntity.ok(ApiResponse.ok("Attendance corrected", attendanceService.manualCorrect(attendanceId, req, principal)));
     }
 
+    @GetMapping("/attendance/{attendanceId}/corrections")
+    @PreAuthorize("hasAnyAuthority('workforce.attendance.view', 'workforce.attendance.manage')")
+    public ResponseEntity<ApiResponse<List<AttendanceCorrectionDto>>> listAttendanceCorrections(@PathVariable UUID attendanceId) {
+        return ResponseEntity.ok(ApiResponse.ok(attendanceService.listCorrections(attendanceId)));
+    }
+
     @GetMapping("/attendance/export")
     @PreAuthorize("hasAnyAuthority('workforce.attendance.view','workforce.attendance.manage')")
     public ResponseEntity<byte[]> exportAttendance(
@@ -297,6 +303,13 @@ public class WorkforceController {
         return ResponseEntity.ok(ApiResponse.ok("Compensation assigned", payrollService.saveCompensation(req, principal)));
     }
 
+    @GetMapping("/payroll/compensations/{membershipId}/profile")
+    @PreAuthorize("hasAnyAuthority('workforce.payroll.view','workforce.payroll.manage')")
+    public ResponseEntity<ApiResponse<EmployeeCompensationProfileDto>> getEmployeeCompensationProfile(
+            @PathVariable UUID membershipId) {
+        return ResponseEntity.ok(ApiResponse.ok(payrollService.getEmployeeCompensationProfile(membershipId)));
+    }
+
     @GetMapping("/payroll/periods")
     @PreAuthorize("hasAnyAuthority('workforce.payroll.view','workforce.payroll.manage')")
     public ResponseEntity<ApiResponse<List<PayrollPeriodDto>>> listPeriods() {
@@ -336,6 +349,30 @@ public class WorkforceController {
     public ResponseEntity<ApiResponse<PayrollRecordDto>> finalizeRecord(
             @PathVariable UUID recordId, @AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(ApiResponse.ok("Payroll record finalized", payrollService.finalizeRecord(recordId, principal)));
+    }
+
+    @PostMapping("/payroll/records/{recordId}/approve")
+    @PreAuthorize("hasAuthority('workforce.payroll.manage')")
+    public ResponseEntity<ApiResponse<PayrollRecordDto>> approveRecord(
+            @PathVariable UUID recordId, @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.ok("Payroll record approved", payrollService.approveRecord(recordId, principal)));
+    }
+
+    @PostMapping("/payroll/records/{recordId}/pay")
+    @PreAuthorize("hasAuthority('workforce.payroll.manage')")
+    public ResponseEntity<ApiResponse<PayrollRecordDto>> markRecordPaid(
+            @PathVariable UUID recordId,
+            @RequestBody(required = false) java.util.Map<String, String> body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        String ref = body != null ? body.get("paymentReference") : null;
+        return ResponseEntity.ok(ApiResponse.ok("Payment recorded", payrollService.markRecordPaid(recordId, ref, principal)));
+    }
+
+    @PostMapping("/payroll/records/{recordId}/hold")
+    @PreAuthorize("hasAuthority('workforce.payroll.manage')")
+    public ResponseEntity<ApiResponse<PayrollRecordDto>> holdRecord(
+            @PathVariable UUID recordId, @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.ok("Payroll record placed on hold", payrollService.holdRecord(recordId, principal)));
     }
 
     @PostMapping("/payroll/records/{recordId}/adjustments")

@@ -91,6 +91,35 @@ public class WfPayrollRecord extends BaseEntity {
     @Builder.Default
     private BigDecimal netSalary = BigDecimal.ZERO;
 
+    @Column(name = "annual_ctc", nullable = false, precision = 14, scale = 2)
+    @Builder.Default
+    private BigDecimal annualCtc = BigDecimal.ZERO;
+
+    @Column(name = "monthly_ctc", nullable = false, precision = 14, scale = 2)
+    @Builder.Default
+    private BigDecimal monthlyCtc = BigDecimal.ZERO;
+
+    @Column(name = "gross_salary", nullable = false, precision = 14, scale = 2)
+    @Builder.Default
+    private BigDecimal grossSalary = BigDecimal.ZERO;
+
+    @Column(name = "allowances", nullable = false, precision = 14, scale = 2)
+    @Builder.Default
+    private BigDecimal allowances = BigDecimal.ZERO;
+
+    @Column(name = "payment_date")
+    private java.time.LocalDate paymentDate;
+
+    @Column(name = "payment_reference", length = 120)
+    private String paymentReference;
+
+    @Column(name = "bank_account_masked", length = 100)
+    private String bankAccountMasked;
+
+    @Column(name = "bank_verified", nullable = false)
+    @Builder.Default
+    private boolean bankVerified = false;
+
     @Column(name = "formula_snapshot", columnDefinition = "TEXT")
     private String formulaSnapshot;
 

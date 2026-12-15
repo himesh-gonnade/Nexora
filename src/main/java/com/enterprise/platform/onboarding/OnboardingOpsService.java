@@ -12,6 +12,7 @@ import com.enterprise.platform.tenant.TenantContext;
 import com.enterprise.platform.user.User;
 import com.enterprise.platform.user.UserRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -44,6 +45,8 @@ public class OnboardingOpsService {
     private final ITProvisioningRepository itProvisioningRepository;
     private final AssetAllocationReferenceRepository assetAllocationRepository;
     private final PayrollOnboardingDetailsRepository payrollRepository;
+    private final BankChangeRequestRepository bankChangeRequestRepository;
+    private final BankVerificationHistoryRepository bankVerificationHistoryRepository;
     private final OrientationTemplateRepository orientationTemplateRepository;
     private final OrientationSessionRepository orientationSessionRepository;
     private final TrainingAssignmentRepository trainingAssignmentRepository;
@@ -52,6 +55,9 @@ public class OnboardingOpsService {
     private final CompanyMembershipRepository membershipRepository;
     private final UserRepository userRepository;
     private final AuditService auditService;
+
+    @Value("${jwt.secret:nexora-default-bank-encryption-key}")
+    private String bankEncryptionSecret;
 
     public record FilePayload(byte[] data, String filename, String contentType) {}
 
@@ -527,15 +533,27 @@ public class OnboardingOpsService {
         PayrollOnboardingDetails payroll = payrollRepository.findByOnboardingIdAndCompanyId(onboardingId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Payroll details not found"));
 
-        if (request.getStatus() == PayrollSetupStatus.REJECTED && (request.getRejectionReason() == null || request.getRejectionReason().isBlank())) {
-            throw ApiException.badRequest("Rejection reason is required");
+        if ((request.getStatus() == PayrollSetupStatus.REJECTED || request.getStatus() == PayrollSetupStatus.CORRECTION_REQUIRED)
+                && (request.getRejectionReason() == null || request.getRejectionReason().isBlank())) {
+            throw ApiException.badRequest("Reason / remarks are required when rejecting or requesting correction");
         }
         payroll.setStatus(request.getStatus());
-        payroll.setRejectionReason(request.getStatus() == PayrollSetupStatus.REJECTED ? request.getRejectionReason() : null);
-        payroll.setVerifiedBy(userRepository.findById(actor.getId()).orElse(null));
+        payroll.setRejectionReason((request.getStatus() == PayrollSetupStatus.REJECTED || request.getStatus() == PayrollSetupStatus.CORRECTION_REQUIRED)
+                ? request.getRejectionReason() : null);
+        if (request.getStatus() == PayrollSetupStatus.VERIFIED || request.getStatus() == PayrollSetupStatus.APPROVED) {
+            payroll.setChangeRequestStatus(null);
+        }
+        User reviewer = userRepository.findById(actor.getId()).orElse(null);
+        payroll.setVerifiedBy(reviewer);
         payroll.setVerifiedAt(Instant.now());
 
         PayrollOnboardingDetails saved = payrollRepository.save(payroll);
+        recordBankHistory(saved, "HR_" + request.getStatus().name(), saved.getStatus().name(), reviewer, request.getRejectionReason());
+        notifyEmployeeBankEvent(saved.getOnboarding(),
+                "Bank Details " + request.getStatus().name().replace('_', ' '),
+                (request.getStatus() == PayrollSetupStatus.VERIFIED || request.getStatus() == PayrollSetupStatus.APPROVED)
+                        ? "Your bank details have been verified and locked for payroll."
+                        : "HR reviewed your bank details (" + request.getStatus().name() + "): " + request.getRejectionReason());
         onboardingService.logActivity(saved.getCompany(), saved.getOnboarding(), actor.getId(), actor.getEmail(),
                 "PAYROLL_" + request.getStatus().name(), "PAYROLL_ONBOARDING", saved.getId().toString(),
                 "Reviewed payroll setup -> " + request.getStatus().name());
@@ -544,6 +562,107 @@ public class OnboardingOpsService {
                 "Payroll setup " + request.getStatus().name(), null);
         onboardingService.syncWorkflowTasks(saved.getOnboarding());
         return toPayrollDto(saved);
+    }
+
+    @Transactional
+    public BankChangeRequestDto requestBankChange(UUID onboardingId, CreateBankChangeRequest request, UserPrincipal principal) {
+        OnboardingRecord record = requireOwnedOnboarding(onboardingId, principal.getId());
+        PayrollOnboardingDetails payroll = payrollRepository.findByOnboardingId(onboardingId)
+                .orElseThrow(() -> ApiException.notFound("Bank details record not found"));
+        if (payroll.getStatus() != PayrollSetupStatus.VERIFIED && payroll.getStatus() != PayrollSetupStatus.APPROVED) {
+            throw ApiException.badRequest("Change request is only required after bank details are verified");
+        }
+        if (bankChangeRequestRepository.findTopByOnboardingIdAndStatusOrderByCreatedAtDesc(onboardingId, "PENDING").isPresent()) {
+            throw ApiException.badRequest("A bank change request is already pending HR review");
+        }
+        User requester = userRepository.findById(principal.getId()).orElseThrow(() -> ApiException.notFound("User not found"));
+        String snapshot = String.format("{\"bankName\":\"%s\",\"accountNumberMasked\":\"%s\",\"ifsc\":\"%s\",\"branchName\":\"%s\"}",
+                Optional.ofNullable(payroll.getBankName()).orElse(""),
+                Optional.ofNullable(payroll.getAccountNumberMasked()).orElse(""),
+                Optional.ofNullable(payroll.getIfscOrRoutingCode()).orElse(""),
+                Optional.ofNullable(payroll.getBranchName()).orElse(""));
+        BankChangeRequest saved = bankChangeRequestRepository.save(BankChangeRequest.builder()
+                .company(record.getCompany())
+                .onboarding(record)
+                .payrollDetails(payroll)
+                .requestedBy(requester)
+                .reason(request.getReason().trim())
+                .status("PENDING")
+                .previousBankSnapshotJson(snapshot)
+                .build());
+        payroll.setChangeRequestStatus("CHANGE_REQUESTED");
+        payrollRepository.save(payroll);
+        recordBankHistory(payroll, "CHANGE_REQUESTED", payroll.getStatus().name(), requester, request.getReason().trim());
+        onboardingService.logActivity(record.getCompany(), record, principal.getId(), principal.getEmail(),
+                "BANK_CHANGE_REQUESTED", "PAYROLL_ONBOARDING", saved.getId().toString(),
+                "Employee requested bank details change: " + request.getReason().trim());
+        auditService.log(record.getCompany().getId(), principal.getId(), principal.getEmail(),
+                "BANK_CHANGE_REQUESTED", "PAYROLL_ONBOARDING", saved.getId().toString(),
+                "Requested bank details change", null);
+        return toBankChangeDto(saved);
+    }
+
+    @Transactional
+    public BankChangeRequestDto reviewBankChangeRequest(UUID onboardingId, UUID requestId, ReviewBankChangeRequest request, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        BankChangeRequest bcr = bankChangeRequestRepository.findByIdAndCompanyId(requestId, companyId)
+                .filter(r -> r.getOnboarding().getId().equals(onboardingId))
+                .orElseThrow(() -> ApiException.notFound("Bank change request not found"));
+        if (!"PENDING".equalsIgnoreCase(bcr.getStatus())) {
+            throw ApiException.badRequest("Bank change request has already been reviewed");
+        }
+        String decision = request.getStatus().trim().toUpperCase(Locale.ROOT);
+        if (!"APPROVED".equals(decision) && !"REJECTED".equals(decision)) {
+            throw ApiException.badRequest("Decision must be APPROVED or REJECTED");
+        }
+        if ("REJECTED".equals(decision) && (request.getRemarks() == null || request.getRemarks().isBlank())) {
+            throw ApiException.badRequest("Remarks are required when rejecting a bank change request");
+        }
+        User reviewer = userRepository.findById(actor.getId()).orElse(null);
+        bcr.setStatus(decision);
+        bcr.setReviewedBy(reviewer);
+        bcr.setReviewedAt(Instant.now());
+        bcr.setReviewRemarks(request.getRemarks());
+        BankChangeRequest saved = bankChangeRequestRepository.save(bcr);
+
+        PayrollOnboardingDetails payroll = bcr.getPayrollDetails();
+        payroll.setChangeRequestStatus("APPROVED".equals(decision) ? "CHANGE_APPROVED" : "CHANGE_REJECTED");
+        payrollRepository.save(payroll);
+
+        recordBankHistory(payroll, "CHANGE_REQUEST_" + decision, payroll.getStatus().name(), reviewer, request.getRemarks());
+        notifyEmployeeBankEvent(bcr.getOnboarding(),
+                "Bank Change Request " + decision,
+                "APPROVED".equals(decision)
+                        ? "HR approved your bank change request. You may now submit updated bank details for re-verification."
+                        : "HR rejected your bank change request: " + request.getRemarks());
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "BANK_CHANGE_" + decision, "PAYROLL_ONBOARDING", saved.getId().toString(),
+                "Reviewed bank change request -> " + decision, null);
+        return toBankChangeDto(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public List<BankChangeRequestDto> listBankChangeRequests(UUID onboardingId, UserPrincipal actor, boolean isHr) {
+        if (isHr) {
+            UUID companyId = TenantContext.requireCompanyId();
+            return bankChangeRequestRepository.findAllByOnboardingIdAndCompanyIdOrderByCreatedAtDesc(onboardingId, companyId)
+                    .stream().map(this::toBankChangeDto).toList();
+        }
+        requireOwnedOnboarding(onboardingId, actor.getId());
+        return bankChangeRequestRepository.findAllByOnboardingIdOrderByCreatedAtDesc(onboardingId)
+                .stream().map(this::toBankChangeDto).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<BankVerificationHistoryDto> listBankVerificationHistory(UUID onboardingId, UserPrincipal actor, boolean isHr) {
+        if (isHr) {
+            UUID companyId = TenantContext.requireCompanyId();
+            return bankVerificationHistoryRepository.findAllByOnboardingIdAndCompanyIdOrderByCreatedAtDesc(onboardingId, companyId)
+                    .stream().map(this::toBankHistoryDto).toList();
+        }
+        requireOwnedOnboarding(onboardingId, actor.getId());
+        return bankVerificationHistoryRepository.findAllByOnboardingIdOrderByCreatedAtDesc(onboardingId)
+                .stream().map(this::toBankHistoryDto).toList();
     }
 
     // =========================================================================
@@ -823,9 +942,36 @@ public class OnboardingOpsService {
                         .company(record.getCompany())
                         .offeredCtc(record.getOfferedCtc())
                         .build());
+
+        PayrollSetupStatus currentStatus = payroll.getStatus();
+        if (currentStatus == PayrollSetupStatus.SUBMITTED || currentStatus == PayrollSetupStatus.AWAITING_REVERIFICATION) {
+            throw ApiException.badRequest("Bank details are currently pending HR verification and cannot be modified");
+        }
+        boolean isReverification = false;
+        if (currentStatus == PayrollSetupStatus.VERIFIED || currentStatus == PayrollSetupStatus.APPROVED) {
+            BankChangeRequest approvedChange = bankChangeRequestRepository
+                    .findTopByOnboardingIdAndStatusOrderByCreatedAtDesc(onboardingId, "APPROVED")
+                    .orElseThrow(() -> ApiException.forbidden("Verified bank details are locked. Please request a bank details change from HR first."));
+            approvedChange.setStatus("COMPLETED");
+            bankChangeRequestRepository.save(approvedChange);
+            isReverification = true;
+        }
+
         applyPayrollUpdate(payroll, request);
-        payroll.setStatus(PayrollSetupStatus.SUBMITTED);
+        payroll.setRejectionReason(null);
+        if (isReverification) {
+            payroll.setStatus(PayrollSetupStatus.AWAITING_REVERIFICATION);
+            payroll.setChangeRequestStatus("AWAITING_REVERIFICATION");
+        } else {
+            payroll.setStatus(PayrollSetupStatus.SUBMITTED);
+        }
         PayrollOnboardingDetails saved = payrollRepository.save(payroll);
+        User actor = userRepository.findById(principal.getId()).orElse(null);
+        recordBankHistory(saved, isReverification ? "RESUBMITTED_FOR_REVERIFICATION" : "SUBMITTED",
+                saved.getStatus().name(), actor, isReverification ? "Updated after approved change request" : "Initial submission");
+        onboardingService.logActivity(record.getCompany(), record, principal.getId(), principal.getEmail(),
+                "BANK_DETAILS_SUBMITTED", "PAYROLL_ONBOARDING", saved.getId().toString(),
+                "Employee submitted bank details (" + saved.getStatus().name() + ")");
         onboardingService.syncWorkflowTasks(record);
         return toPayrollDto(saved);
     }
@@ -847,6 +993,14 @@ public class OnboardingOpsService {
         OnboardingTask task = onboardingTaskRepository.findById(taskId)
                 .filter(t -> isOnboardingOwner(t.getOnboarding(), principal.getId()))
                 .orElseThrow(() -> ApiException.notFound("Onboarding task not found"));
+        OnboardingRecord rec = task.getOnboarding();
+        if (status == OnboardingTaskStatus.IN_PROGRESS || status == OnboardingTaskStatus.COMPLETED) {
+            boolean accountActive = rec != null && ("ACTIVE".equalsIgnoreCase(rec.getAccountStatus())
+                    || rec.getActivationStatus() == EmployeeActivationStatus.ACTIVATED);
+            if (!accountActive) {
+                throw ApiException.badRequest("Employee official email and portal must be activated before performing onboarding tasks");
+            }
+        }
         if (task.getAssignedDepartment() != OnboardingDepartment.EMPLOYEE
                 && !principal.getId().equals(task.getAssignedToUser() != null ? task.getAssignedToUser().getId() : null)) {
             throw ApiException.forbidden("You can only update self-service tasks assigned to you");
@@ -1076,11 +1230,16 @@ public class OnboardingOpsService {
         if (r.getAccountHolderName() != null) p.setAccountHolderName(r.getAccountHolderName().trim());
         if (r.getAccountNumber() != null && !r.getAccountNumber().isBlank()) {
             String raw = r.getAccountNumber().trim();
+            if (r.getConfirmAccountNumber() != null && !r.getConfirmAccountNumber().isBlank()
+                    && !raw.equals(r.getConfirmAccountNumber().trim())) {
+                throw ApiException.badRequest("Account Number and Confirm Account Number must match");
+            }
             String last4 = raw.length() > 4 ? raw.substring(raw.length() - 4) : raw;
             p.setAccountNumberMasked("****" + last4);
-            p.setAccountNumberEncrypted(Base64.getEncoder().encodeToString(raw.getBytes(StandardCharsets.UTF_8)));
+            p.setAccountNumberEncrypted(BankEncryptionUtil.encrypt(raw, bankEncryptionSecret));
         }
         if (r.getIfscOrRoutingCode() != null) p.setIfscOrRoutingCode(r.getIfscOrRoutingCode().trim().toUpperCase(Locale.ROOT));
+        if (r.getBranchName() != null) p.setBranchName(r.getBranchName().trim());
         if (r.getPanNumber() != null) p.setPanNumber(r.getPanNumber().trim().toUpperCase(Locale.ROOT));
         if (r.getPfUanNumber() != null) p.setPfUanNumber(r.getPfUanNumber().trim());
         if (r.getTaxRegime() != null) p.setTaxRegime(r.getTaxRegime().trim());
@@ -1189,13 +1348,85 @@ public class OnboardingOpsService {
                 .notes(a.getNotes()).build();
     }
 
+    private void recordBankHistory(PayrollOnboardingDetails p, String action, String status, User actor, String remarks) {
+        bankVerificationHistoryRepository.save(BankVerificationHistory.builder()
+                .company(p.getCompany())
+                .onboarding(p.getOnboarding())
+                .payrollDetails(p)
+                .action(action)
+                .status(status)
+                .bankName(p.getBankName())
+                .accountHolderName(p.getAccountHolderName())
+                .accountNumberMasked(p.getAccountNumberMasked())
+                .ifscOrRoutingCode(p.getIfscOrRoutingCode())
+                .branchName(p.getBranchName())
+                .actorUser(actor)
+                .remarks(remarks)
+                .build());
+    }
+
+    private void notifyEmployeeBankEvent(OnboardingRecord rec, String title, String message) {
+        User recipient = rec.getEmployeeUser() != null ? rec.getEmployeeUser() : rec.getCandidateUser();
+        if (recipient == null) return;
+        notificationRepository.save(OnboardingNotification.builder()
+                .company(rec.getCompany())
+                .onboarding(rec)
+                .recipientUser(recipient)
+                .title(title)
+                .message(message)
+                .notificationType("BANK_VERIFICATION")
+                .read(false)
+                .build());
+    }
+
+    private BankChangeRequestDto toBankChangeDto(BankChangeRequest r) {
+        return BankChangeRequestDto.builder()
+                .id(r.getId())
+                .onboardingId(r.getOnboarding().getId())
+                .requestedByName(r.getRequestedBy() != null ? r.getRequestedBy().getFullName() : null)
+                .reason(r.getReason())
+                .status(r.getStatus())
+                .reviewedByName(r.getReviewedBy() != null ? r.getReviewedBy().getFullName() : null)
+                .reviewedAt(r.getReviewedAt())
+                .reviewRemarks(r.getReviewRemarks())
+                .createdAt(r.getCreatedAt())
+                .build();
+    }
+
+    private BankVerificationHistoryDto toBankHistoryDto(BankVerificationHistory h) {
+        return BankVerificationHistoryDto.builder()
+                .id(h.getId())
+                .onboardingId(h.getOnboarding().getId())
+                .action(h.getAction())
+                .status(h.getStatus())
+                .bankName(h.getBankName())
+                .accountHolderName(h.getAccountHolderName())
+                .accountNumberMasked(h.getAccountNumberMasked())
+                .ifscOrRoutingCode(h.getIfscOrRoutingCode())
+                .branchName(h.getBranchName())
+                .actorName(h.getActorUser() != null ? h.getActorUser().getFullName() : null)
+                .remarks(h.getRemarks())
+                .createdAt(h.getCreatedAt())
+                .build();
+    }
+
     private PayrollOnboardingDto toPayrollDto(PayrollOnboardingDetails p) {
+        boolean hasApprovedChange = bankChangeRequestRepository
+                .findTopByOnboardingIdAndStatusOrderByCreatedAtDesc(p.getOnboarding().getId(), "APPROVED")
+                .isPresent();
+        boolean isVerified = p.getStatus() == PayrollSetupStatus.VERIFIED || p.getStatus() == PayrollSetupStatus.APPROVED;
+        boolean isPendingReview = p.getStatus() == PayrollSetupStatus.SUBMITTED || p.getStatus() == PayrollSetupStatus.AWAITING_REVERIFICATION;
+        boolean lockedForEmployee = isPendingReview || (isVerified && !hasApprovedChange);
+        boolean canEmployeeEdit = !lockedForEmployee;
         return PayrollOnboardingDto.builder()
                 .id(p.getId()).onboardingId(p.getOnboarding().getId())
                 .candidateName(p.getOnboarding().getCandidateUser().getFullName())
                 .offeredCtc(p.getOfferedCtc()).bankName(p.getBankName())
                 .accountHolderName(p.getAccountHolderName()).accountNumberMasked(p.getAccountNumberMasked())
-                .ifscOrRoutingCode(p.getIfscOrRoutingCode()).panNumber(p.getPanNumber())
+                .ifscOrRoutingCode(p.getIfscOrRoutingCode()).branchName(p.getBranchName())
+                .changeRequestStatus(p.getChangeRequestStatus())
+                .lockedForEmployee(lockedForEmployee).canEmployeeEdit(canEmployeeEdit)
+                .panNumber(p.getPanNumber())
                 .pfUanNumber(p.getPfUanNumber()).taxRegime(p.getTaxRegime())
                 .taxDeclarations(p.getTaxDeclarations()).salaryStructureConfirmed(p.isSalaryStructureConfirmed())
                 .status(p.getStatus()).rejectionReason(p.getRejectionReason())

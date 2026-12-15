@@ -9,7 +9,8 @@ import type {
   WfProject,
   WfWorkReport,
 } from '../../types/workforce';
-import { formatStatusLabel, getStatusBadgeClass, triggerBlobDownload } from '../onboarding/onboardingUtils';
+import { formatDurationHM, formatDurationLong, formatStatusLabel, getStatusBadgeClass } from '../onboarding/onboardingUtils';
+import { PayslipModal } from './PayslipModal';
 
 interface Props {
   onNotify: (type: 'success' | 'error', text: string) => void;
@@ -20,7 +21,8 @@ interface EntryDraft {
   taskId: string;
   activityType: ActivityType;
   description: string;
-  durationMinutes: string;
+  hours: string;
+  minutes: string;
   remarks: string;
 }
 
@@ -31,10 +33,11 @@ export const WorkforceSelfServicePanel: React.FC<Props> = ({ onNotify }) => {
   const [reports, setReports] = useState<WfWorkReport[]>([]);
   const [attendance, setAttendance] = useState<WfAttendanceRecord[]>([]);
   const [payroll, setPayroll] = useState<WfPayrollRecord[]>([]);
+  const [payslipRecord, setPayslipRecord] = useState<WfPayrollRecord | null>(null);
 
   const [workDate, setWorkDate] = useState(new Date().toISOString().slice(0, 10));
   const [entries, setEntries] = useState<EntryDraft[]>([
-    { projectId: '', taskId: '', activityType: 'PROJECT', description: '', durationMinutes: '240', remarks: '' },
+    { projectId: '', taskId: '', activityType: 'PROJECT', description: '', hours: '4', minutes: '0', remarks: '' },
   ]);
 
   const load = useCallback(async () => {
@@ -60,23 +63,50 @@ export const WorkforceSelfServicePanel: React.FC<Props> = ({ onNotify }) => {
   }, [load]);
 
   const handleSaveReport = async (submit: boolean) => {
-    const valid = entries.filter((e) => e.description.trim() && Number(e.durationMinutes) > 0);
-    if (valid.length === 0) {
-      onNotify('error', 'Add at least one work entry with description and duration');
+    for (let i = 0; i < entries.length; i += 1) {
+      const e = entries[i];
+      const h = Number(e.hours || 0);
+      const m = Number(e.minutes || 0);
+      if (!Number.isInteger(h) || h < 0) {
+        onNotify('error', `Entry #${i + 1}: Hours must be a non-negative integer`);
+        return;
+      }
+      if (!Number.isInteger(m) || m < 0 || m > 59) {
+        onNotify('error', `Entry #${i + 1}: Minutes must be between 0 and 59`);
+        return;
+      }
+      if (!e.description.trim()) {
+        onNotify('error', `Entry #${i + 1}: Work description is required`);
+        return;
+      }
+      if (h * 60 + m <= 0) {
+        onNotify('error', `Entry #${i + 1}: Time spent must be greater than 0`);
+        return;
+      }
+    }
+    const totalDayMins = entries.reduce((acc, e) => acc + Number(e.hours || 0) * 60 + Number(e.minutes || 0), 0);
+    if (totalDayMins > 24 * 60) {
+      onNotify('error', 'Total daily working time cannot exceed 24 hours');
       return;
     }
     try {
       await workforceApi.saveMyReport({
         workDate,
         submit,
-        entries: valid.map((e) => ({
-          projectId: e.projectId || undefined,
-          taskId: e.taskId || undefined,
-          activityType: e.projectId ? 'PROJECT' : e.activityType,
-          description: e.description.trim(),
-          durationMinutes: Number(e.durationMinutes),
-          remarks: e.remarks || undefined,
-        })),
+        entries: entries.map((e) => {
+          const h = Number(e.hours || 0);
+          const m = Number(e.minutes || 0);
+          return {
+            projectId: e.projectId || undefined,
+            taskId: e.taskId || undefined,
+            activityType: e.projectId ? 'PROJECT' : e.activityType,
+            description: e.description.trim(),
+            hours: h,
+            minutes: m,
+            durationMinutes: h * 60 + m,
+            remarks: e.remarks || undefined,
+          };
+        }),
       });
       onNotify('success', submit ? 'Daily work report submitted for manager review' : 'Draft saved');
       await load();
@@ -84,6 +114,21 @@ export const WorkforceSelfServicePanel: React.FC<Props> = ({ onNotify }) => {
       const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
       onNotify('error', msg || 'Failed to save work report');
     }
+  };
+
+  const loadReportIntoForm = (rep: WfWorkReport) => {
+    setWorkDate(rep.workDate);
+    setEntries(
+      rep.entries.map((e) => ({
+        projectId: e.projectId || '',
+        taskId: e.taskId || '',
+        activityType: e.activityType,
+        description: e.description,
+        hours: String(Math.floor(e.durationMinutes / 60)),
+        minutes: String(e.durationMinutes % 60),
+        remarks: '',
+      }))
+    );
   };
 
   return (
@@ -118,7 +163,7 @@ export const WorkforceSelfServicePanel: React.FC<Props> = ({ onNotify }) => {
           <div className="bg-white rounded-xl border border-slate-200 p-5">
             <div className="text-xs text-slate-500 flex items-center justify-between">Today&apos;s Report <Clock className="h-4 w-4 text-indigo-600" /></div>
             <div className="text-lg font-semibold text-slate-900 mt-2">{formatStatusLabel(dash.todayReportStatus)}</div>
-            <div className="text-xs text-slate-500 mt-1">{(dash.todaySubmittedMinutes / 60).toFixed(2)}h logged</div>
+            <div className="text-xs text-slate-500 mt-1">{formatDurationHM(dash.todaySubmittedMinutes)} logged</div>
           </div>
           <div className="bg-white rounded-xl border border-slate-200 p-5">
             <div className="text-xs text-slate-500 flex items-center justify-between">Monthly Attendance <Calendar className="h-4 w-4 text-indigo-600" /></div>
@@ -163,54 +208,193 @@ export const WorkforceSelfServicePanel: React.FC<Props> = ({ onNotify }) => {
         <div className="space-y-5">
           <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="font-semibold text-sm text-slate-900">Submit Daily Work Report</div>
-              <input type="date" value={workDate} onChange={(e) => setWorkDate(e.target.value)} className="rounded-lg border border-slate-200 px-3 py-1.5" />
-            </div>
-            {entries.map((entry, idx) => (
-              <div key={idx} className="grid grid-cols-1 md:grid-cols-12 gap-2 p-3 rounded-lg bg-slate-50 border border-slate-200">
-                <select value={entry.projectId} onChange={(e) => { const n = [...entries]; n[idx].projectId = e.target.value; setEntries(n); }} className="md:col-span-3 rounded-lg border border-slate-200 px-2.5 py-1.5 bg-white">
-                  <option value="">Internal Activity</option>
-                  {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                </select>
-                {!entry.projectId ? (
-                  <select value={entry.activityType} onChange={(e) => { const n = [...entries]; n[idx].activityType = e.target.value as ActivityType; setEntries(n); }} className="md:col-span-2 rounded-lg border border-slate-200 px-2.5 py-1.5 bg-white">
-                    <option value="TEAM_MEETING">Team Meeting</option>
-                    <option value="TRAINING">Training</option>
-                    <option value="DOCUMENTATION">Documentation</option>
-                    <option value="ADMIN">Admin Work</option>
-                    <option value="OTHER_INTERNAL">Other</option>
-                  </select>
-                ) : (
-                  <div className="md:col-span-2 flex items-center text-slate-500 px-2">Project Work</div>
-                )}
-                <input value={entry.description} onChange={(e) => { const n = [...entries]; n[idx].description = e.target.value; setEntries(n); }} placeholder="What did you work on? *" className="md:col-span-4 rounded-lg border border-slate-200 px-2.5 py-1.5" />
-                <input type="number" min={1} value={entry.durationMinutes} onChange={(e) => { const n = [...entries]; n[idx].durationMinutes = e.target.value; setEntries(n); }} placeholder="Minutes" className="md:col-span-2 rounded-lg border border-slate-200 px-2.5 py-1.5" />
-                <button type="button" onClick={() => setEntries(entries.filter((_, i) => i !== idx))} className="md:col-span-1 flex items-center justify-center text-rose-500 hover:text-rose-700">
-                  <Trash2 className="h-4 w-4" />
-                </button>
+              <div>
+                <div className="font-semibold text-sm text-slate-900">Daily Work Report</div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Enter the actual time spent working on each assigned task. For example, if you worked for 4 hours and 30 minutes, enter 4 hours and 30 minutes. Submit your completed work for manager approval.
+                </p>
               </div>
-            ))}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <button type="button" onClick={() => setEntries([...entries, { projectId: '', taskId: '', activityType: 'PROJECT', description: '', durationMinutes: '120', remarks: '' }])} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-medium">
-                <Plus className="h-3.5 w-3.5" /> Add Entry
-              </button>
+              <div className="flex items-center gap-2">
+                <label className="text-slate-600 font-medium">Work Date:</label>
+                <input type="date" value={workDate} onChange={(e) => setWorkDate(e.target.value)} className="rounded-lg border border-slate-200 px-3 py-1.5" />
+              </div>
+            </div>
+
+            {entries.map((entry, idx) => {
+              const selectedProj = projects.find((p) => p.id === entry.projectId);
+              const entryTotalMins = (Number(entry.hours) || 0) * 60 + (Number(entry.minutes) || 0);
+              return (
+                <div key={idx} className="grid grid-cols-1 md:grid-cols-12 gap-2.5 p-3.5 rounded-xl bg-slate-50 border border-slate-200 items-end">
+                  <div className="md:col-span-3 space-y-1">
+                    <label className="block text-[11px] font-medium text-slate-600">Assigned Project</label>
+                    <select
+                      value={entry.projectId}
+                      onChange={(e) => {
+                        const n = [...entries];
+                        n[idx].projectId = e.target.value;
+                        n[idx].taskId = '';
+                        setEntries(n);
+                      }}
+                      className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 bg-white"
+                    >
+                      <option value="">Internal / General Work</option>
+                      {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    </select>
+                  </div>
+
+                  <div className="md:col-span-2 space-y-1">
+                    <label className="block text-[11px] font-medium text-slate-600">Work Category / Task</label>
+                    {entry.projectId && selectedProj && selectedProj.tasks.length > 0 ? (
+                      <select
+                        value={entry.taskId}
+                        onChange={(e) => {
+                          const n = [...entries];
+                          n[idx].taskId = e.target.value;
+                          setEntries(n);
+                        }}
+                        className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 bg-white"
+                      >
+                        <option value="">General Project Task</option>
+                        {selectedProj.tasks.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
+                      </select>
+                    ) : !entry.projectId ? (
+                      <select
+                        value={entry.activityType}
+                        onChange={(e) => {
+                          const n = [...entries];
+                          n[idx].activityType = e.target.value as ActivityType;
+                          setEntries(n);
+                        }}
+                        className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 bg-white"
+                      >
+                        <option value="TEAM_MEETING">Team Meeting</option>
+                        <option value="TRAINING">Training</option>
+                        <option value="DOCUMENTATION">Documentation</option>
+                        <option value="ADMIN">Admin Work</option>
+                        <option value="OTHER_INTERNAL">Other</option>
+                      </select>
+                    ) : (
+                      <div className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-slate-500">Project Work</div>
+                    )}
+                  </div>
+
+                  <div className="md:col-span-4 space-y-1">
+                    <label className="block text-[11px] font-medium text-slate-600">Work Description *</label>
+                    <input
+                      value={entry.description}
+                      onChange={(e) => {
+                        const n = [...entries];
+                        n[idx].description = e.target.value;
+                        setEntries(n);
+                      }}
+                      placeholder="Describe work completed..."
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
+                    />
+                  </div>
+
+                  <div className="md:col-span-2 grid grid-cols-2 gap-1.5">
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-slate-600">Hours</label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={24}
+                        step={1}
+                        value={entry.hours}
+                        onChange={(e) => {
+                          const n = [...entries];
+                          n[idx].hours = e.target.value;
+                          setEntries(n);
+                        }}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-medium text-slate-600">Minutes (0-59)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={59}
+                        step={1}
+                        value={entry.minutes}
+                        onChange={(e) => {
+                          const n = [...entries];
+                          n[idx].minutes = e.target.value;
+                          setEntries(n);
+                        }}
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="md:col-span-1 flex items-center justify-between md:justify-end gap-2 pb-1">
+                    <span className="text-[11px] font-semibold text-indigo-700">{formatDurationHM(entryTotalMins)}</span>
+                    {entries.length > 1 && (
+                      <button type="button" onClick={() => setEntries(entries.filter((_, i) => i !== idx))} className="text-rose-500 hover:text-rose-700">
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setEntries([...entries, { projectId: '', taskId: '', activityType: 'PROJECT', description: '', hours: '2', minutes: '0', remarks: '' }])}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-medium hover:bg-slate-50"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add Another Entry
+                </button>
+                <span className="text-xs font-medium text-slate-600">
+                  Daily Total:{' '}
+                  <strong className="text-indigo-700">
+                    {formatDurationLong(entries.reduce((acc, e) => acc + (Number(e.hours) || 0) * 60 + (Number(e.minutes) || 0), 0))}
+                  </strong>
+                </span>
+              </div>
               <div className="flex gap-2">
-                <button type="button" onClick={() => void handleSaveReport(false)} className="px-4 py-1.5 rounded-lg border border-slate-300 bg-white font-medium">Save Draft</button>
-                <button type="button" onClick={() => void handleSaveReport(true)} className="px-4 py-1.5 rounded-lg bg-indigo-600 text-white font-medium hover:bg-indigo-700">Submit Report</button>
+                <button type="button" onClick={() => void handleSaveReport(false)} className="px-4 py-1.5 rounded-lg border border-slate-300 bg-white font-medium hover:bg-slate-50">
+                  Save Draft
+                </button>
+                <button type="button" onClick={() => void handleSaveReport(true)} className="px-4 py-1.5 rounded-lg bg-indigo-600 text-white font-medium hover:bg-indigo-700">
+                  Submit Report
+                </button>
               </div>
             </div>
           </div>
 
           <div className="bg-white rounded-xl border border-slate-200 divide-y divide-slate-100">
-            {reports.map((r) => (
-              <div key={r.id} className="p-4 flex items-center justify-between text-xs">
-                <div>
-                  <div className="font-semibold text-slate-900">{r.workDate} · {(r.totalMinutes / 60).toFixed(2)}h total · {(r.approvedMinutes / 60).toFixed(2)}h approved</div>
-                  {r.managerFeedback && <div className="text-slate-500 italic">Feedback: {r.managerFeedback}</div>}
+            {reports.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-400">No work reports submitted yet.</div>
+            ) : (
+              reports.map((r) => (
+                <div key={r.id} className="p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div>
+                    <div className="font-semibold text-slate-900">
+                      {r.workDate} · Total: {formatDurationHM(r.totalMinutes)} · Approved: {formatDurationHM(r.approvedMinutes)}
+                    </div>
+                    {r.managerFeedback && <div className="text-rose-600 italic mt-0.5">Feedback: {r.managerFeedback}</div>}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium ${getStatusBadgeClass(r.status)}`}>
+                      {formatStatusLabel(r.status)}
+                    </span>
+                    {(r.status === 'DRAFT' || r.status === 'REJECTED' || r.status === 'CORRECTION_REQUESTED') && (
+                      <button
+                        type="button"
+                        onClick={() => loadReportIntoForm(r)}
+                        className="px-2.5 py-1 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 font-medium"
+                      >
+                        Edit
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium ${getStatusBadgeClass(r.status)}`}>{formatStatusLabel(r.status)}</span>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
       )}
@@ -234,7 +418,7 @@ export const WorkforceSelfServicePanel: React.FC<Props> = ({ onNotify }) => {
                   <tr key={a.id}>
                     <td className="px-4 py-2.5 font-mono">{a.attendanceDate}</td>
                     <td className="px-4 py-2.5"><span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${getStatusBadgeClass(a.status)}`}>{formatStatusLabel(a.status)}</span></td>
-                    <td className="px-4 py-2.5">{(a.approvedMinutes / 60).toFixed(2)}h</td>
+                    <td className="px-4 py-2.5">{formatDurationHM(a.approvedMinutes)}</td>
                     <td className="px-4 py-2.5">{a.payableDayFraction}</td>
                   </tr>
                 ))
@@ -269,8 +453,8 @@ export const WorkforceSelfServicePanel: React.FC<Props> = ({ onNotify }) => {
                     <td className="px-4 py-2.5 font-semibold text-slate-900">₹{r.netSalary.toLocaleString()}</td>
                     <td className="px-4 py-2.5"><span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${getStatusBadgeClass(r.status)}`}>{formatStatusLabel(r.status)}</span></td>
                     <td className="px-4 py-2.5 text-right">
-                      <button type="button" onClick={() => void workforceApi.downloadPayslip(r.id).then((b) => triggerBlobDownload(b, `payslip_${r.periodName}.txt`))} className="inline-flex items-center gap-1 text-indigo-600 hover:underline font-medium">
-                        <Download className="h-3.5 w-3.5" /> Download
+                      <button type="button" onClick={() => setPayslipRecord(r)} className="inline-flex items-center gap-1 text-indigo-600 hover:underline font-medium">
+                        <Download className="h-3.5 w-3.5" /> View / Download
                       </button>
                     </td>
                   </tr>
@@ -280,6 +464,7 @@ export const WorkforceSelfServicePanel: React.FC<Props> = ({ onNotify }) => {
           </table>
         </div>
       )}
+      {payslipRecord && <PayslipModal record={payslipRecord} onClose={() => setPayslipRecord(null)} />}
     </div>
   );
 };

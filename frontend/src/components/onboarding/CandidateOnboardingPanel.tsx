@@ -11,9 +11,15 @@ import {
   Calendar,
   ExternalLink,
   GraduationCap,
+  Lock,
+  Landmark,
+  History,
+  Send,
 } from 'lucide-react';
 import { platformApi } from '../../api/platformApi';
 import type {
+  BankChangeRequest,
+  BankVerificationHistoryItem,
   OnboardingFormFieldResponse,
   OnboardingStageConfig,
   SelfServiceOnboarding,
@@ -33,6 +39,24 @@ export const CandidateOnboardingPanel: React.FC<Props> = ({ onNotify }) => {
   const [loading, setLoading] = useState(true);
   const [savingForm, setSavingForm] = useState(false);
 
+  // Bank Details & Verification state
+  const [bankForm, setBankForm] = useState({
+    bankName: '',
+    accountHolderName: '',
+    accountNumber: '',
+    confirmAccountNumber: '',
+    ifscOrRoutingCode: '',
+    branchName: '',
+    panNumber: '',
+    pfUanNumber: '',
+    taxRegime: 'NEW',
+  });
+  const [savingBank, setSavingBank] = useState(false);
+  const [showChangeRequestModal, setShowChangeRequestModal] = useState(false);
+  const [changeReason, setChangeReason] = useState('');
+  const [bankChangeRequests, setBankChangeRequests] = useState<BankChangeRequest[]>([]);
+  const [bankHistory, setBankHistory] = useState<BankVerificationHistoryItem[]>([]);
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
@@ -43,13 +67,33 @@ export const CandidateOnboardingPanel: React.FC<Props> = ({ onNotify }) => {
       setItems(res);
       setStages(stageList);
       if (res[0]) {
-        const responses = await platformApi.getOnboardingFormResponses(res[0].record.id).catch(() => []);
+        const [responses, bHist] = await Promise.all([
+          platformApi.getOnboardingFormResponses(res[0].record.id).catch(() => []),
+          platformApi.getMyBankHistory(res[0].record.id).catch(() => ({ changeRequests: [], verificationHistory: [] })),
+        ]);
         setFormResponses(responses);
+        setBankChangeRequests(bHist.changeRequests || []);
+        setBankHistory(bHist.verificationHistory || []);
         const valMap: Record<string, string> = {};
         responses.forEach((r) => {
           valMap[r.fieldKey] = r.value || '';
         });
         setFormValues(valMap);
+
+        const pay = res[0].payroll;
+        if (pay) {
+          setBankForm({
+            bankName: pay.bankName || '',
+            accountHolderName: pay.accountHolderName || res[0].record.candidateName || '',
+            accountNumber: '',
+            confirmAccountNumber: '',
+            ifscOrRoutingCode: pay.ifscOrRoutingCode || '',
+            branchName: pay.branchName || '',
+            panNumber: pay.panNumber || '',
+            pfUanNumber: pay.pfUanNumber || '',
+            taxRegime: pay.taxRegime || 'NEW',
+          });
+        }
 
         if (!activeStageId && stageList.length > 0) {
           const firstIncomplete = stageList.find((st) =>
@@ -101,14 +145,24 @@ export const CandidateOnboardingPanel: React.FC<Props> = ({ onNotify }) => {
           (f) => f.stageId === activeStage.id || f.stageCode === activeStage.code || (!f.stageId && !f.stageCode && activeStage.sortOrder === 1)
         )
       : formResponses;
+    const seenKeys = new Set<string>();
     const grouped = new Map<string, OnboardingFormFieldResponse[]>();
     filtered.forEach((f) => {
+      const k = f.fieldKey.trim().toLowerCase();
+      if (seenKeys.has(k)) return;
+      seenKeys.add(k);
       const list = grouped.get(f.sectionName) || [];
       list.push(f);
       grouped.set(f.sectionName, list);
     });
     return Array.from(grouped.entries());
   }, [formResponses, activeStage]);
+
+  const formCompletion = useMemo(() => {
+    if (formResponses.length === 0) return { filled: 0, total: 0, pct: 0 };
+    const filled = formResponses.filter((f) => (formValues[f.fieldKey] || '').trim().length > 0).length;
+    return { filled, total: formResponses.length, pct: Math.round((filled / formResponses.length) * 100) };
+  }, [formResponses, formValues]);
 
   if (loading) {
     return (
@@ -150,18 +204,82 @@ export const CandidateOnboardingPanel: React.FC<Props> = ({ onNotify }) => {
     }
   };
 
-  const handleSaveForms = async (e: React.FormEvent) => {
+  const handleSaveForms = async (e: React.FormEvent, isDraft = false) => {
     e.preventDefault();
+    if (!isDraft) {
+      const missing = stageFormSections.flatMap(([, fields]) => fields).filter(
+        (f) => f.mandatory && !(formValues[f.fieldKey] || '').trim()
+      );
+      if (missing.length > 0) {
+        onNotify('error', `Please fill required field: ${missing[0].fieldLabel}`);
+        return;
+      }
+    }
     setSavingForm(true);
     try {
       const payload = Object.entries(formValues).map(([fieldKey, value]) => ({ fieldKey, value }));
       await platformApi.saveOnboardingFormResponses(rec.id, payload);
-      onNotify('success', 'Information saved successfully');
+      onNotify('success', isDraft ? 'Draft saved successfully' : 'Information submitted successfully');
       await load();
     } catch {
       onNotify('error', 'Failed to save form responses');
     } finally {
       setSavingForm(false);
+    }
+  };
+
+  const handleSaveBankDetails = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bankForm.bankName.trim() || !bankForm.accountHolderName.trim() || !bankForm.ifscOrRoutingCode.trim()) {
+      onNotify('error', 'Bank Name, Account Holder Name, and IFSC Code are required');
+      return;
+    }
+    if (!bankForm.accountNumber.trim()) {
+      onNotify('error', 'Please enter your Account Number');
+      return;
+    }
+    if (bankForm.accountNumber.trim() !== bankForm.confirmAccountNumber.trim()) {
+      onNotify('error', 'Account Number and Confirm Account Number do not match');
+      return;
+    }
+    setSavingBank(true);
+    try {
+      await platformApi.updateMyPayroll(rec.id, {
+        bankName: bankForm.bankName.trim(),
+        accountHolderName: bankForm.accountHolderName.trim(),
+        accountNumber: bankForm.accountNumber.trim(),
+        confirmAccountNumber: bankForm.confirmAccountNumber.trim(),
+        ifscOrRoutingCode: bankForm.ifscOrRoutingCode.trim().toUpperCase(),
+        branchName: bankForm.branchName.trim(),
+        panNumber: bankForm.panNumber.trim().toUpperCase(),
+        pfUanNumber: bankForm.pfUanNumber.trim(),
+        taxRegime: bankForm.taxRegime,
+      });
+      onNotify('success', 'Bank details submitted for HR verification');
+      await load();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      onNotify('error', msg || 'Failed to submit bank details');
+    } finally {
+      setSavingBank(false);
+    }
+  };
+
+  const handleSubmitBankChangeRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!changeReason.trim()) {
+      onNotify('error', 'Please enter a reason for modifying your bank details');
+      return;
+    }
+    try {
+      await platformApi.requestBankChange(rec.id, changeReason.trim());
+      setShowChangeRequestModal(false);
+      setChangeReason('');
+      onNotify('success', 'Bank change request sent to HR for approval');
+      await load();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      onNotify('error', msg || 'Failed to submit bank change request');
     }
   };
 
@@ -397,37 +515,74 @@ export const CandidateOnboardingPanel: React.FC<Props> = ({ onNotify }) => {
 
           {/* Configurable Employee Information Forms for this Stage */}
           {stageFormSections.length > 0 && (
-            <form onSubmit={(e) => void handleSaveForms(e)} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-5">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                <h4 className="text-sm font-bold text-slate-900">Information Forms</h4>
-                <button
-                  type="submit"
-                  disabled={savingForm}
-                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold disabled:opacity-50"
-                >
-                  <Save className="h-3.5 w-3.5" /> {savingForm ? 'Saving...' : 'Save Information'}
-                </button>
+            <form onSubmit={(e) => void handleSaveForms(e, false)} className="bg-white rounded-2xl border border-slate-200 p-6 space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                <div>
+                  <h4 className="text-base font-semibold text-slate-900">Employee Information Forms</h4>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Completion: <strong>{formCompletion.filled} / {formCompletion.total}</strong> fields ({formCompletion.pct}%)
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <div className="hidden sm:block w-28 h-2 bg-slate-100 rounded-full overflow-hidden">
+                    <div className="h-full bg-indigo-600 rounded-full transition-all" style={{ width: `${formCompletion.pct}%` }} />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={savingForm}
+                    onClick={(e) => void handleSaveForms(e, true)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold disabled:opacity-50"
+                  >
+                    <Save className="h-3.5 w-3.5" /> Save Draft
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingForm}
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-50"
+                  >
+                    <Send className="h-3.5 w-3.5" /> {savingForm ? 'Saving...' : 'Submit Information'}
+                  </button>
+                </div>
               </div>
 
               {stageFormSections.map(([sectionName, fields]) => (
-                <div key={sectionName} className="space-y-3">
-                  <div className="text-xs font-bold uppercase tracking-wider text-slate-500">{sectionName}</div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div key={sectionName} className="rounded-xl border border-slate-200 bg-slate-50/40 p-4 space-y-3">
+                  <div className="text-xs font-bold uppercase tracking-wider text-slate-700 border-b border-slate-200 pb-2">
+                    {sectionName}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                     {fields.map((f) => {
                       const val = formValues[f.fieldKey] || '';
+                      const isSameAddrChecked = formValues['same_as_current_address'] === 'true';
+                      const isPermAddrDisabled = f.fieldKey === 'permanent_address' && isSameAddrChecked;
                       return (
-                        <div key={f.fieldKey} className={f.fieldType === 'TEXTAREA' ? 'sm:col-span-2' : ''}>
+                        <div key={f.fieldKey} className={f.fieldType === 'TEXTAREA' || f.fieldType === 'CHECKBOX' ? 'sm:col-span-2' : ''}>
                           <label className="block font-semibold text-slate-700 mb-1">
-                            {f.fieldLabel} {f.mandatory && <span className="text-rose-500">*</span>}
+                            {f.fieldLabel}{' '}
+                            {f.mandatory ? (
+                              <span className="text-rose-500">*</span>
+                            ) : (
+                              <span className="text-slate-400 font-normal">(Optional)</span>
+                            )}
                           </label>
                           {f.fieldType === 'TEXTAREA' ? (
                             <textarea
                               rows={2}
-                              required={f.mandatory}
-                              value={val}
-                              placeholder={f.placeholder || ''}
-                              onChange={(e) => setFormValues((p) => ({ ...p, [f.fieldKey]: e.target.value }))}
-                              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                              required={f.mandatory && !isPermAddrDisabled}
+                              disabled={isPermAddrDisabled}
+                              value={isPermAddrDisabled ? formValues['current_address'] || '' : val}
+                              placeholder={f.placeholder || `Enter ${f.fieldLabel.toLowerCase()}`}
+                              onChange={(e) => {
+                                const nextVal = e.target.value;
+                                setFormValues((p) => {
+                                  const next = { ...p, [f.fieldKey]: nextVal };
+                                  if (f.fieldKey === 'current_address' && p['same_as_current_address'] === 'true') {
+                                    next['permanent_address'] = nextVal;
+                                  }
+                                  return next;
+                                });
+                              }}
+                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs disabled:bg-slate-100 disabled:text-slate-500"
                             />
                           ) : f.fieldType === 'DROPDOWN' ? (
                             <select
@@ -436,7 +591,7 @@ export const CandidateOnboardingPanel: React.FC<Props> = ({ onNotify }) => {
                               onChange={(e) => setFormValues((p) => ({ ...p, [f.fieldKey]: e.target.value }))}
                               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
                             >
-                              <option value="">-- Select --</option>
+                              <option value="">-- Select {f.fieldLabel} --</option>
                               {f.options.map((opt) => (
                                 <option key={opt} value={opt}>{opt}</option>
                               ))}
@@ -457,13 +612,22 @@ export const CandidateOnboardingPanel: React.FC<Props> = ({ onNotify }) => {
                               ))}
                             </div>
                           ) : f.fieldType === 'CHECKBOX' ? (
-                            <label className="inline-flex items-center gap-2 text-xs pt-1">
+                            <label className="inline-flex items-center gap-2 text-xs pt-1 cursor-pointer">
                               <input
                                 type="checkbox"
                                 checked={val === 'true'}
-                                onChange={(e) => setFormValues((p) => ({ ...p, [f.fieldKey]: String(e.target.checked) }))}
+                                onChange={(e) => {
+                                  const checked = e.target.checked;
+                                  setFormValues((p) => {
+                                    const next = { ...p, [f.fieldKey]: String(checked) };
+                                    if (f.fieldKey === 'same_as_current_address' && checked) {
+                                      next['permanent_address'] = p['current_address'] || '';
+                                    }
+                                    return next;
+                                  });
+                                }}
                               />
-                              <span>{f.placeholder || 'Yes / Confirmed'}</span>
+                              <span className="text-slate-700">{f.placeholder || f.fieldLabel}</span>
                             </label>
                           ) : (
                             <input
@@ -480,9 +644,9 @@ export const CandidateOnboardingPanel: React.FC<Props> = ({ onNotify }) => {
                               }
                               required={f.mandatory}
                               value={val}
-                              placeholder={f.placeholder || ''}
+                              placeholder={f.placeholder || `Enter ${f.fieldLabel.toLowerCase()}`}
                               onChange={(e) => setFormValues((p) => ({ ...p, [f.fieldKey]: e.target.value }))}
-                              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
                             />
                           )}
                         </div>
@@ -492,6 +656,224 @@ export const CandidateOnboardingPanel: React.FC<Props> = ({ onNotify }) => {
                 </div>
               ))}
             </form>
+          )}
+
+          {/* Section F: Secure Bank Details & Verification */}
+          {(!activeStage || activeStage.sortOrder <= 2) && (
+            <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                <div>
+                  <h4 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+                    <Landmark className="h-4 w-4 text-indigo-600" /> Section F: Bank Details &amp; Verification
+                  </h4>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Used for salary disbursement. Once verified by HR, bank details are locked and encrypted.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  {current.payroll?.status && (
+                    <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ${getStatusBadgeClass(current.payroll.status)}`}>
+                      {current.payroll.status === 'SUBMITTED'
+                        ? 'Pending Verification'
+                        : current.payroll.status === 'AWAITING_REVERIFICATION'
+                          ? 'Awaiting Re-verification'
+                          : current.payroll.status === 'CORRECTION_REQUIRED'
+                            ? 'Correction Required'
+                            : current.payroll.status.replace(/_/g, ' ')}
+                    </span>
+                  )}
+                  {current.payroll?.changeRequestStatus === 'CHANGE_REQUESTED' && (
+                    <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">
+                      Change Requested
+                    </span>
+                  )}
+                  {(current.payroll?.status === 'VERIFIED' || current.payroll?.status === 'APPROVED') &&
+                    current.payroll?.lockedForEmployee && (
+                      <button
+                        type="button"
+                        onClick={() => setShowChangeRequestModal(true)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-300 bg-indigo-50 text-indigo-700 text-xs font-semibold hover:bg-indigo-100"
+                      >
+                        <Lock className="h-3.5 w-3.5" /> Request Bank Details Change
+                      </button>
+                    )}
+                </div>
+              </div>
+
+              {current.payroll?.rejectionReason && (
+                <div className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 text-xs text-rose-800">
+                  <strong>HR Feedback:</strong> {current.payroll.rejectionReason}
+                </div>
+              )}
+
+              {current.payroll?.lockedForEmployee && (
+                <div className="rounded-xl bg-slate-50 border border-slate-200 px-4 py-3 text-xs text-slate-700 flex items-center gap-2">
+                  <Lock className="h-4 w-4 text-slate-500 shrink-0" />
+                  <span>
+                    {current.payroll.status === 'SUBMITTED' || current.payroll.status === 'AWAITING_REVERIFICATION'
+                      ? 'Your bank details are currently under HR verification and cannot be edited.'
+                      : 'Your bank details are verified and locked. Click "Request Bank Details Change" if you need to update them.'}
+                  </span>
+                </div>
+              )}
+
+              <form onSubmit={(e) => void handleSaveBankDetails(e)} className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Bank Name *</label>
+                  <input
+                    required
+                    disabled={!!current.payroll?.lockedForEmployee}
+                    value={bankForm.bankName}
+                    onChange={(e) => setBankForm({ ...bankForm, bankName: e.target.value })}
+                    placeholder="e.g. HDFC Bank"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 disabled:bg-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Account Holder Name *</label>
+                  <input
+                    required
+                    disabled={!!current.payroll?.lockedForEmployee}
+                    value={bankForm.accountHolderName}
+                    onChange={(e) => setBankForm({ ...bankForm, accountHolderName: e.target.value })}
+                    placeholder="Full name as per bank passbook"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 disabled:bg-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">
+                    Account Number * {current.payroll?.accountNumberMasked && `(Current: ${current.payroll.accountNumberMasked})`}
+                  </label>
+                  <input
+                    type="password"
+                    required={!current.payroll?.lockedForEmployee}
+                    disabled={!!current.payroll?.lockedForEmployee}
+                    value={current.payroll?.lockedForEmployee ? (current.payroll.accountNumberMasked || '********') : bankForm.accountNumber}
+                    onChange={(e) => setBankForm({ ...bankForm, accountNumber: e.target.value })}
+                    placeholder="Enter bank account number"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 disabled:bg-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Confirm Account Number *</label>
+                  <input
+                    type="text"
+                    required={!current.payroll?.lockedForEmployee}
+                    disabled={!!current.payroll?.lockedForEmployee}
+                    value={current.payroll?.lockedForEmployee ? (current.payroll.accountNumberMasked || '********') : bankForm.confirmAccountNumber}
+                    onChange={(e) => setBankForm({ ...bankForm, confirmAccountNumber: e.target.value })}
+                    placeholder="Re-enter bank account number"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 disabled:bg-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">IFSC Code *</label>
+                  <input
+                    required
+                    disabled={!!current.payroll?.lockedForEmployee}
+                    value={bankForm.ifscOrRoutingCode}
+                    onChange={(e) => setBankForm({ ...bankForm, ifscOrRoutingCode: e.target.value.toUpperCase() })}
+                    placeholder="e.g. HDFC0001234"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 uppercase disabled:bg-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Branch Name</label>
+                  <input
+                    disabled={!!current.payroll?.lockedForEmployee}
+                    value={bankForm.branchName}
+                    onChange={(e) => setBankForm({ ...bankForm, branchName: e.target.value })}
+                    placeholder="e.g. Indiranagar Branch"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 disabled:bg-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">PAN Number</label>
+                  <input
+                    disabled={!!current.payroll?.lockedForEmployee}
+                    value={bankForm.panNumber}
+                    onChange={(e) => setBankForm({ ...bankForm, panNumber: e.target.value.toUpperCase() })}
+                    placeholder="e.g. ABCDE1234F"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 uppercase disabled:bg-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">PF / UAN Number (Optional)</label>
+                  <input
+                    disabled={!!current.payroll?.lockedForEmployee}
+                    value={bankForm.pfUanNumber}
+                    onChange={(e) => setBankForm({ ...bankForm, pfUanNumber: e.target.value })}
+                    placeholder="12-digit UAN if applicable"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 disabled:bg-slate-100"
+                  />
+                </div>
+                {!current.payroll?.lockedForEmployee && (
+                  <div className="sm:col-span-2 flex justify-end pt-2">
+                    <button
+                      type="submit"
+                      disabled={savingBank}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 text-white font-semibold hover:bg-indigo-700 disabled:opacity-50"
+                    >
+                      <Landmark className="h-3.5 w-3.5" /> {savingBank ? 'Submitting...' : 'Submit Bank Details for Verification'}
+                    </button>
+                  </div>
+                )}
+              </form>
+
+              {(bankChangeRequests.length > 0 || bankHistory.length > 0) && (
+                <div className="pt-4 border-t border-slate-100 space-y-3">
+                  <div className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                    <History className="h-3.5 w-3.5 text-slate-500" /> Bank Verification &amp; Change Request History
+                  </div>
+                  {bankChangeRequests.map((cr) => (
+                    <div key={cr.id} className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs flex items-center justify-between gap-2">
+                      <div>
+                        <span className="font-semibold text-slate-800">Change Request:</span> {cr.reason}
+                        {cr.reviewRemarks && <div className="text-slate-500 mt-0.5">HR Remarks: {cr.reviewRemarks}</div>}
+                      </div>
+                      <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${getStatusBadgeClass(cr.status)}`}>{cr.status}</span>
+                    </div>
+                  ))}
+                  {bankHistory.slice(0, 5).map((h) => (
+                    <div key={h.id} className="text-[11px] text-slate-500 flex items-center justify-between border-b border-slate-100 pb-1.5">
+                      <span>
+                        <strong className="text-slate-700">{h.action.replace(/_/g, ' ')}</strong>
+                        {h.accountNumberMasked ? ` · ${h.bankName || ''} (${h.accountNumberMasked})` : ''}
+                        {h.remarks ? ` — ${h.remarks}` : ''}
+                      </span>
+                      <span>{new Date(h.createdAt).toLocaleString()}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {showChangeRequestModal && (
+            <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+              <form onSubmit={(e) => void handleSubmitBankChangeRequest(e)} className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-5 space-y-4 shadow-xl">
+                <h3 className="text-base font-semibold text-slate-900">Request Bank Details Change</h3>
+                <p className="text-xs text-slate-500">
+                  Your current bank details are verified and locked. Explain why you need to update them; HR will review and unlock editing if approved.
+                </p>
+                <textarea
+                  required
+                  rows={3}
+                  value={changeReason}
+                  onChange={(e) => setChangeReason(e.target.value)}
+                  placeholder="Enter reason (e.g. Changed primary salary bank account to ICICI Bank)..."
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+                />
+                <div className="flex justify-end gap-2 text-xs">
+                  <button type="button" onClick={() => setShowChangeRequestModal(false)} className="px-3.5 py-1.5 rounded-lg border border-slate-300 text-slate-700">
+                    Cancel
+                  </button>
+                  <button type="submit" className="px-4 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold hover:bg-indigo-700">
+                    Submit Request
+                  </button>
+                </div>
+              </form>
+            </div>
           )}
 
           {/* Company Agreements & Policies */}

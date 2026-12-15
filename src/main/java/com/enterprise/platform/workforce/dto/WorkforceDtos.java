@@ -155,7 +155,9 @@ public final class WorkforceDtos {
         private UUID taskId;
         private ActivityType activityType;
         @NotBlank private String description;
-        @Min(1) private int durationMinutes;
+        @Min(0) private int durationMinutes;
+        @Min(0) private Integer hours;
+        @Min(0) private Integer minutes;
         private Integer progressPercent;
         private String deliverableNotes;
         private String attachmentUrl;
@@ -234,6 +236,20 @@ public final class WorkforceDtos {
         private UUID defaultInternalApproverId;
         private String defaultInternalApproverName;
         private String timezone;
+        private String belowThresholdPolicy;
+        private BigDecimal maxDailyReportHours;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class AttendanceCorrectionDto {
+        private UUID id;
+        private AttendanceStatus previousStatus;
+        private AttendanceStatus newStatus;
+        private int previousMinutes;
+        private int newMinutes;
+        private String reason;
+        private String correctedByName;
+        private Instant correctedAt;
     }
 
     @Data @NoArgsConstructor @AllArgsConstructor
@@ -357,6 +373,13 @@ public final class WorkforceDtos {
         private BigDecimal monthlySalary;
         private BigDecimal dailyRate;
         private BigDecimal hourlyRate;
+        private BigDecimal annualCtc;
+        private BigDecimal allowances;
+        private UUID projectId;
+        private String milestonePaymentType;
+        private BigDecimal projectAmount;
+        private String completionCriteria;
+        private String notes;
         private BigDecimal defaultIncentives;
         private BigDecimal defaultBonus;
         private BigDecimal defaultDeductions;
@@ -377,6 +400,14 @@ public final class WorkforceDtos {
         private BigDecimal monthlySalary;
         private BigDecimal dailyRate;
         private BigDecimal hourlyRate;
+        private BigDecimal annualCtc;
+        private BigDecimal allowances;
+        private UUID projectId;
+        private String projectName;
+        private String milestonePaymentType;
+        private BigDecimal projectAmount;
+        private String completionCriteria;
+        private String notes;
         private BigDecimal defaultIncentives;
         private BigDecimal defaultBonus;
         private BigDecimal defaultDeductions;
@@ -450,6 +481,16 @@ public final class WorkforceDtos {
         private BigDecimal leaveDeductions;
         private BigDecimal adjustmentsTotal;
         private BigDecimal netSalary;
+        private BigDecimal annualCtc;
+        private BigDecimal monthlyCtc;
+        private BigDecimal grossSalary;
+        private BigDecimal allowances;
+        private LocalDate paymentDate;
+        private String paymentReference;
+        private String bankAccountMasked;
+        private boolean bankVerified;
+        private String companyName;
+        private String designation;
         private String formulaSnapshot;
         private Integer salaryStructureVersion;
         private String approvedByName;
@@ -470,5 +511,20 @@ public final class WorkforceDtos {
         private PayrollRecordDto latestPayroll;
         private BigDecimal estimatedCurrentEarnings;
         private CompensationModel compensationModel;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class EmployeeCompensationProfileDto {
+        private EmployeeOptionDto employee;
+        private LocalDate joiningDate;
+        private String employmentType;
+        private String bankAccountMasked;
+        private boolean bankVerified;
+        private List<String> assignedProjects;
+        private CompensationDto currentCompensation;
+        private List<CompensationDto> compensationHistory;
+        private AttendanceSummaryDto currentMonthAttendance;
+        private PayrollRecordDto latestPayroll;
+        private List<PayrollRecordDto> payrollHistory;
     }
 }
