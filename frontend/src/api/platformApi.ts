@@ -820,6 +820,11 @@ export const platformApi = {
   },
   listCandidateApplications: async () =>
     (await apiClient.get<ApiResponse<JobApplication[]>>('/api/v1/candidate/applications')).data.data,
+  downloadCandidateApplicationResume: async (applicationId: string, inline = false) =>
+    (await apiClient.get<Blob>(`/api/v1/candidate/applications/${applicationId}/resume`, {
+      params: inline ? { inline: true } : undefined,
+      responseType: 'blob',
+    })).data,
   listCandidateInterviews: async () =>
     (await apiClient.get<ApiResponse<Interview[]>>('/api/v1/candidate/interviews')).data.data,
   listCandidateOffers: async () =>

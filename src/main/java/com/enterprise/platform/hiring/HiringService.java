@@ -1336,6 +1336,20 @@ public class HiringService {
         UUID companyId = TenantContext.requireCompanyId();
         JobApplication app = applicationRepository.findByIdAndCompanyId(applicationId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Application not found"));
+        return resolveApplicationResumePayload(app);
+    }
+
+    @Transactional(readOnly = true)
+    public ResumeFilePayload getCandidateApplicationResumeFile(UUID applicationId, UserPrincipal principal) {
+        JobApplication app = applicationRepository.findById(applicationId)
+                .orElseThrow(() -> ApiException.notFound("Application not found"));
+        if (!app.getCandidate().getId().equals(principal.getId())) {
+            throw ApiException.forbidden("You can only access resumes for your own applications");
+        }
+        return resolveApplicationResumePayload(app);
+    }
+
+    private ResumeFilePayload resolveApplicationResumePayload(JobApplication app) {
 
         if (app.getResumeData() != null && app.getResumeData().length > 0) {
             String filename = app.getResumeSnapshotFilename() != null ? app.getResumeSnapshotFilename() : "resume.pdf";
@@ -1467,9 +1481,15 @@ public class HiringService {
 
         List<ApplicationFormField> formFields = deserializeFormFields(job.getApplicationFormSchema());
         Map<String, String> submittedResponses = request != null && request.getFormResponses() != null
-                ? request.getFormResponses()
-                : Map.of();
+                ? new LinkedHashMap<>(request.getFormResponses())
+                : new LinkedHashMap<>();
         for (ApplicationFormField field : formFields) {
+            if (field.getType() != null && field.getType().equalsIgnoreCase("file") && appResumeData != null) {
+                String val = submittedResponses.get(field.getKey());
+                if ((val == null || val.isBlank()) && appResumeFilename != null) {
+                    submittedResponses.put(field.getKey(), appResumeFilename);
+                }
+            }
             if (field.isRequired()) {
                 String val = submittedResponses.get(field.getKey());
                 if ((val == null || val.isBlank()) && !(field.getType() != null && field.getType().equalsIgnoreCase("file") && appResumeData != null)) {

@@ -131,6 +131,21 @@ public class CandidateController {
         return ResponseEntity.ok(ApiResponse.ok(hiringService.listCandidateApplications(principal)));
     }
 
+    @GetMapping("/applications/{applicationId}/resume")
+    @Operation(summary = "View or download the exact resume submitted for a candidate's job application")
+    public ResponseEntity<byte[]> downloadOwnApplicationResume(
+            @PathVariable UUID applicationId,
+            @RequestParam(defaultValue = "false") boolean inline,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        HiringService.ResumeFilePayload payload = hiringService.getCandidateApplicationResumeFile(applicationId, principal);
+        String disposition = inline ? "inline" : "attachment";
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition + "; filename=\"" + payload.filename().replace("\"", "") + "\"")
+                .contentType(MediaType.parseMediaType(payload.contentType()))
+                .body(payload.data());
+    }
+
     @GetMapping("/interviews")
     @Operation(summary = "View candidate's scheduled interviews")
     public ResponseEntity<ApiResponse<List<InterviewResponse>>> myInterviews(

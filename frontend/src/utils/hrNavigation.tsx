@@ -100,7 +100,7 @@ export function buildHrNavItems(
     }
   }
 
-  if (enabledModules.has('WORKFORCE') || hasPerm('workforce.self.access') || hasPerm('workforce.projects.view')) {
+  if (enabledModules.has('WORKFORCE')) {
     const wfChildren = [];
     if (hasPerm('workforce.self.access')) {
       wfChildren.push({ id: 'workforce.me', label: 'My Workforce', icon: <UserCheck className="h-3.5 w-3.5" /> });
@@ -128,7 +128,7 @@ export function buildHrNavItems(
     }
   }
 
-  if (enabledModules.has('ASSET_MANAGEMENT') || hasPerm('assets.view') || hasPerm('assets.manage')) {
+  if (enabledModules.has('ASSET_MANAGEMENT') && (hasPerm('assets.view') || hasPerm('assets.manage'))) {
     items.push({
       id: 'mod.assets',
       label: 'Asset Management',
@@ -140,7 +140,7 @@ export function buildHrNavItems(
     });
   }
 
-  if (hasPerm('manager.team.view') || hasPerm('manager.approvals.manage')) {
+  if (enabledModules.has('ONBOARDING') && (hasPerm('manager.team.view') || hasPerm('manager.approvals.manage'))) {
     items.push({
       id: 'mod.manager',
       label: 'Team & Approvals',

@@ -37,7 +37,7 @@ export const HrWorkspaceShell: React.FC<HrWorkspaceShellProps> = ({
     }
   });
 
-  useEffect(() => {
+  const refreshModules = useCallback(() => {
     void platformApi
       .listOwnCompanyModules()
       .then((mods) => {
@@ -50,6 +50,20 @@ export const HrWorkspaceShell: React.FC<HrWorkspaceShellProps> = ({
       })
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    refreshModules();
+    const onFocus = () => refreshModules();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refreshModules();
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [refreshModules]);
 
   const enabledModules = useMemo(() => {
     const map = new Map<string, CompanyModule>();

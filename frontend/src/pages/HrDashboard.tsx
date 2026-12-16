@@ -121,6 +121,11 @@ export const HrDashboard: React.FC = () => {
     try {
       const mods = await platformApi.listOwnCompanyModules();
       setCompanyModules(mods);
+      try {
+        sessionStorage.setItem('nexora_hr_modules', JSON.stringify(mods));
+      } catch {
+        // ignore
+      }
       const enabledSet = new Set(mods.filter((m) => m.enabled).map((m) => m.moduleCode));
 
       if (enabledSet.has('HIRING')) {
@@ -186,11 +191,53 @@ export const HrDashboard: React.FC = () => {
     }).catch(() => {});
   }, [hasPerm, searchParams, setActiveTab]);
 
-  // Build structured navigation: 1) Dashboard, 2) Modules -> Features
   const navItems: NavItem[] = useMemo(
     () => buildHrNavItems(enabledModules, hasPerm),
     [enabledModules, hasPerm]
   );
+
+  const refreshModules = useCallback(() => {
+    void platformApi
+      .listOwnCompanyModules()
+      .then((mods) => {
+        setCompanyModules(mods);
+        try {
+          sessionStorage.setItem('nexora_hr_modules', JSON.stringify(mods));
+        } catch {
+          // ignore
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const onFocus = () => refreshModules();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refreshModules();
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [refreshModules]);
+
+  const isTabModuleDisabled = useMemo(() => {
+    if (companyModules.length === 0 || activeTab === 'dashboard') return false;
+    if (activeTab.startsWith('hiring.')) return !enabledModules.has('HIRING');
+    if (activeTab === 'onboarding.conversion') {
+      return !enabledModules.has('ONBOARDING') && !enabledModules.has('HIRING');
+    }
+    if (activeTab.startsWith('onboarding.') || activeTab === 'manager.team') {
+      return !enabledModules.has('ONBOARDING');
+    }
+    if (activeTab.startsWith('workforce.')) return !enabledModules.has('WORKFORCE');
+    if (activeTab.startsWith('assets.')) return !enabledModules.has('ASSET_MANAGEMENT');
+    if (activeTab.startsWith('finance.')) return !enabledModules.has('FINANCE');
+    if (activeTab.startsWith('hardware.')) return !enabledModules.has('HARDWARE');
+    return false;
+  }, [activeTab, companyModules.length, enabledModules]);
 
   const accessibleModules = navItems.filter((item) => item.children && item.children.length > 0);
 
@@ -204,6 +251,22 @@ export const HrDashboard: React.FC = () => {
       toast={toast}
       onDismissToast={() => setToast(null)}
     >
+      {isTabModuleDisabled && (
+        <div className="bg-white p-6 rounded-xl border border-amber-200 bg-amber-50/40 space-y-3">
+          <h2 className="text-base font-semibold text-slate-900">Module Disabled</h2>
+          <p className="text-sm text-slate-600">
+            This module is currently disabled for your organization. Contact your administrator to enable access.
+          </p>
+          <button
+            type="button"
+            onClick={() => setActiveTab('dashboard')}
+            className="px-4 py-2 rounded-lg bg-brand-600 text-white text-xs font-semibold hover:bg-brand-700"
+          >
+            Back to Dashboard
+          </button>
+        </div>
+      )}
+
       {/* 1. Personalized Dashboard */}
       {activeTab === 'dashboard' && (
         <div className="space-y-6">
@@ -274,7 +337,7 @@ export const HrDashboard: React.FC = () => {
       )}
 
       {/* 2. Hiring & Recruitment -> Job Openings */}
-      {activeTab === 'hiring.jobs' && (
+      {!isTabModuleDisabled && activeTab === 'hiring.jobs' && (
         <JobOpeningsList
           jobs={jobs}
           loading={jobsLoading}
@@ -287,7 +350,7 @@ export const HrDashboard: React.FC = () => {
       )}
 
       {/* 2. Hiring & Recruitment -> Centralized Candidates */}
-      {activeTab === 'hiring.candidates' && (
+      {!isTabModuleDisabled && activeTab === 'hiring.candidates' && (
         <Suspense fallback={<PanelFallback />}>
           <CandidatesSubmodulePanel
             jobs={jobs}
@@ -299,7 +362,7 @@ export const HrDashboard: React.FC = () => {
       )}
 
       {/* 2. Hiring & Recruitment -> Application Tracking System (ATS) */}
-      {activeTab === 'hiring.applications' && (
+      {!isTabModuleDisabled && activeTab === 'hiring.applications' && (
         <Suspense fallback={<PanelFallback />}>
           <HiringAtsPanel
             jobs={jobs}
@@ -319,7 +382,7 @@ export const HrDashboard: React.FC = () => {
       )}
 
       {/* 2. Hiring & Recruitment -> Interviews */}
-      {activeTab === 'hiring.interviews' && (
+      {!isTabModuleDisabled && activeTab === 'hiring.interviews' && (
         <Suspense fallback={<PanelFallback />}>
           <InterviewsPanel
             interviews={interviews}
@@ -332,7 +395,7 @@ export const HrDashboard: React.FC = () => {
       )}
 
       {/* 2. Hiring & Recruitment -> Offer Letters */}
-      {activeTab === 'hiring.offers' && (
+      {!isTabModuleDisabled && activeTab === 'hiring.offers' && (
         <Suspense fallback={<PanelFallback />}>
           <OfferLettersPanel
             applications={applications}
@@ -348,7 +411,7 @@ export const HrDashboard: React.FC = () => {
       )}
 
       {/* Onboarding -> Employee Conversion */}
-      {(activeTab === 'onboarding.conversion' || activeTab === 'hiring.conversion') && (
+      {!isTabModuleDisabled && (activeTab === 'onboarding.conversion' || activeTab === 'hiring.conversion') && (
         <Suspense fallback={<PanelFallback />}>
           <EmployeeConversionPanel
             hasPerm={hasPerm}
@@ -359,7 +422,7 @@ export const HrDashboard: React.FC = () => {
       )}
 
       {/* 2. Hiring & Recruitment -> AI Candidate Matching */}
-      {activeTab === 'hiring.matching' && (
+      {!isTabModuleDisabled && activeTab === 'hiring.matching' && (
         <Suspense fallback={<PanelFallback />}>
           <AiCandidateMatchingPanel
             hasPerm={hasPerm}
@@ -371,14 +434,14 @@ export const HrDashboard: React.FC = () => {
       )}
 
       {/* 2. Employee Self-Service Onboarding */}
-      {activeTab === 'onboarding.my' && (
+      {!isTabModuleDisabled && activeTab === 'onboarding.my' && (
         <Suspense fallback={<PanelFallback />}>
           <CandidateOnboardingPanel onNotify={notify} />
         </Suspense>
       )}
 
       {/* 2. Employee Onboarding (10 submodules) */}
-      {activeTab.startsWith('onboarding.') && activeTab !== 'onboarding.my' && activeTab !== 'onboarding.conversion' && (
+      {!isTabModuleDisabled && activeTab.startsWith('onboarding.') && activeTab !== 'onboarding.my' && activeTab !== 'onboarding.conversion' && (
         <Suspense fallback={<PanelFallback />}>
           <OnboardingModuleWorkspace
             activeTab={activeTab}
@@ -392,46 +455,46 @@ export const HrDashboard: React.FC = () => {
       )}
 
       {/* Workforce Management Module */}
-      {activeTab === 'workforce.me' && (
+      {!isTabModuleDisabled && activeTab === 'workforce.me' && (
         <Suspense fallback={<PanelFallback />}>
           <WorkforceSelfServicePanel onNotify={notify} />
         </Suspense>
       )}
-      {activeTab === 'workforce.projects' && (
+      {!isTabModuleDisabled && activeTab === 'workforce.projects' && (
         <Suspense fallback={<PanelFallback />}>
           <WorkforceProjectsPanel hasPerm={hasPerm} onNotify={notify} />
         </Suspense>
       )}
-      {activeTab === 'workforce.reports' && (
+      {!isTabModuleDisabled && activeTab === 'workforce.reports' && (
         <Suspense fallback={<PanelFallback />}>
           <WorkforceReportsPanel hasPerm={hasPerm} onNotify={notify} />
         </Suspense>
       )}
-      {activeTab === 'workforce.attendance' && (
+      {!isTabModuleDisabled && activeTab === 'workforce.attendance' && (
         <Suspense fallback={<PanelFallback />}>
           <WorkforceAttendancePanel hasPerm={hasPerm} onNotify={notify} />
         </Suspense>
       )}
-      {activeTab === 'workforce.payroll' && (
+      {!isTabModuleDisabled && activeTab === 'workforce.payroll' && (
         <Suspense fallback={<PanelFallback />}>
           <WorkforcePayrollPanel hasPerm={hasPerm} onNotify={notify} />
         </Suspense>
       )}
-      {activeTab === 'assets.workspace' && (
+      {!isTabModuleDisabled && activeTab === 'assets.workspace' && (
         <Suspense fallback={<PanelFallback />}>
           <AssetManagementPanel hasPerm={hasPerm} onNotify={notify} />
         </Suspense>
       )}
 
       {/* 2. Reporting Manager Team & Approvals */}
-      {activeTab === 'manager.team' && (
+      {!isTabModuleDisabled && activeTab === 'manager.team' && (
         <Suspense fallback={<PanelFallback />}>
           <ManagerTeamPanel hasPerm={hasPerm} onNotify={notify} />
         </Suspense>
       )}
 
       {/* 2. Finance Management */}
-      {activeTab === 'finance.records' && (
+      {!isTabModuleDisabled && activeTab === 'finance.records' && (
         <div className="bg-white p-6 rounded-xl border border-slate-200 space-y-2">
           <h2 className="text-base font-semibold text-slate-900">Finance Management</h2>
           <p className="text-sm text-slate-500">
@@ -441,7 +504,7 @@ export const HrDashboard: React.FC = () => {
       )}
 
       {/* 2. Hardware & Asset Management */}
-      {activeTab === 'hardware.assets' && (
+      {!isTabModuleDisabled && activeTab === 'hardware.assets' && (
         <div className="bg-white p-6 rounded-xl border border-slate-200 space-y-2">
           <h2 className="text-base font-semibold text-slate-900">Hardware & Asset Management</h2>
           <p className="text-sm text-slate-500">

@@ -37,6 +37,10 @@ function formatFileSize(bytes?: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function isResumeFormField(field: { key: string; label: string; type: string }): boolean {
+  return field.type === 'file' && /resume|cv/i.test(`${field.key} ${field.label}`);
+}
+
 export const CandidateDashboard: React.FC = () => {
   const [activeTab, setActiveTab] = useState('jobs');
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -53,6 +57,7 @@ export const CandidateDashboard: React.FC = () => {
   const [formResponses, setFormResponses] = useState<Record<string, string>>({});
   const [applicationResumeFile, setApplicationResumeFile] = useState<File | null>(null);
   const [submittingApply, setSubmittingApply] = useState(false);
+  const appResumeInputRef = React.useRef<HTMLInputElement | null>(null);
 
   // Resume upload state
   const [uploadingResume, setUploadingResume] = useState(false);
@@ -195,6 +200,13 @@ export const CandidateDashboard: React.FC = () => {
   const handleSubmitApplication = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!applyingJob) return;
+    const resumeRequiredByForm = (applyingJob.applicationFormFields || []).some(
+      (f) => isResumeFormField(f) && f.required
+    );
+    if (resumeRequiredByForm && !applicationResumeFile && !profile?.hasUploadedResume) {
+      setToast({ type: 'error', text: 'Please upload your resume before submitting this application.' });
+      return;
+    }
     setSubmittingApply(true);
     try {
       await platformApi.applyForJob(applyingJob.id, coverLetter.trim() || undefined, formResponses, applicationResumeFile);
@@ -288,6 +300,38 @@ export const CandidateDashboard: React.FC = () => {
       URL.revokeObjectURL(url);
     } catch {
       setToast({ type: 'error', text: 'Failed to download offer letter' });
+    }
+  };
+
+  const handleViewProfileResume = async () => {
+    try {
+      const blob = await platformApi.downloadOwnResume();
+      const url = URL.createObjectURL(blob);
+      window.open(url, '_blank', 'noopener,noreferrer');
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch {
+      setToast({ type: 'error', text: 'Failed to open profile resume' });
+    }
+  };
+
+  const handleApplicationResumeAction = async (app: JobApplication, mode: 'view' | 'download') => {
+    try {
+      const blob = await platformApi.downloadCandidateApplicationResume(app.id, mode === 'view');
+      const url = URL.createObjectURL(blob);
+      if (mode === 'view') {
+        window.open(url, '_blank', 'noopener,noreferrer');
+        setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      } else {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = app.resumeFilename || 'resume.pdf';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+      }
+    } catch {
+      setToast({ type: 'error', text: 'Failed to retrieve submitted resume' });
     }
   };
 
@@ -509,6 +553,32 @@ export const CandidateDashboard: React.FC = () => {
                       <div className="text-xs text-slate-500">
                         {a.companyName} · Applied {new Date(a.appliedAt).toLocaleDateString()} · {stages.length} selection stages
                       </div>
+                      {(a.hasUploadedResume || a.resumeFilename) && (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
+                            <FileText className="h-3 w-3 text-slate-500" />
+                            Submitted Resume: {a.resumeFilename || 'Resume'}
+                          </span>
+                          {a.hasUploadedResume && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => handleApplicationResumeAction(a, 'view')}
+                                className="inline-flex items-center gap-1 text-brand-600 hover:underline font-medium"
+                              >
+                                <Eye className="h-3 w-3" /> View
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleApplicationResumeAction(a, 'download')}
+                                className="inline-flex items-center gap-1 text-slate-600 hover:text-slate-900 hover:underline font-medium"
+                              >
+                                <Download className="h-3 w-3" /> Download
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      )}
                     </div>
                     <div className="flex items-center gap-2">
                       {a.offerStatus === 'PENDING' && (
@@ -1242,61 +1312,126 @@ export const CandidateDashboard: React.FC = () => {
                     <span className="font-medium">Skills:</span> {profile.skills}
                   </div>
                 )}
-                <div className="pt-1">
-                  {profile.hasUploadedResume ? (
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-medium">
-                      <FileText className="h-3.5 w-3.5" /> Attached Resume: {profile.resumeFilename}
-                    </span>
-                  ) : profile.resumeUrl ? (
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-blue-50 text-blue-700 border border-blue-200 text-xs font-medium">
-                      <ExternalLink className="h-3.5 w-3.5" /> Resume URL: {profile.resumeUrl}
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-xs font-medium">
-                      <AlertCircle className="h-3.5 w-3.5" /> No resume attached yet
-                    </span>
-                  )}
-                </div>
               </div>
             )}
 
             <form onSubmit={handleSubmitApplication} className="space-y-4">
               <div className="border-t border-slate-100 pt-3">
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Upload Resume / Document for This Application (optional)
+                  Resume{' '}
+                  {(applyingJob.applicationFormFields || []).some((f) => isResumeFormField(f) && f.required) && (
+                    <span className="text-red-500">*</span>
+                  )}
                 </label>
                 <p className="text-[11px] text-slate-500 mb-2">
-                  Supported formats: PDF, JPG, JPEG, PNG, DOC, DOCX (max 5 MB). Uploading here attaches this file specifically to this application without overwriting your existing profile resume.
+                  Supported formats: PDF, JPG, JPEG, PNG, DOC, DOCX (max 5 MB). Replacing here attaches a specific resume to this application without overwriting your profile resume.
                 </p>
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    type="file"
-                    accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0] || null;
-                      if (f && f.size > 5 * 1024 * 1024) {
-                        setToast({ type: 'error', text: 'File size must not exceed 5 MB' });
-                        e.target.value = '';
-                        return;
-                      }
-                      setApplicationResumeFile(f);
-                    }}
-                    className="block text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-brand-50 file:text-brand-700 hover:file:bg-brand-100"
-                  />
-                  {applicationResumeFile && (
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-medium">
-                      <FileText className="h-3.5 w-3.5" /> {applicationResumeFile.name}
+                <input
+                  ref={appResumeInputRef}
+                  type="file"
+                  accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0] || null;
+                    if (f && f.size > 5 * 1024 * 1024) {
+                      setToast({ type: 'error', text: 'File size must not exceed 5 MB' });
+                      e.target.value = '';
+                      return;
+                    }
+                    setApplicationResumeFile(f);
+                  }}
+                  className="hidden"
+                />
+
+                {applicationResumeFile ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2">
+                    <div className="flex items-center gap-2 text-xs font-medium text-emerald-800">
+                      <FileText className="h-4 w-4 text-emerald-600 shrink-0" />
+                      <span>{applicationResumeFile.name}</span>
+                      <span className="text-[11px] text-emerald-700 font-normal">
+                        (Application-specific)
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const url = URL.createObjectURL(applicationResumeFile);
+                          window.open(url, '_blank', 'noopener,noreferrer');
+                          setTimeout(() => URL.revokeObjectURL(url), 60_000);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-emerald-300 bg-white text-xs font-medium text-emerald-700 hover:bg-emerald-100"
+                      >
+                        <Eye className="h-3.5 w-3.5" /> View
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => appResumeInputRef.current?.click()}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        <Upload className="h-3.5 w-3.5" /> Replace
+                      </button>
+                      {profile?.hasUploadedResume && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setApplicationResumeFile(null);
+                            if (appResumeInputRef.current) appResumeInputRef.current.value = '';
+                          }}
+                          className="text-xs font-medium text-slate-500 hover:text-slate-800 underline"
+                        >
+                          Use Profile Resume
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : profile?.hasUploadedResume ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2">
+                    <div className="flex items-center gap-2 text-xs font-medium text-emerald-800">
+                      <FileText className="h-4 w-4 text-emerald-600 shrink-0" />
+                      <span>Using Profile Resume: {profile.resumeFilename}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleViewProfileResume}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-emerald-300 bg-white text-xs font-medium text-emerald-700 hover:bg-emerald-100"
+                      >
+                        <Eye className="h-3.5 w-3.5" /> View
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => appResumeInputRef.current?.click()}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        <Upload className="h-3.5 w-3.5" /> Replace
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2.5">
+                    <span className="inline-flex items-center gap-1.5 text-xs text-amber-800 font-medium">
+                      <AlertCircle className="h-4 w-4 text-amber-600" /> No profile resume attached yet
                     </span>
-                  )}
-                </div>
+                    <button
+                      type="button"
+                      onClick={() => appResumeInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-brand-50 text-brand-700 border border-brand-200 text-xs font-semibold hover:bg-brand-100"
+                    >
+                      <Upload className="h-3.5 w-3.5" /> Upload Resume
+                    </button>
+                  </div>
+                )}
               </div>
 
-              {applyingJob.applicationFormFields && applyingJob.applicationFormFields.length > 0 && (
+              {applyingJob.applicationFormFields &&
+                applyingJob.applicationFormFields.filter((f) => !isResumeFormField(f)).length > 0 && (
                 <div className="space-y-3 border-t border-slate-100 pt-3">
                   <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
                     Role Application Details (Required by HR)
                   </div>
-                  {applyingJob.applicationFormFields.map((field) => (
+                  {applyingJob.applicationFormFields
+                    .filter((f) => !isResumeFormField(f))
+                    .map((field) => (
                     <div key={field.key}>
                       <label className="block text-xs font-semibold text-slate-700 mb-1">
                         {field.label} {field.required && <span className="text-red-500">*</span>}
