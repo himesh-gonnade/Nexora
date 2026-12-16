@@ -51,6 +51,9 @@ const WorkforceAttendancePanel = lazy(() =>
 const WorkforcePayrollPanel = lazy(() =>
   import('../components/workforce/WorkforcePayrollPanel').then((m) => ({ default: m.WorkforcePayrollPanel }))
 );
+const AssetManagementPanel = lazy(() =>
+  import('../components/assets/AssetManagementPanel').then((m) => ({ default: m.AssetManagementPanel }))
+);
 const WorkforceSelfServicePanel = lazy(() =>
   import('../components/workforce/WorkforceSelfServicePanel').then((m) => ({ default: m.WorkforceSelfServicePanel }))
 );
@@ -412,6 +415,11 @@ export const HrDashboard: React.FC = () => {
       {activeTab === 'workforce.payroll' && (
         <Suspense fallback={<PanelFallback />}>
           <WorkforcePayrollPanel hasPerm={hasPerm} onNotify={notify} />
+        </Suspense>
+      )}
+      {activeTab === 'assets.workspace' && (
+        <Suspense fallback={<PanelFallback />}>
+          <AssetManagementPanel hasPerm={hasPerm} onNotify={notify} />
         </Suspense>
       )}
 

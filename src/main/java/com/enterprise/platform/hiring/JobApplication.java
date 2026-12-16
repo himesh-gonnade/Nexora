@@ -53,6 +53,18 @@ public class JobApplication extends BaseEntity {
     @Column(name = "resume_snapshot_filename", length = 255)
     private String resumeSnapshotFilename;
 
+    @Column(name = "resume_data")
+    private byte[] resumeData;
+
+    @Column(name = "resume_content_type", length = 150)
+    private String resumeContentType;
+
+    @Column(name = "resume_size_bytes")
+    private Long resumeSizeBytes;
+
+    @Column(name = "resume_uploaded_at")
+    private Instant resumeUploadedAt;
+
     @Column(name = "hr_notes", columnDefinition = "TEXT")
     private String hrNotes;
 

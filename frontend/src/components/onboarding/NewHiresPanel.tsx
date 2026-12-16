@@ -294,21 +294,20 @@ export const NewHiresPanel: React.FC<Props> = ({
               <table className="w-full text-left text-sm">
                 <thead className="bg-slate-50/80 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                   <tr>
-                    <th className="px-5 py-3">Employee</th>
-                    <th className="px-4 py-3">Employee ID</th>
-                    <th className="px-4 py-3">Designation</th>
-                    <th className="px-4 py-3">Department</th>
-                    <th className="px-4 py-3">Reporting Manager</th>
-                    <th className="px-4 py-3">Joining Date</th>
-                    <th className="px-4 py-3">Onboarding Status</th>
-                    <th className="px-4 py-3">Progress</th>
-                    <th className="px-5 py-3 text-right">Action</th>
+                    <th className="px-4 py-3">Employee</th>
+                    <th className="px-3 py-3 whitespace-nowrap">Employee ID</th>
+                    <th className="px-3 py-3">Role / Dept</th>
+                    <th className="px-3 py-3 hidden xl:table-cell">Manager</th>
+                    <th className="px-3 py-3 whitespace-nowrap">Joining</th>
+                    <th className="px-3 py-3">Status</th>
+                    <th className="px-3 py-3">Progress</th>
+                    <th className="px-4 py-3 text-right sticky right-0 bg-slate-50 z-10 min-w-[130px]">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {filtered.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="px-5 py-12 text-center">
+                      <td colSpan={8} className="px-5 py-12 text-center">
                         <Users className="h-8 w-8 text-slate-300 mx-auto mb-2" />
                         <div className="text-sm font-medium text-slate-700">No onboarding employees match your filters</div>
                         <div className="text-xs text-slate-500 mt-0.5">Try clearing your search or status filter.</div>
@@ -321,9 +320,9 @@ export const NewHiresPanel: React.FC<Props> = ({
                         onClick={() => openProfile(rec.id)}
                         className="hover:bg-slate-50/80 cursor-pointer transition-colors group"
                       >
-                        <td className="px-5 py-3.5">
-                          <div className="flex items-center gap-3">
-                            <div className="h-9 w-9 rounded-full bg-indigo-50 text-indigo-700 flex items-center justify-center text-xs font-semibold shrink-0">
+                        <td className="px-4 py-3">
+                          <div className="flex items-center gap-2.5 min-w-[160px]">
+                            <div className="h-8 w-8 rounded-full bg-indigo-50 text-indigo-700 flex items-center justify-center text-xs font-semibold shrink-0">
                               {getInitials(rec.candidateName)}
                             </div>
                             <div className="min-w-0">
@@ -336,20 +335,22 @@ export const NewHiresPanel: React.FC<Props> = ({
                             </div>
                           </div>
                         </td>
-                        <td className="px-4 py-3.5 text-xs font-mono text-slate-700">
+                        <td className="px-3 py-3 text-xs font-mono text-slate-700 whitespace-nowrap">
                           {rec.employeeId || <span className="text-slate-400 font-sans">Pending</span>}
                         </td>
-                        <td className="px-4 py-3.5 text-xs font-medium text-slate-800">{rec.positionTitle}</td>
-                        <td className="px-4 py-3.5 text-xs text-slate-600">{rec.departmentName || 'Unassigned'}</td>
-                        <td className="px-4 py-3.5 text-xs text-slate-600">{rec.reportingManagerName || 'Unassigned'}</td>
-                        <td className="px-4 py-3.5 text-xs text-slate-700 whitespace-nowrap">{rec.startDate}</td>
-                        <td className="px-4 py-3.5">
+                        <td className="px-3 py-3 text-xs">
+                          <div className="font-medium text-slate-800">{rec.positionTitle}</div>
+                          <div className="text-[11px] text-slate-500">{rec.departmentName || 'Unassigned'}</div>
+                        </td>
+                        <td className="px-3 py-3 text-xs text-slate-600 hidden xl:table-cell">{rec.reportingManagerName || 'Unassigned'}</td>
+                        <td className="px-3 py-3 text-xs text-slate-700 whitespace-nowrap">{rec.startDate}</td>
+                        <td className="px-3 py-3 whitespace-nowrap">
                           <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium ${getStatusBadgeClass(rec.status)}`}>
                             {formatStatusLabel(rec.status)}
                           </span>
                         </td>
-                        <td className="px-4 py-3.5">
-                          <div className="flex items-center gap-2.5 min-w-[110px]">
+                        <td className="px-3 py-3">
+                          <div className="flex items-center gap-2 min-w-[95px]">
                             <div className="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden">
                               <div
                                 className="h-full bg-indigo-600 rounded-full transition-all"
@@ -359,8 +360,8 @@ export const NewHiresPanel: React.FC<Props> = ({
                             <span className="text-xs font-medium text-slate-700 tabular-nums">{rec.progressPercent}%</span>
                           </div>
                         </td>
-                        <td className="px-5 py-3.5 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
-                          <div className="inline-flex items-center gap-1.5">
+                        <td className="px-4 py-3 text-right whitespace-nowrap sticky right-0 bg-white group-hover:bg-slate-50 shadow-[-6px_0_10px_-6px_rgba(0,0,0,0.08)]" onClick={(e) => e.stopPropagation()}>
+                          <div className="inline-flex flex-nowrap items-center gap-2">
                             <button
                               type="button"
                               onClick={() => openProfile(rec.id)}

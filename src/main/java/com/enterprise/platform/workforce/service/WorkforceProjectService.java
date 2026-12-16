@@ -6,6 +6,7 @@ import com.enterprise.platform.company.CompanyMembership;
 import com.enterprise.platform.company.CompanyMembershipRepository;
 import com.enterprise.platform.company.CompanyRepository;
 import com.enterprise.platform.exception.ApiException;
+import com.enterprise.platform.hiring.HiringService;
 import com.enterprise.platform.security.UserPrincipal;
 import com.enterprise.platform.tenant.TenantContext;
 import com.enterprise.platform.user.User;
@@ -17,9 +18,13 @@ import com.enterprise.platform.workforce.repo.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -34,7 +39,26 @@ public class WorkforceProjectService {
     private final WfProjectMemberRepository memberRepository;
     private final WfProjectTaskRepository taskRepository;
     private final WfProjectMilestoneRepository milestoneRepository;
+    private final WfProjectDocumentRepository documentRepository;
+    private final WfProjectActivityRepository activityRepository;
     private final AuditService auditService;
+
+    private void validateProjectDates(LocalDate startDate, LocalDate deadline) {
+        if (startDate != null && deadline != null && deadline.isBefore(startDate)) {
+            throw ApiException.badRequest("End Date (Deadline) cannot be earlier than Start Date");
+        }
+    }
+
+    private void recordProjectActivity(WfProject project, User actor, String action, String details) {
+        if (project == null) return;
+        activityRepository.save(WfProjectActivity.builder()
+                .company(project.getCompany())
+                .project(project)
+                .action(action)
+                .details(details)
+                .actorUser(actor)
+                .build());
+    }
 
     @Transactional(readOnly = true)
     public List<EmployeeOptionDto> listEmployees() {
@@ -82,6 +106,7 @@ public class WorkforceProjectService {
 
     @Transactional
     public ProjectDto createProject(SaveProjectRequest req, UserPrincipal actor) {
+        validateProjectDates(req.getStartDate(), req.getDeadline());
         UUID companyId = TenantContext.requireCompanyId();
         Company company = companyRepository.findById(companyId)
                 .orElseThrow(() -> ApiException.notFound("Company not found"));
@@ -103,6 +128,7 @@ public class WorkforceProjectService {
                 .createdBy(creator)
                 .build());
 
+        recordProjectActivity(saved, creator, "PROJECT_CREATED", "Created project: " + saved.getName());
         auditService.log(companyId, actor.getId(), actor.getEmail(),
                 "WF_PROJECT_CREATED", "WF_PROJECT", saved.getId().toString(),
                 "Created project: " + saved.getName(), null);
@@ -111,6 +137,7 @@ public class WorkforceProjectService {
 
     @Transactional
     public ProjectDto updateProject(UUID projectId, SaveProjectRequest req, UserPrincipal actor) {
+        validateProjectDates(req.getStartDate(), req.getDeadline());
         UUID companyId = TenantContext.requireCompanyId();
         WfProject project = projectRepository.findByIdAndCompanyId(projectId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Project not found"));
@@ -127,6 +154,8 @@ public class WorkforceProjectService {
         if (req.getBudgetAmount() != null) project.setBudgetAmount(req.getBudgetAmount());
         if (req.getArchived() != null) project.setArchived(req.getArchived());
         WfProject saved = projectRepository.save(project);
+        User actorUser = userRepository.findById(actor.getId()).orElse(null);
+        recordProjectActivity(saved, actorUser, "PROJECT_UPDATED", "Updated project (status=" + saved.getStatus() + ")");
 
         auditService.log(companyId, actor.getId(), actor.getEmail(),
                 "WF_PROJECT_UPDATED", "WF_PROJECT", saved.getId().toString(),
@@ -148,6 +177,9 @@ public class WorkforceProjectService {
                     if (req.getRoleOnProject() != null && !req.getRoleOnProject().isBlank()) {
                         existing.setRoleOnProject(req.getRoleOnProject().trim());
                     }
+                    if (req.getResponsibilities() != null) {
+                        existing.setResponsibilities(req.getResponsibilities().trim());
+                    }
                     return existing;
                 })
                 .orElseGet(() -> WfProjectMember.builder()
@@ -155,11 +187,15 @@ public class WorkforceProjectService {
                         .project(project)
                         .membership(membership)
                         .roleOnProject(req.getRoleOnProject() != null && !req.getRoleOnProject().isBlank() ? req.getRoleOnProject().trim() : "MEMBER")
+                        .responsibilities(req.getResponsibilities() != null ? req.getResponsibilities().trim() : null)
                         .active(true)
                         .assignedAt(Instant.now())
                         .build());
 
         WfProjectMember saved = memberRepository.save(pm);
+        User actorUser = userRepository.findById(actor.getId()).orElse(null);
+        recordProjectActivity(project, actorUser, "MEMBER_ASSIGNED",
+                "Assigned " + membership.getUser().getFullName() + " as " + saved.getRoleOnProject());
         auditService.log(companyId, actor.getId(), actor.getEmail(),
                 "WF_MEMBER_ASSIGNED", "WF_PROJECT", projectId.toString(),
                 "Assigned employee " + membership.getUser().getEmail() + " to " + project.getName(), null);
@@ -173,6 +209,9 @@ public class WorkforceProjectService {
                 .orElseThrow(() -> ApiException.notFound("Project member not found"));
         pm.setActive(false);
         memberRepository.save(pm);
+        User actorUser = userRepository.findById(actor.getId()).orElse(null);
+        recordProjectActivity(pm.getProject(), actorUser, "MEMBER_REMOVED",
+                "Removed " + pm.getMembership().getUser().getFullName() + " from project");
         auditService.log(companyId, actor.getId(), actor.getEmail(),
                 "WF_MEMBER_REMOVED", "WF_PROJECT", projectId.toString(),
                 "Removed employee membership " + membershipId, null);
@@ -196,6 +235,7 @@ public class WorkforceProjectService {
                 .title(req.getTitle().trim())
                 .description(req.getDescription())
                 .assignee(assignee)
+                .startDate(req.getStartDate())
                 .dueDate(req.getDueDate())
                 .estimatedHours(req.getEstimatedHours() != null ? req.getEstimatedHours() : BigDecimal.ZERO)
                 .priority(req.getPriority() != null ? req.getPriority() : WorkPriority.MEDIUM)
@@ -204,6 +244,7 @@ public class WorkforceProjectService {
                 .feedback(req.getFeedback())
                 .createdBy(creator)
                 .build());
+        recordProjectActivity(project, creator, "TASK_CREATED", "Created task: " + saved.getTitle());
         return toTaskDto(saved);
     }
 
@@ -218,7 +259,7 @@ public class WorkforceProjectService {
                 throw ApiException.forbidden("You can only update your own assigned tasks");
             }
             if (req.getProgressPercent() != null) task.setProgressPercent(Math.max(0, Math.min(100, req.getProgressPercent())));
-            if (req.getStatus() == ProjectTaskStatus.IN_PROGRESS || req.getStatus() == ProjectTaskStatus.SUBMITTED_FOR_REVIEW) {
+            if (req.getStatus() == ProjectTaskStatus.IN_PROGRESS || req.getStatus() == ProjectTaskStatus.SUBMITTED_FOR_REVIEW || req.getStatus() == ProjectTaskStatus.COMPLETED) {
                 task.setStatus(req.getStatus());
             }
         } else {
@@ -227,6 +268,7 @@ public class WorkforceProjectService {
             if (req.getAssigneeMembershipId() != null) {
                 task.setAssignee(membershipRepository.findByIdAndCompanyId(req.getAssigneeMembershipId(), companyId).orElse(null));
             }
+            if (req.getStartDate() != null) task.setStartDate(req.getStartDate());
             if (req.getDueDate() != null) task.setDueDate(req.getDueDate());
             if (req.getEstimatedHours() != null) task.setEstimatedHours(req.getEstimatedHours());
             if (req.getPriority() != null) task.setPriority(req.getPriority());
@@ -234,7 +276,239 @@ public class WorkforceProjectService {
             if (req.getProgressPercent() != null) task.setProgressPercent(Math.max(0, Math.min(100, req.getProgressPercent())));
             if (req.getFeedback() != null) task.setFeedback(req.getFeedback());
         }
-        return toTaskDto(taskRepository.save(task));
+        WfProjectTask saved = taskRepository.save(task);
+        if (saved.getProject() != null) {
+            User actorUser = userRepository.findById(actor.getId()).orElse(null);
+            recordProjectActivity(saved.getProject(), actorUser, "TASK_UPDATED",
+                    "Updated task '" + saved.getTitle() + "' (status=" + saved.getStatus() + ")");
+        }
+        return toTaskDto(saved);
+    }
+
+    @Transactional
+    public void deleteTask(UUID taskId, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        WfProjectTask task = taskRepository.findByIdAndCompanyId(taskId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Task not found"));
+        WfProject project = task.getProject();
+        String title = task.getTitle();
+        taskRepository.delete(task);
+        if (project != null) {
+            User actorUser = userRepository.findById(actor.getId()).orElse(null);
+            recordProjectActivity(project, actorUser, "TASK_DELETED", "Deleted task: " + title);
+        }
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "WF_TASK_DELETED", "WF_PROJECT_TASK", taskId.toString(),
+                "Deleted task: " + title, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ProjectTaskDto> listIndependentTasks(
+            UUID assigneeMembershipId,
+            WorkPriority priority,
+            ProjectTaskStatus status,
+            UserPrincipal actor,
+            boolean canViewAll
+    ) {
+        UUID companyId = TenantContext.requireCompanyId();
+        List<WfProjectTask> base;
+        if (!canViewAll) {
+            CompanyMembership me = requireMembership(companyId, actor.getId());
+            base = taskRepository.findAllByCompanyIdAndProjectIsNullAndAssigneeIdOrderByCreatedAtDesc(companyId, me.getId());
+        } else if (assigneeMembershipId != null) {
+            base = taskRepository.findAllByCompanyIdAndProjectIsNullAndAssigneeIdOrderByCreatedAtDesc(companyId, assigneeMembershipId);
+        } else {
+            base = taskRepository.findAllByCompanyIdAndProjectIsNullOrderByCreatedAtDesc(companyId);
+        }
+        return base.stream()
+                .filter(t -> priority == null || t.getPriority() == priority)
+                .filter(t -> status == null || t.getStatus() == status)
+                .map(this::toTaskDto)
+                .toList();
+    }
+
+    @Transactional
+    public List<ProjectTaskDto> createIndependentTasks(
+            SaveProjectTaskRequest req,
+            MultipartFile attachment,
+            UserPrincipal actor
+    ) {
+        UUID companyId = TenantContext.requireCompanyId();
+        Company company = companyRepository.findById(companyId)
+                .orElseThrow(() -> ApiException.notFound("Company not found"));
+        User creator = userRepository.findById(actor.getId()).orElse(null);
+
+        byte[] attachmentBytes = null;
+        String attachmentName = null;
+        String attachmentMime = null;
+        if (attachment != null && !attachment.isEmpty()) {
+            HiringService.validateDocumentFile(attachment);
+            try {
+                attachmentBytes = attachment.getBytes();
+            } catch (IOException e) {
+                throw ApiException.badRequest("Failed to read task attachment");
+            }
+            attachmentName = attachment.getOriginalFilename() != null ? attachment.getOriginalFilename().trim() : "attachment";
+            attachmentMime = HiringService.resolveContentType(attachmentName, attachment.getContentType());
+        }
+
+        List<UUID> targets = new ArrayList<>();
+        if (req.getAssigneeMembershipIds() != null && !req.getAssigneeMembershipIds().isEmpty()) {
+            targets.addAll(req.getAssigneeMembershipIds());
+        } else if (req.getAssigneeMembershipId() != null) {
+            targets.add(req.getAssigneeMembershipId());
+        }
+
+        if (targets.isEmpty()) {
+            WfProjectTask saved = taskRepository.save(WfProjectTask.builder()
+                    .company(company)
+                    .project(null)
+                    .title(req.getTitle().trim())
+                    .description(req.getDescription())
+                    .startDate(req.getStartDate())
+                    .dueDate(req.getDueDate())
+                    .estimatedHours(req.getEstimatedHours() != null ? req.getEstimatedHours() : BigDecimal.ZERO)
+                    .priority(req.getPriority() != null ? req.getPriority() : WorkPriority.MEDIUM)
+                    .status(req.getStatus() != null ? req.getStatus() : ProjectTaskStatus.PENDING)
+                    .progressPercent(0)
+                    .attachmentName(attachmentName)
+                    .attachmentContentType(attachmentMime)
+                    .attachmentData(attachmentBytes)
+                    .createdBy(creator)
+                    .build());
+            return List.of(toTaskDto(saved));
+        }
+
+        List<ProjectTaskDto> created = new ArrayList<>();
+        for (UUID memId : targets) {
+            CompanyMembership assignee = membershipRepository.findByIdAndCompanyId(memId, companyId)
+                    .orElseThrow(() -> ApiException.notFound("Employee membership not found: " + memId));
+            WfProjectTask saved = taskRepository.save(WfProjectTask.builder()
+                    .company(company)
+                    .project(null)
+                    .title(req.getTitle().trim())
+                    .description(req.getDescription())
+                    .assignee(assignee)
+                    .startDate(req.getStartDate())
+                    .dueDate(req.getDueDate())
+                    .estimatedHours(req.getEstimatedHours() != null ? req.getEstimatedHours() : BigDecimal.ZERO)
+                    .priority(req.getPriority() != null ? req.getPriority() : WorkPriority.MEDIUM)
+                    .status(req.getStatus() != null ? req.getStatus() : ProjectTaskStatus.PENDING)
+                    .progressPercent(0)
+                    .attachmentName(attachmentName)
+                    .attachmentContentType(attachmentMime)
+                    .attachmentData(attachmentBytes)
+                    .createdBy(creator)
+                    .build());
+            created.add(toTaskDto(saved));
+        }
+        return created;
+    }
+
+    @Transactional(readOnly = true)
+    public HiringService.ResumeFilePayload downloadTaskAttachment(UUID taskId) {
+        UUID companyId = TenantContext.requireCompanyId();
+        WfProjectTask task = taskRepository.findByIdAndCompanyId(taskId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Task not found"));
+        if (task.getAttachmentData() == null || task.getAttachmentData().length == 0) {
+            throw ApiException.notFound("No attachment found for this task");
+        }
+        return new HiringService.ResumeFilePayload(
+                task.getAttachmentData(),
+                task.getAttachmentName() != null ? task.getAttachmentName() : "attachment",
+                task.getAttachmentContentType() != null ? task.getAttachmentContentType() : "application/octet-stream"
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public List<ProjectDocumentDto> listProjectDocuments(UUID projectId) {
+        UUID companyId = TenantContext.requireCompanyId();
+        return documentRepository.findAllByCompanyIdAndProjectIdOrderByCreatedAtDesc(companyId, projectId).stream()
+                .map(d -> ProjectDocumentDto.builder()
+                        .id(d.getId())
+                        .projectId(d.getProject().getId())
+                        .fileName(d.getFileName())
+                        .contentType(d.getContentType())
+                        .fileSizeBytes(d.getFileSizeBytes())
+                        .uploadedByName(d.getUploadedBy() != null ? d.getUploadedBy().getFullName() : null)
+                        .createdAt(d.getCreatedAt())
+                        .build())
+                .toList();
+    }
+
+    @Transactional
+    public ProjectDocumentDto uploadProjectDocument(UUID projectId, MultipartFile file, UserPrincipal actor) {
+        HiringService.validateDocumentFile(file);
+        UUID companyId = TenantContext.requireCompanyId();
+        WfProject project = projectRepository.findByIdAndCompanyId(projectId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Project not found"));
+        User uploader = userRepository.findById(actor.getId()).orElse(null);
+        byte[] bytes;
+        try {
+            bytes = file.getBytes();
+        } catch (IOException e) {
+            throw ApiException.badRequest("Failed to read project document");
+        }
+        String fileName = file.getOriginalFilename() != null ? file.getOriginalFilename().trim() : "document";
+        String contentType = HiringService.resolveContentType(fileName, file.getContentType());
+        WfProjectDocument saved = documentRepository.save(WfProjectDocument.builder()
+                .company(project.getCompany())
+                .project(project)
+                .fileName(fileName)
+                .contentType(contentType)
+                .fileSizeBytes(file.getSize())
+                .fileData(bytes)
+                .uploadedBy(uploader)
+                .build());
+        recordProjectActivity(project, uploader, "DOCUMENT_UPLOADED", "Uploaded document: " + fileName);
+        return ProjectDocumentDto.builder()
+                .id(saved.getId())
+                .projectId(project.getId())
+                .fileName(saved.getFileName())
+                .contentType(saved.getContentType())
+                .fileSizeBytes(saved.getFileSizeBytes())
+                .uploadedByName(uploader != null ? uploader.getFullName() : null)
+                .createdAt(saved.getCreatedAt())
+                .build();
+    }
+
+    @Transactional(readOnly = true)
+    public HiringService.ResumeFilePayload downloadProjectDocument(UUID docId) {
+        UUID companyId = TenantContext.requireCompanyId();
+        WfProjectDocument doc = documentRepository.findByIdAndCompanyId(docId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Project document not found"));
+        return new HiringService.ResumeFilePayload(
+                doc.getFileData(),
+                doc.getFileName(),
+                doc.getContentType() != null ? doc.getContentType() : "application/octet-stream"
+        );
+    }
+
+    @Transactional
+    public void deleteProjectDocument(UUID docId, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        WfProjectDocument doc = documentRepository.findByIdAndCompanyId(docId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Project document not found"));
+        WfProject project = doc.getProject();
+        String name = doc.getFileName();
+        documentRepository.delete(doc);
+        User actorUser = userRepository.findById(actor.getId()).orElse(null);
+        recordProjectActivity(project, actorUser, "DOCUMENT_DELETED", "Removed document: " + name);
+    }
+
+    @Transactional(readOnly = true)
+    public List<ProjectActivityDto> listProjectActivities(UUID projectId) {
+        UUID companyId = TenantContext.requireCompanyId();
+        return activityRepository.findAllByCompanyIdAndProjectIdOrderByCreatedAtDesc(companyId, projectId).stream()
+                .map(a -> ProjectActivityDto.builder()
+                        .id(a.getId())
+                        .projectId(a.getProject().getId())
+                        .action(a.getAction())
+                        .details(a.getDetails())
+                        .actorName(a.getActorUser() != null ? a.getActorUser().getFullName() : "System")
+                        .createdAt(a.getCreatedAt())
+                        .build())
+                .toList();
     }
 
     @Transactional
@@ -340,6 +614,7 @@ public class WorkforceProjectService {
                 .fullName(m.getMembership().getUser().getFullName())
                 .designation(m.getMembership().getDesignation())
                 .roleOnProject(m.getRoleOnProject())
+                .responsibilities(m.getResponsibilities())
                 .active(m.isActive())
                 .assignedAt(m.getAssignedAt())
                 .build();
@@ -348,19 +623,23 @@ public class WorkforceProjectService {
     private ProjectTaskDto toTaskDto(WfProjectTask t) {
         return ProjectTaskDto.builder()
                 .id(t.getId())
-                .projectId(t.getProject().getId())
-                .projectName(t.getProject().getName())
+                .projectId(t.getProject() != null ? t.getProject().getId() : null)
+                .projectName(t.getProject() != null ? t.getProject().getName() : null)
                 .parentTaskId(t.getParentTask() != null ? t.getParentTask().getId() : null)
                 .title(t.getTitle())
                 .description(t.getDescription())
                 .assigneeMembershipId(t.getAssignee() != null ? t.getAssignee().getId() : null)
                 .assigneeName(t.getAssignee() != null ? t.getAssignee().getUser().getFullName() : null)
+                .startDate(t.getStartDate())
                 .dueDate(t.getDueDate())
                 .estimatedHours(t.getEstimatedHours())
                 .priority(t.getPriority())
                 .status(t.getStatus())
                 .progressPercent(t.getProgressPercent())
                 .feedback(t.getFeedback())
+                .attachmentName(t.getAttachmentName())
+                .hasAttachment(t.getAttachmentData() != null && t.getAttachmentData().length > 0)
+                .createdByName(t.getCreatedBy() != null ? t.getCreatedBy().getFullName() : null)
                 .createdAt(t.getCreatedAt())
                 .build();
     }

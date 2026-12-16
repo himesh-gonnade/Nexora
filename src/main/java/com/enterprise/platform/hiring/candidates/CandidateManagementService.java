@@ -5,6 +5,7 @@ import com.enterprise.platform.common.PageResponse;
 import com.enterprise.platform.company.Company;
 import com.enterprise.platform.company.CompanyRepository;
 import com.enterprise.platform.exception.ApiException;
+import com.enterprise.platform.hiring.HiringService;
 import com.enterprise.platform.hiring.*;
 import com.enterprise.platform.hiring.candidates.dto.CandidateDtos.*;
 import com.enterprise.platform.hiring.matching.SemanticMatchingEngine;
@@ -411,6 +412,7 @@ public class CandidateManagementService {
 
     @Transactional
     public CandidateResumeDto uploadCandidateResume(UUID candidateId, MultipartFile file, UserPrincipal actor) {
+        HiringService.validateDocumentFile(file);
         UUID companyId = TenantContext.requireCompanyId();
         Candidate c = candidateRepository.findByIdAndCompanyId(candidateId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Candidate not found"));
@@ -422,6 +424,7 @@ public class CandidateManagementService {
             throw ApiException.badRequest("Failed to read uploaded resume");
         }
         String fileName = file.getOriginalFilename() != null ? file.getOriginalFilename().trim() : "resume.pdf";
+        String contentType = HiringService.resolveContentType(fileName, file.getContentType());
         String extracted = resumeParserService.extractText(fileName.toLowerCase(Locale.ROOT), data);
 
         resumeRepository.findAllByCandidateIdAndCompanyIdOrderByUploadedAtDesc(candidateId, companyId)
@@ -433,7 +436,7 @@ public class CandidateManagementService {
         CandidateResume saved = resumeRepository.save(CandidateResume.builder()
                 .company(c.getCompany()).candidate(c)
                 .fileName(fileName)
-                .contentType(file.getContentType() != null ? file.getContentType() : "application/octet-stream")
+                .contentType(contentType)
                 .fileSizeBytes(file.getSize())
                 .fileData(data)
                 .extractedText(extracted)

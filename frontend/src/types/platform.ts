@@ -430,7 +430,9 @@ export interface JobApplication {
   coverLetter?: string;
   resumeSnapshotUrl?: string;
   resumeFilename?: string;
+  resumeContentType?: string;
   resumeSizeBytes?: number;
+  resumeUploadedAt?: string;
   hasUploadedResume?: boolean;
   hrNotes?: string;
   appliedAt: string;

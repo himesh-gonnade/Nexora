@@ -1,0 +1,111 @@
+export type AssetCategory =
+  | 'LAPTOP'
+  | 'DESKTOP'
+  | 'MOBILE'
+  | 'MONITOR'
+  | 'KEYBOARD'
+  | 'MOUSE'
+  | 'PRINTER'
+  | 'OFFICE_EQUIPMENT'
+  | 'OTHER_IT';
+
+export type AssetCondition = 'NEW' | 'GOOD' | 'FAIR' | 'DAMAGED';
+export type AssetStatus = 'AVAILABLE' | 'ALLOCATED' | 'UNDER_MAINTENANCE' | 'DAMAGED' | 'RETIRED';
+export type AllocationStatus = 'ACTIVE' | 'RETURNED' | 'TRANSFERRED';
+export type MaintenanceType = 'REPAIR' | 'PREVENTIVE' | 'DAMAGE' | 'UPGRADE';
+export type MaintenanceStatus = 'OPEN' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
+
+export interface CategoryAvailability {
+  category: AssetCategory;
+  total: number;
+  allocated: number;
+  available: number;
+  maintenance: number;
+  damaged: number;
+  retired: number;
+}
+
+export interface AssetDashboard {
+  totalAssets: number;
+  allocatedAssets: number;
+  availableAssets: number;
+  underMaintenanceAssets: number;
+  damagedAssets: number;
+  retiredAssets: number;
+  categoryBreakdown: CategoryAvailability[];
+}
+
+export interface AssetItem {
+  id: string;
+  assetCode: string;
+  name: string;
+  category: AssetCategory;
+  brand?: string;
+  model?: string;
+  serialNumber?: string;
+  purchaseDate?: string;
+  purchaseCost?: number;
+  warrantyExpiryDate?: string;
+  vendor?: string;
+  condition: AssetCondition;
+  status: AssetStatus;
+  description?: string;
+  invoiceFilename?: string;
+  hasInvoice: boolean;
+  currentAllocationId?: string;
+  allocatedToMembershipId?: string;
+  allocatedToName?: string;
+  allocatedToEmployeeId?: string;
+  allocationDate?: string;
+  createdAt: string;
+}
+
+export interface AssetAllocationItem {
+  id: string;
+  assetId: string;
+  assetCode: string;
+  assetName: string;
+  assetCategory: AssetCategory;
+  membershipId: string;
+  employeeName: string;
+  employeeId?: string;
+  allocationDate: string;
+  expectedReturnDate?: string;
+  actualReturnDate?: string;
+  status: AllocationStatus;
+  conditionAtAllocation?: AssetCondition;
+  conditionAtReturn?: AssetCondition;
+  allocationNotes?: string;
+  returnNotes?: string;
+  allocatedByName?: string;
+  createdAt: string;
+}
+
+export interface AssetMaintenanceItem {
+  id: string;
+  assetId: string;
+  assetCode: string;
+  assetName: string;
+  issueDescription: string;
+  maintenanceType: MaintenanceType;
+  vendor?: string;
+  cost?: number;
+  reportedDate: string;
+  completedDate?: string;
+  status: MaintenanceStatus;
+  resolutionNotes?: string;
+  reportedByName?: string;
+  createdAt: string;
+}
+
+export interface AssetHistoryItem {
+  id: string;
+  assetId: string;
+  assetCode: string;
+  assetName: string;
+  employeeName?: string;
+  action: string;
+  details?: string;
+  actorName?: string;
+  createdAt: string;
+}

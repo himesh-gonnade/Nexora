@@ -1,8 +1,10 @@
 package com.enterprise.platform.hiring;
 
 import com.enterprise.platform.common.ApiResponse;
+import com.enterprise.platform.exception.ApiException;
 import com.enterprise.platform.hiring.dto.HiringDtos.*;
 import com.enterprise.platform.security.UserPrincipal;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -27,6 +29,7 @@ import java.util.UUID;
 public class CandidateController {
 
     private final HiringService hiringService;
+    private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
 
     @GetMapping("/profile")
     @Operation(summary = "Get personal candidate profile")
@@ -89,7 +92,7 @@ public class CandidateController {
         return ResponseEntity.ok(ApiResponse.ok(hiringService.listPublishedJobs()));
     }
 
-    @PostMapping("/jobs/{jobId}/apply")
+    @PostMapping(value = "/jobs/{jobId}/apply", consumes = MediaType.APPLICATION_JSON_VALUE)
     @Operation(summary = "Apply for a published job opening")
     public ResponseEntity<ApiResponse<ApplicationResponse>> apply(
             @PathVariable UUID jobId,
@@ -98,6 +101,26 @@ public class CandidateController {
     ) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.ok("Application submitted", hiringService.applyForJob(jobId, request, principal)));
+    }
+
+    @PostMapping(value = "/jobs/{jobId}/apply", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(summary = "Apply for a published job opening with an optional application-specific resume file")
+    public ResponseEntity<ApiResponse<ApplicationResponse>> applyMultipart(
+            @PathVariable UUID jobId,
+            @RequestPart(value = "data", required = false) String dataJson,
+            @RequestPart(value = "resume", required = false) MultipartFile resumeFile,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        ApplyJobRequest request = null;
+        if (dataJson != null && !dataJson.isBlank()) {
+            try {
+                request = objectMapper.readValue(dataJson, ApplyJobRequest.class);
+            } catch (Exception e) {
+                throw ApiException.badRequest("Invalid application payload");
+            }
+        }
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Application submitted", hiringService.applyForJob(jobId, request, resumeFile, principal)));
     }
 
     @GetMapping("/applications")

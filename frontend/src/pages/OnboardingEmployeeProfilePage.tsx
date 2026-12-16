@@ -31,6 +31,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { AppShell, type ToastMessage } from '../components/AppShell';
+import { EmployeeAllocatedAssetsCard } from '../components/assets/EmployeeAllocatedAssetsCard';
 import { platformApi } from '../api/platformApi';
 import { useAuth } from '../context/AuthContext';
 import { buildHrNavItems } from '../utils/hrNavigation';
@@ -66,6 +67,7 @@ type ProfileSection =
   | 'documents'
   | 'tasks'
   | 'it-payroll'
+  | 'allocated-assets'
   | 'manager-training'
   | 'history';
 
@@ -75,6 +77,7 @@ const SECTIONS: Array<{ id: ProfileSection; label: string; icon: React.ReactNode
   { id: 'documents', label: 'Documents & Agreements', icon: <FileText className="h-4 w-4" /> },
   { id: 'tasks', label: 'Tasks', icon: <ClipboardList className="h-4 w-4" /> },
   { id: 'it-payroll', label: 'IT & Payroll', icon: <Laptop className="h-4 w-4" /> },
+  { id: 'allocated-assets', label: 'Allocated Assets', icon: <Laptop className="h-4 w-4" /> },
   { id: 'manager-training', label: 'Manager & Training', icon: <GraduationCap className="h-4 w-4" /> },
   { id: 'history', label: 'Activity History', icon: <History className="h-4 w-4" /> },
 ];
@@ -1822,6 +1825,15 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
           )}
 
           {/* PHASE 9 — IT & PAYROLL */}
+          {activeSection === 'allocated-assets' && (
+            <EmployeeAllocatedAssetsCard
+              employeeId={record.employeeId}
+              employeeEmail={record.officialEmail || record.candidateEmail}
+              canAllocate={hasPerm('assets.allocate') || hasPerm('assets.manage')}
+              onNotify={(type, text) => notify(type, text)}
+            />
+          )}
+
           {activeSection === 'it-payroll' && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               {hasPerm('onboarding.it.view') && (

@@ -51,6 +51,7 @@ export const CandidateDashboard: React.FC = () => {
   const [applyingJob, setApplyingJob] = useState<JobOpening | null>(null);
   const [coverLetter, setCoverLetter] = useState('');
   const [formResponses, setFormResponses] = useState<Record<string, string>>({});
+  const [applicationResumeFile, setApplicationResumeFile] = useState<File | null>(null);
   const [submittingApply, setSubmittingApply] = useState(false);
 
   // Resume upload state
@@ -187,6 +188,7 @@ export const CandidateDashboard: React.FC = () => {
     });
     setFormResponses(initial);
     setCoverLetter('');
+    setApplicationResumeFile(null);
     setApplyingJob(job);
   };
 
@@ -195,9 +197,10 @@ export const CandidateDashboard: React.FC = () => {
     if (!applyingJob) return;
     setSubmittingApply(true);
     try {
-      await platformApi.applyForJob(applyingJob.id, coverLetter.trim() || undefined, formResponses);
+      await platformApi.applyForJob(applyingJob.id, coverLetter.trim() || undefined, formResponses, applicationResumeFile);
       setToast({ type: 'success', text: `Application submitted for ${applyingJob.title}!` });
       setApplyingJob(null);
+      setApplicationResumeFile(null);
       setCoverLetter('');
       setFormResponses({});
       await loadData();
@@ -231,8 +234,9 @@ export const CandidateDashboard: React.FC = () => {
         type: 'success',
         text: `Resume "${file.name}" uploaded and available profile fields were auto-filled from your resume.`,
       });
-    } catch {
-      setToast({ type: 'error', text: 'Failed to upload resume. Use PDF, DOC, or DOCX under 5 MB.' });
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setToast({ type: 'error', text: msg || 'Failed to upload document. Use PDF, JPG, JPEG, PNG, DOC, or DOCX under 5 MB.' });
     } finally {
       setUploadingResume(false);
       e.target.value = '';
@@ -865,7 +869,7 @@ export const CandidateDashboard: React.FC = () => {
                     : 'Choose Resume File to Upload'}
                 <input
                   type="file"
-                  accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                  accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png"
                   disabled={uploadingResume}
                   onChange={handleResumeUpload}
                   className="hidden"
@@ -1257,6 +1261,36 @@ export const CandidateDashboard: React.FC = () => {
             )}
 
             <form onSubmit={handleSubmitApplication} className="space-y-4">
+              <div className="border-t border-slate-100 pt-3">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Upload Resume / Document for This Application (optional)
+                </label>
+                <p className="text-[11px] text-slate-500 mb-2">
+                  Supported formats: PDF, JPG, JPEG, PNG, DOC, DOCX (max 5 MB). Uploading here attaches this file specifically to this application without overwriting your existing profile resume.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="file"
+                    accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0] || null;
+                      if (f && f.size > 5 * 1024 * 1024) {
+                        setToast({ type: 'error', text: 'File size must not exceed 5 MB' });
+                        e.target.value = '';
+                        return;
+                      }
+                      setApplicationResumeFile(f);
+                    }}
+                    className="block text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-brand-50 file:text-brand-700 hover:file:bg-brand-100"
+                  />
+                  {applicationResumeFile && (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-medium">
+                      <FileText className="h-3.5 w-3.5" /> {applicationResumeFile.name}
+                    </span>
+                  )}
+                </div>
+              </div>
+
               {applyingJob.applicationFormFields && applyingJob.applicationFormFields.length > 0 && (
                 <div className="space-y-3 border-t border-slate-100 pt-3">
                   <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">

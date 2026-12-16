@@ -654,10 +654,10 @@ export const HiringAtsPanel: React.FC<HiringAtsPanelProps> = ({
           <div className="hidden lg:grid lg:grid-cols-12 gap-4 px-5 py-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
             <div className="col-span-2">Candidate ID</div>
             <div className="col-span-2">Candidate Name</div>
-            <div className="col-span-3">Email Address</div>
+            <div className="col-span-2">Email Address</div>
             <div className="col-span-2">Applied Job</div>
             <div className="col-span-2">Application Status</div>
-            <div className="col-span-1 text-right">Action</div>
+            <div className="col-span-2 text-right">Action</div>
           </div>
 
           {filteredApplications.map((app) => {
@@ -714,7 +714,7 @@ export const HiringAtsPanel: React.FC<HiringAtsPanelProps> = ({
                 </div>
 
                 {/* Email Address */}
-                <div className="lg:col-span-3 flex items-center gap-1.5 text-xs text-slate-600 min-w-0">
+                <div className="lg:col-span-2 flex items-center gap-1.5 text-xs text-slate-600 min-w-0">
                   <Mail className="h-3.5 w-3.5 text-slate-400 shrink-0" />
                   <span className="truncate" title={app.candidateEmail}>
                     {app.candidateEmail}
@@ -741,7 +741,7 @@ export const HiringAtsPanel: React.FC<HiringAtsPanelProps> = ({
                 </div>
 
                 {/* View & Delete Buttons aligned to extreme right */}
-                <div className="lg:col-span-1 sm:col-span-2 flex justify-end gap-1.5">
+                <div className="lg:col-span-2 sm:col-span-2 flex items-center justify-end gap-2 whitespace-nowrap">
                   <button
                     type="button"
                     onClick={(e) => {

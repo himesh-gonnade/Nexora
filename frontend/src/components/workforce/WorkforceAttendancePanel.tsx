@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { CalendarCheck2, Download, Settings, CalendarPlus, History, Trash2 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { CalendarCheck2, Download, Settings, CalendarPlus, History, Trash2, Filter, X, ArrowUpDown, Search } from 'lucide-react';
 import { workforceApi } from '../../api/workforceApi';
 import type {
   AttendanceStatus,
@@ -25,6 +25,22 @@ export const WorkforceAttendancePanel: React.FC<Props> = ({ hasPerm, onNotify })
 
   const [from, setFrom] = useState(defaultFrom);
   const [to, setTo] = useState(defaultTo);
+  const [specificDate, setSpecificDate] = useState('');
+  const [selectedEmpIds, setSelectedEmpIds] = useState<string[]>([]);
+  const [empSearch, setEmpSearch] = useState('');
+  const [empDropdownOpen, setEmpDropdownOpen] = useState(false);
+  const [selectedStatuses, setSelectedStatuses] = useState<AttendanceStatus[]>([]);
+  const [statusDropdownOpen, setStatusDropdownOpen] = useState(false);
+  const [sourceFilter, setSourceFilter] = useState('');
+  const [minHours, setMinHours] = useState('');
+  const [maxHours, setMaxHours] = useState('');
+  const [payableFilter, setPayableFilter] = useState('');
+  const [sortBy, setSortBy] = useState<'date' | 'employee' | 'hours' | 'status' | 'payable' | 'source'>('date');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [page, setPage] = useState(0);
+  const [totalElements, setTotalElements] = useState(0);
+  const [totalPages, setTotalPages] = useState(0);
+
   const [records, setRecords] = useState<WfAttendanceRecord[]>([]);
   const [summary, setSummary] = useState<WfAttendanceSummary | null>(null);
   const [policy, setPolicy] = useState<WfAttendancePolicy | null>(null);
@@ -52,15 +68,31 @@ export const WorkforceAttendancePanel: React.FC<Props> = ({ hasPerm, onNotify })
 
   const load = useCallback(async () => {
     try {
-      const [recs, sum, pol, hols, lvs, emps] = await Promise.all([
-        workforceApi.listAttendance(from, to),
-        workforceApi.summarizeAttendance(from, to),
+      const [paged, sum, pol, hols, lvs, emps] = await Promise.all([
+        workforceApi.searchAttendance({
+          from: specificDate ? undefined : from,
+          to: specificDate ? undefined : to,
+          date: specificDate || undefined,
+          membershipIds: selectedEmpIds.length > 0 ? selectedEmpIds : undefined,
+          statuses: selectedStatuses.length > 0 ? selectedStatuses : undefined,
+          source: sourceFilter || undefined,
+          minHours: minHours || undefined,
+          maxHours: maxHours || undefined,
+          payableDay: payableFilter || undefined,
+          sortBy,
+          sortDir,
+          page,
+          size: 20,
+        }),
+        workforceApi.summarizeAttendance(specificDate || from, specificDate || to, selectedEmpIds.length === 1 ? selectedEmpIds[0] : undefined),
         workforceApi.getPolicy(),
         workforceApi.listHolidays().catch(() => []),
         workforceApi.listLeaves().catch(() => []),
         workforceApi.listEmployees().catch(() => []),
       ]);
-      setRecords(recs);
+      setRecords(paged.content);
+      setTotalElements(paged.totalElements);
+      setTotalPages(paged.totalPages);
       setSummary(sum);
       setPolicy(pol);
       setHolidays(hols);
@@ -69,7 +101,39 @@ export const WorkforceAttendancePanel: React.FC<Props> = ({ hasPerm, onNotify })
     } catch {
       onNotify('error', 'Failed to load attendance data');
     }
-  }, [from, to, onNotify]);
+  }, [from, to, specificDate, selectedEmpIds, selectedStatuses, sourceFilter, minHours, maxHours, payableFilter, sortBy, sortDir, page, onNotify]);
+
+  const filteredEmployeeOptions = useMemo(() => {
+    const q = empSearch.trim().toLowerCase();
+    if (!q) return employees;
+    return employees.filter((e) => e.fullName.toLowerCase().includes(q) || (e.employeeId || '').toLowerCase().includes(q));
+  }, [employees, empSearch]);
+
+  const hasActiveFilters = Boolean(
+    specificDate || selectedEmpIds.length > 0 || selectedStatuses.length > 0 || sourceFilter || minHours || maxHours || payableFilter
+  );
+
+  const clearAllFilters = () => {
+    setSpecificDate('');
+    setSelectedEmpIds([]);
+    setEmpSearch('');
+    setSelectedStatuses([]);
+    setSourceFilter('');
+    setMinHours('');
+    setMaxHours('');
+    setPayableFilter('');
+    setPage(0);
+  };
+
+  const toggleSort = (col: typeof sortBy) => {
+    if (sortBy === col) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(col);
+      setSortDir('asc');
+    }
+    setPage(0);
+  };
 
   useEffect(() => {
     void load();
@@ -302,16 +366,246 @@ export const WorkforceAttendancePanel: React.FC<Props> = ({ hasPerm, onNotify })
         </div>
       )}
 
+      {/* Interactive Filter Bar */}
+      <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 font-semibold text-slate-700">
+            <Filter className="h-3.5 w-3.5 text-brand-600" />
+            <span>Interactive Filters</span>
+            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-bold">
+              {totalElements} record{totalElements === 1 ? '' : 's'}
+            </span>
+          </div>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={clearAllFilters}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 font-semibold hover:bg-rose-100"
+            >
+              <X className="h-3 w-3" /> Clear Filters
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
+          {/* Employee searchable multi-select */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setEmpDropdownOpen((v) => !v)}
+              className="w-full text-left rounded-lg border border-slate-300 px-3 py-2 bg-white flex items-center justify-between"
+            >
+              <span className="truncate">
+                {selectedEmpIds.length === 0
+                  ? 'All Employees'
+                  : `${selectedEmpIds.length} Employee${selectedEmpIds.length > 1 ? 's' : ''} selected`}
+              </span>
+              <Search className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+            </button>
+            {empDropdownOpen && (
+              <div className="absolute z-30 mt-1 w-64 bg-white rounded-xl border border-slate-200 shadow-lg p-2 space-y-2">
+                <input
+                  value={empSearch}
+                  onChange={(e) => setEmpSearch(e.target.value)}
+                  placeholder="Search employee..."
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                />
+                <div className="max-h-44 overflow-y-auto space-y-1">
+                  {filteredEmployeeOptions.map((emp) => {
+                    const checked = selectedEmpIds.includes(emp.membershipId);
+                    return (
+                      <label key={emp.membershipId} className="flex items-center gap-2 px-2 py-1 rounded hover:bg-slate-50 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            setPage(0);
+                            setSelectedEmpIds((prev) =>
+                              e.target.checked ? [...prev, emp.membershipId] : prev.filter((id) => id !== emp.membershipId)
+                            );
+                          }}
+                        />
+                        <span className="truncate">{emp.fullName}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <div className="flex justify-between pt-1 border-t border-slate-100">
+                  <button type="button" onClick={() => { setSelectedEmpIds([]); setPage(0); }} className="text-[11px] text-slate-500 hover:underline">
+                    Reset
+                  </button>
+                  <button type="button" onClick={() => setEmpDropdownOpen(false)} className="text-[11px] font-semibold text-brand-600">
+                    Done
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Specific Date */}
+          <div>
+            <input
+              type="date"
+              value={specificDate}
+              onChange={(e) => { setSpecificDate(e.target.value); setPage(0); }}
+              title="Filter by specific date"
+              className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+            />
+          </div>
+
+          {/* Source Filter */}
+          <select
+            value={sourceFilter}
+            onChange={(e) => { setSourceFilter(e.target.value); setPage(0); }}
+            className="rounded-lg border border-slate-300 px-2.5 py-2 bg-white"
+          >
+            <option value="">All Sources</option>
+            <option value="AUTO_WORK_REPORT">Auto Work Report</option>
+            <option value="LEAVE">Leave</option>
+            <option value="HOLIDAY">Holiday</option>
+            <option value="WEEKLY_OFF">Weekly Off</option>
+            <option value="MANUAL_CORRECTION">Manual Correction</option>
+          </select>
+
+          {/* Payable Day Equivalent */}
+          <select
+            value={payableFilter}
+            onChange={(e) => { setPayableFilter(e.target.value); setPage(0); }}
+            className="rounded-lg border border-slate-300 px-2.5 py-2 bg-white"
+          >
+            <option value="">Any Payable Day</option>
+            <option value="1">1.0 Day (Full)</option>
+            <option value="0.5">0.5 Day (Half)</option>
+            <option value="0">0.0 Day (Absent)</option>
+          </select>
+
+          {/* Min / Max Working Hours */}
+          <input
+            type="number"
+            step="0.5"
+            min="0"
+            value={minHours}
+            onChange={(e) => { setMinHours(e.target.value); setPage(0); }}
+            placeholder="Min Hours (e.g. 4)"
+            className="rounded-lg border border-slate-300 px-2.5 py-2"
+          />
+          <input
+            type="number"
+            step="0.5"
+            min="0"
+            value={maxHours}
+            onChange={(e) => { setMaxHours(e.target.value); setPage(0); }}
+            placeholder="Max Hours (e.g. 8)"
+            className="rounded-lg border border-slate-300 px-2.5 py-2"
+          />
+        </div>
+
+        {/* Status Quick Filter Pills */}
+        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+          <span className="text-[11px] font-semibold text-slate-500 mr-1">Attendance Status:</span>
+          {(
+            [
+              { code: 'PRESENT', label: 'Full Day' },
+              { code: 'HALF_DAY', label: 'Half Day' },
+              { code: 'ABSENT', label: 'Absent' },
+              { code: 'LEAVE', label: 'Leave' },
+              { code: 'HOLIDAY', label: 'Holiday' },
+            ] as Array<{ code: AttendanceStatus; label: string }>
+          ).map((st) => {
+            const active = selectedStatuses.includes(st.code);
+            return (
+              <button
+                key={st.code}
+                type="button"
+                onClick={() => {
+                  setPage(0);
+                  setSelectedStatuses((prev) =>
+                    prev.includes(st.code) ? prev.filter((x) => x !== st.code) : [...prev, st.code]
+                  );
+                }}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${
+                  active
+                    ? 'bg-brand-600 text-white border-brand-600'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                {st.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
         <table className="w-full text-left text-xs">
           <thead className="bg-slate-50 border-b border-slate-200 uppercase text-slate-500">
             <tr>
-              <th className="px-4 py-2.5">Date</th>
-              <th className="px-4 py-2.5">Employee</th>
-              <th className="px-4 py-2.5">Approved Working Hours</th>
-              <th className="px-4 py-2.5">Attendance Status</th>
-              <th className="px-4 py-2.5">Payable Day Equivalent</th>
-              <th className="px-4 py-2.5">Source</th>
+              <th className="px-4 py-2.5">
+                <button type="button" onClick={() => toggleSort('date')} className="inline-flex items-center gap-1 font-semibold hover:text-slate-800">
+                  Date <ArrowUpDown className="h-3 w-3" />
+                </button>
+              </th>
+              <th className="px-4 py-2.5">
+                <button type="button" onClick={() => toggleSort('employee')} className="inline-flex items-center gap-1 font-semibold hover:text-slate-800">
+                  Employee <ArrowUpDown className="h-3 w-3" />
+                </button>
+              </th>
+              <th className="px-4 py-2.5">
+                <button type="button" onClick={() => toggleSort('hours')} className="inline-flex items-center gap-1 font-semibold hover:text-slate-800">
+                  Approved Working Hours <ArrowUpDown className="h-3 w-3" />
+                </button>
+              </th>
+              <th className="px-4 py-2.5 relative">
+                <button
+                  type="button"
+                  onClick={() => setStatusDropdownOpen((v) => !v)}
+                  className="inline-flex items-center gap-1 font-semibold hover:text-slate-800"
+                >
+                  Attendance Status <Filter className="h-3 w-3" />
+                </button>
+                {statusDropdownOpen && (
+                  <div className="absolute z-30 mt-1 w-44 bg-white rounded-xl border border-slate-200 shadow-lg p-2 space-y-1 normal-case">
+                    {(
+                      [
+                        { code: 'PRESENT', label: 'Full Day' },
+                        { code: 'HALF_DAY', label: 'Half Day' },
+                        { code: 'ABSENT', label: 'Absent' },
+                      ] as Array<{ code: AttendanceStatus; label: string }>
+                    ).map((opt) => (
+                      <label key={opt.code} className="flex items-center gap-2 px-2 py-1 rounded hover:bg-slate-50 cursor-pointer text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={selectedStatuses.includes(opt.code)}
+                          onChange={(e) => {
+                            setPage(0);
+                            setSelectedStatuses((prev) =>
+                              e.target.checked ? [...prev, opt.code] : prev.filter((x) => x !== opt.code)
+                            );
+                          }}
+                        />
+                        <span>{opt.label}</span>
+                      </label>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setStatusDropdownOpen(false)}
+                      className="w-full text-right text-[11px] font-semibold text-brand-600 pt-1"
+                    >
+                      Close
+                    </button>
+                  </div>
+                )}
+              </th>
+              <th className="px-4 py-2.5">
+                <button type="button" onClick={() => toggleSort('payable')} className="inline-flex items-center gap-1 font-semibold hover:text-slate-800">
+                  Payable Day Equivalent <ArrowUpDown className="h-3 w-3" />
+                </button>
+              </th>
+              <th className="px-4 py-2.5">
+                <button type="button" onClick={() => toggleSort('source')} className="inline-flex items-center gap-1 font-semibold hover:text-slate-800">
+                  Source <ArrowUpDown className="h-3 w-3" />
+                </button>
+              </th>
               {canManage && <th className="px-4 py-2.5 text-right">Action</th>}
             </tr>
           </thead>
@@ -339,6 +633,31 @@ export const WorkforceAttendancePanel: React.FC<Props> = ({ hasPerm, onNotify })
             )}
           </tbody>
         </table>
+        {totalPages > 1 && (
+          <div className="px-4 py-3 border-t border-slate-200 flex items-center justify-between text-xs text-slate-600">
+            <span>
+              Page {page + 1} of {totalPages} ({totalElements} filtered records)
+            </span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={page === 0}
+                onClick={() => setPage((p) => p - 1)}
+                className="px-3 py-1 rounded border border-slate-300 disabled:opacity-50"
+              >
+                Prev
+              </button>
+              <button
+                type="button"
+                disabled={page + 1 >= totalPages}
+                onClick={() => setPage((p) => p + 1)}
+                className="px-3 py-1 rounded border border-slate-300 disabled:opacity-50"
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {correctModal && (

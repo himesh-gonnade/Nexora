@@ -128,6 +128,18 @@ export function buildHrNavItems(
     }
   }
 
+  if (enabledModules.has('ASSET_MANAGEMENT') || hasPerm('assets.view') || hasPerm('assets.manage')) {
+    items.push({
+      id: 'mod.assets',
+      label: 'Asset Management',
+      section: 'Assigned Modules',
+      icon: <Laptop className="h-4 w-4" />,
+      children: [
+        { id: 'assets.workspace', label: 'Asset Inventory & Tracking', icon: <Laptop className="h-3.5 w-3.5" /> },
+      ],
+    });
+  }
+
   if (hasPerm('manager.team.view') || hasPerm('manager.approvals.manage')) {
     items.push({
       id: 'mod.manager',

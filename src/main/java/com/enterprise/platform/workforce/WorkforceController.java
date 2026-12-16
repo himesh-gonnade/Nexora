@@ -1,10 +1,18 @@
 package com.enterprise.platform.workforce;
 
 import com.enterprise.platform.common.ApiResponse;
+import com.enterprise.platform.common.PageResponse;
+import com.enterprise.platform.exception.ApiException;
+import com.enterprise.platform.hiring.HiringService;
 import com.enterprise.platform.modulemanagement.RequiresModule;
 import com.enterprise.platform.security.UserPrincipal;
 import com.enterprise.platform.workforce.dto.WorkforceDtos.*;
+import com.enterprise.platform.workforce.model.WorkforceEnums.AttendanceSource;
+import com.enterprise.platform.workforce.model.WorkforceEnums.AttendanceStatus;
 import com.enterprise.platform.workforce.model.WorkforceEnums.MilestoneStatus;
+import com.enterprise.platform.workforce.model.WorkforceEnums.ProjectTaskStatus;
+import com.enterprise.platform.workforce.model.WorkforceEnums.WorkPriority;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.enterprise.platform.workforce.payroll.SalaryFormulaEngine;
 import com.enterprise.platform.workforce.service.WorkforceAttendanceService;
 import com.enterprise.platform.workforce.service.WorkforcePayrollService;
@@ -21,6 +29,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -38,6 +47,7 @@ public class WorkforceController {
     private final WorkforceReportService reportService;
     private final WorkforceAttendanceService attendanceService;
     private final WorkforcePayrollService payrollService;
+    private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
 
     // ---------------------------------------------------------------------
     // Employees Lookup
@@ -115,6 +125,103 @@ public class WorkforceController {
             @AuthenticationPrincipal UserPrincipal principal) {
         boolean canManage = hasAuth(principal, "workforce.projects.manage");
         return ResponseEntity.ok(ApiResponse.ok("Task updated", projectService.updateTask(taskId, req, principal, canManage)));
+    }
+
+    @DeleteMapping("/tasks/{taskId}")
+    @PreAuthorize("hasAuthority('workforce.projects.manage')")
+    public ResponseEntity<ApiResponse<Void>> deleteTask(
+            @PathVariable UUID taskId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        projectService.deleteTask(taskId, principal);
+        return ResponseEntity.ok(ApiResponse.ok("Task deleted", null));
+    }
+
+    @GetMapping("/independent-tasks")
+    @PreAuthorize("hasAnyAuthority('workforce.projects.view','workforce.projects.manage','workforce.self.access')")
+    public ResponseEntity<ApiResponse<List<ProjectTaskDto>>> listIndependentTasks(
+            @RequestParam(required = false) UUID assigneeMembershipId,
+            @RequestParam(required = false) WorkPriority priority,
+            @RequestParam(required = false) ProjectTaskStatus status,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        boolean canViewAll = hasAuth(principal, "workforce.projects.view") || hasAuth(principal, "workforce.projects.manage");
+        return ResponseEntity.ok(ApiResponse.ok(
+                projectService.listIndependentTasks(assigneeMembershipId, priority, status, principal, canViewAll)));
+    }
+
+    @PostMapping(value = "/independent-tasks", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @PreAuthorize("hasAuthority('workforce.projects.manage')")
+    public ResponseEntity<ApiResponse<List<ProjectTaskDto>>> createIndependentTasksJson(
+            @Valid @RequestBody SaveProjectTaskRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Independent task created", projectService.createIndependentTasks(req, null, principal)));
+    }
+
+    @PostMapping(value = "/independent-tasks", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAuthority('workforce.projects.manage')")
+    public ResponseEntity<ApiResponse<List<ProjectTaskDto>>> createIndependentTasksMultipart(
+            @RequestPart("data") String dataJson,
+            @RequestPart(value = "attachment", required = false) MultipartFile attachment,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        SaveProjectTaskRequest req;
+        try {
+            req = objectMapper.readValue(dataJson, SaveProjectTaskRequest.class);
+        } catch (Exception e) {
+            throw ApiException.badRequest("Invalid task payload");
+        }
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Independent task created", projectService.createIndependentTasks(req, attachment, principal)));
+    }
+
+    @GetMapping("/tasks/{taskId}/attachment")
+    @PreAuthorize("hasAnyAuthority('workforce.projects.view','workforce.projects.manage','workforce.self.access')")
+    public ResponseEntity<byte[]> downloadTaskAttachment(@PathVariable UUID taskId) {
+        HiringService.ResumeFilePayload payload = projectService.downloadTaskAttachment(taskId);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + payload.filename().replace("\"", "") + "\"")
+                .contentType(MediaType.parseMediaType(payload.contentType()))
+                .body(payload.data());
+    }
+
+    @GetMapping("/projects/{projectId}/documents")
+    @PreAuthorize("hasAnyAuthority('workforce.projects.view','workforce.projects.manage','workforce.self.access')")
+    public ResponseEntity<ApiResponse<List<ProjectDocumentDto>>> listProjectDocuments(@PathVariable UUID projectId) {
+        return ResponseEntity.ok(ApiResponse.ok(projectService.listProjectDocuments(projectId)));
+    }
+
+    @PostMapping(value = "/projects/{projectId}/documents", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAuthority('workforce.projects.manage')")
+    public ResponseEntity<ApiResponse<ProjectDocumentDto>> uploadProjectDocument(
+            @PathVariable UUID projectId,
+            @RequestParam("file") MultipartFile file,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Document uploaded", projectService.uploadProjectDocument(projectId, file, principal)));
+    }
+
+    @GetMapping("/project-documents/{docId}/download")
+    @PreAuthorize("hasAnyAuthority('workforce.projects.view','workforce.projects.manage','workforce.self.access')")
+    public ResponseEntity<byte[]> downloadProjectDocument(@PathVariable UUID docId) {
+        HiringService.ResumeFilePayload payload = projectService.downloadProjectDocument(docId);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + payload.filename().replace("\"", "") + "\"")
+                .contentType(MediaType.parseMediaType(payload.contentType()))
+                .body(payload.data());
+    }
+
+    @DeleteMapping("/project-documents/{docId}")
+    @PreAuthorize("hasAuthority('workforce.projects.manage')")
+    public ResponseEntity<ApiResponse<Void>> deleteProjectDocument(
+            @PathVariable UUID docId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        projectService.deleteProjectDocument(docId, principal);
+        return ResponseEntity.ok(ApiResponse.ok("Document deleted", null));
+    }
+
+    @GetMapping("/projects/{projectId}/activities")
+    @PreAuthorize("hasAnyAuthority('workforce.projects.view','workforce.projects.manage','workforce.self.access')")
+    public ResponseEntity<ApiResponse<List<ProjectActivityDto>>> listProjectActivities(@PathVariable UUID projectId) {
+        return ResponseEntity.ok(ApiResponse.ok(projectService.listProjectActivities(projectId)));
     }
 
     @PostMapping("/projects/{projectId}/milestones")
@@ -216,6 +323,26 @@ public class WorkforceController {
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(required = false) UUID membershipId) {
         return ResponseEntity.ok(ApiResponse.ok(attendanceService.listAttendance(from, to, membershipId)));
+    }
+
+    @GetMapping("/attendance/search")
+    @PreAuthorize("hasAnyAuthority('workforce.attendance.view','workforce.attendance.manage')")
+    public ResponseEntity<ApiResponse<PageResponse<AttendanceRecordDto>>> searchAttendance(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            @RequestParam(required = false) List<UUID> membershipIds,
+            @RequestParam(required = false) List<AttendanceStatus> statuses,
+            @RequestParam(required = false) AttendanceSource source,
+            @RequestParam(required = false) java.math.BigDecimal minHours,
+            @RequestParam(required = false) java.math.BigDecimal maxHours,
+            @RequestParam(required = false) java.math.BigDecimal payableDay,
+            @RequestParam(defaultValue = "date") String sortBy,
+            @RequestParam(defaultValue = "desc") String sortDir,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size) {
+        return ResponseEntity.ok(ApiResponse.ok(attendanceService.searchAttendance(
+                from, to, date, membershipIds, statuses, source, minHours, maxHours, payableDay, sortBy, sortDir, page, size)));
     }
 
     @GetMapping("/attendance/summary")

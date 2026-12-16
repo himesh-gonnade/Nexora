@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   UserPlus,
   Upload,
@@ -77,29 +78,67 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
   onRefreshHiring,
   onNotify,
 }) => {
+  const navigate = useNavigate();
+  const savedListState = (() => {
+    try {
+      const raw = sessionStorage.getItem('nexora_candidates_list_state');
+      return raw ? (JSON.parse(raw) as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
+  })();
+
   const [subView, setSubView] = useState<'list' | 'pools' | 'import'>('list');
   const [candidates, setCandidates] = useState<CandidateRecord[]>([]);
   const [totalElements, setTotalElements] = useState(0);
-  const [page, setPage] = useState(0);
-  const [sortBy, setSortBy] = useState('createdAt');
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [page, setPage] = useState<number>(typeof savedListState?.page === 'number' ? savedListState.page : 0);
+  const [sortBy, setSortBy] = useState<string>(typeof savedListState?.sortBy === 'string' ? savedListState.sortBy : 'createdAt');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>(savedListState?.sortDir === 'asc' ? 'asc' : 'desc');
   const [companyUsers, setCompanyUsers] = useState<CompanyUser[]>([]);
   const [pools, setPools] = useState<TalentPool[]>([]);
 
   // Filters
-  const [search, setSearch] = useState('');
-  const [showFilters, setShowFilters] = useState(false);
-  const [fDesignation, setFDesignation] = useState('');
-  const [fSkills, setFSkills] = useState('');
-  const [fCompany, setFCompany] = useState('');
-  const [fLocation, setFLocation] = useState('');
-  const [fEducation, setFEducation] = useState('');
-  const [fNotice, setFNotice] = useState('');
-  const [fSource, setFSource] = useState('');
-  const [fMinExp, setFMinExp] = useState('');
-  const [fMaxExp, setFMaxExp] = useState('');
-  const [fMaxExpCtc, setFMaxExpCtc] = useState('');
-  const [fPoolId, setFPoolId] = useState('');
+  const [search, setSearch] = useState<string>(typeof savedListState?.search === 'string' ? savedListState.search : '');
+  const [showFilters, setShowFilters] = useState(Boolean(savedListState?.showFilters));
+  const [fDesignation, setFDesignation] = useState<string>(typeof savedListState?.fDesignation === 'string' ? savedListState.fDesignation : '');
+  const [fSkills, setFSkills] = useState<string>(typeof savedListState?.fSkills === 'string' ? savedListState.fSkills : '');
+  const [fCompany, setFCompany] = useState<string>(typeof savedListState?.fCompany === 'string' ? savedListState.fCompany : '');
+  const [fLocation, setFLocation] = useState<string>(typeof savedListState?.fLocation === 'string' ? savedListState.fLocation : '');
+  const [fEducation, setFEducation] = useState<string>(typeof savedListState?.fEducation === 'string' ? savedListState.fEducation : '');
+  const [fNotice, setFNotice] = useState<string>(typeof savedListState?.fNotice === 'string' ? savedListState.fNotice : '');
+  const [fSource, setFSource] = useState<string>(typeof savedListState?.fSource === 'string' ? savedListState.fSource : '');
+  const [fMinExp, setFMinExp] = useState<string>(typeof savedListState?.fMinExp === 'string' ? savedListState.fMinExp : '');
+  const [fMaxExp, setFMaxExp] = useState<string>(typeof savedListState?.fMaxExp === 'string' ? savedListState.fMaxExp : '');
+  const [fMaxExpCtc, setFMaxExpCtc] = useState<string>(typeof savedListState?.fMaxExpCtc === 'string' ? savedListState.fMaxExpCtc : '');
+  const [fPoolId, setFPoolId] = useState<string>(typeof savedListState?.fPoolId === 'string' ? savedListState.fPoolId : '');
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(
+        'nexora_candidates_list_state',
+        JSON.stringify({
+          page,
+          sortBy,
+          sortDir,
+          search,
+          showFilters,
+          fDesignation,
+          fSkills,
+          fCompany,
+          fLocation,
+          fEducation,
+          fNotice,
+          fSource,
+          fMinExp,
+          fMaxExp,
+          fMaxExpCtc,
+          fPoolId,
+        })
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [page, sortBy, sortDir, search, showFilters, fDesignation, fSkills, fCompany, fLocation, fEducation, fNotice, fSource, fMinExp, fMaxExp, fMaxExpCtc, fPoolId]);
 
   // Column visibility & bulk selection
   const [showColumns, setShowColumns] = useState(false);
@@ -448,14 +487,9 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
     }
   };
 
-  const openDetail = async (id: string) => {
+  const openDetail = (id: string) => {
     closeResumePreview();
-    try {
-      setDetail(await platformApi.getCandidateDetail(id));
-      setDetailTab('overview');
-    } catch {
-      onNotify('error', 'Failed to load candidate profile');
-    }
+    navigate(`/dashboard/hr/candidates/${id}`);
   };
 
   const handleAssociateJob = async (candidateId: string, targetJobId: string) => {

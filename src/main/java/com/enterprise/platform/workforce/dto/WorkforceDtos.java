@@ -53,6 +53,7 @@ public final class WorkforceDtos {
         private String fullName;
         private String designation;
         private String roleOnProject;
+        private String responsibilities;
         private boolean active;
         private Instant assignedAt;
     }
@@ -61,6 +62,7 @@ public final class WorkforceDtos {
     public static class AssignMemberRequest {
         @NotNull private UUID membershipId;
         private String roleOnProject;
+        private String responsibilities;
     }
 
     @Data @Builder @NoArgsConstructor @AllArgsConstructor
@@ -73,12 +75,16 @@ public final class WorkforceDtos {
         private String description;
         private UUID assigneeMembershipId;
         private String assigneeName;
+        private LocalDate startDate;
         private LocalDate dueDate;
         private BigDecimal estimatedHours;
         private WorkPriority priority;
         private ProjectTaskStatus status;
         private int progressPercent;
         private String feedback;
+        private String attachmentName;
+        private boolean hasAttachment;
+        private String createdByName;
         private Instant createdAt;
     }
 
@@ -88,6 +94,8 @@ public final class WorkforceDtos {
         @NotBlank private String title;
         private String description;
         private UUID assigneeMembershipId;
+        private List<UUID> assigneeMembershipIds;
+        private LocalDate startDate;
         private LocalDate dueDate;
         private BigDecimal estimatedHours;
         private WorkPriority priority;
@@ -145,6 +153,27 @@ public final class WorkforceDtos {
         private List<ProjectMemberDto> members;
         private List<ProjectTaskDto> tasks;
         private List<MilestoneDto> milestones;
+        private Instant createdAt;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class ProjectDocumentDto {
+        private UUID id;
+        private UUID projectId;
+        private String fileName;
+        private String contentType;
+        private Long fileSizeBytes;
+        private String uploadedByName;
+        private Instant createdAt;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class ProjectActivityDto {
+        private UUID id;
+        private UUID projectId;
+        private String action;
+        private String details;
+        private String actorName;
         private Instant createdAt;
     }
 
@@ -374,7 +403,17 @@ public final class WorkforceDtos {
         private BigDecimal dailyRate;
         private BigDecimal hourlyRate;
         private BigDecimal annualCtc;
+        private BigDecimal monthlyCtc;
+        private BigDecimal monthlyGrossSalary;
+        private BigDecimal basicSalary;
+        private BigDecimal hra;
+        private BigDecimal specialAllowances;
+        private BigDecimal otherAllowances;
         private BigDecimal allowances;
+        private BigDecimal providentFund;
+        private BigDecimal professionalTax;
+        private BigDecimal otherDeductions;
+        private String revisionReason;
         private UUID projectId;
         private String milestonePaymentType;
         private BigDecimal projectAmount;
@@ -401,7 +440,17 @@ public final class WorkforceDtos {
         private BigDecimal dailyRate;
         private BigDecimal hourlyRate;
         private BigDecimal annualCtc;
+        private BigDecimal monthlyCtc;
+        private BigDecimal monthlyGrossSalary;
+        private BigDecimal basicSalary;
+        private BigDecimal hra;
+        private BigDecimal specialAllowances;
+        private BigDecimal otherAllowances;
         private BigDecimal allowances;
+        private BigDecimal providentFund;
+        private BigDecimal professionalTax;
+        private BigDecimal otherDeductions;
+        private String revisionReason;
         private UUID projectId;
         private String projectName;
         private String milestonePaymentType;

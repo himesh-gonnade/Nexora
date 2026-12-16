@@ -1,0 +1,197 @@
+package com.enterprise.platform.assets;
+
+import com.enterprise.platform.assets.dto.AssetDtos.*;
+import com.enterprise.platform.assets.model.AssetEnums.*;
+import com.enterprise.platform.assets.service.AssetService;
+import com.enterprise.platform.common.ApiResponse;
+import com.enterprise.platform.exception.ApiException;
+import com.enterprise.platform.hiring.HiringService;
+import com.enterprise.platform.modulemanagement.RequiresModule;
+import com.enterprise.platform.security.UserPrincipal;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+@RestController
+@RequestMapping("/api/v1/assets")
+@RequiredArgsConstructor
+@RequiresModule("ASSET_MANAGEMENT")
+@Tag(name = "Asset Management", description = "Company asset inventory, allocations, availability, maintenance, and history")
+public class AssetController {
+
+    private final AssetService assetService;
+    private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
+
+    @GetMapping("/dashboard")
+    @PreAuthorize("hasAnyAuthority('assets.view','assets.manage')")
+    public ResponseEntity<ApiResponse<AssetDashboardDto>> dashboard() {
+        return ResponseEntity.ok(ApiResponse.ok(assetService.getDashboard()));
+    }
+
+    @GetMapping
+    @PreAuthorize("hasAnyAuthority('assets.view','assets.manage')")
+    public ResponseEntity<ApiResponse<List<AssetDto>>> listAssets(
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) AssetCategory category,
+            @RequestParam(required = false) AssetCondition condition,
+            @RequestParam(required = false) AssetStatus status) {
+        return ResponseEntity.ok(ApiResponse.ok(assetService.listAssets(search, category, condition, status)));
+    }
+
+    @GetMapping("/{assetId}")
+    @PreAuthorize("hasAnyAuthority('assets.view','assets.manage')")
+    public ResponseEntity<ApiResponse<AssetDto>> getAsset(@PathVariable UUID assetId) {
+        return ResponseEntity.ok(ApiResponse.ok(assetService.getAsset(assetId)));
+    }
+
+    @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
+    @PreAuthorize("hasAuthority('assets.manage')")
+    public ResponseEntity<ApiResponse<AssetDto>> createAssetJson(
+            @Valid @RequestBody SaveAssetRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Asset created", assetService.createAsset(req, null, principal)));
+    }
+
+    @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAuthority('assets.manage')")
+    public ResponseEntity<ApiResponse<AssetDto>> createAssetMultipart(
+            @RequestPart("data") String dataJson,
+            @RequestPart(value = "invoice", required = false) MultipartFile invoice,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        SaveAssetRequest req;
+        try {
+            req = objectMapper.readValue(dataJson, SaveAssetRequest.class);
+        } catch (Exception e) {
+            throw ApiException.badRequest("Invalid asset payload");
+        }
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Asset created", assetService.createAsset(req, invoice, principal)));
+    }
+
+    @PutMapping(value = "/{assetId}", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @PreAuthorize("hasAuthority('assets.manage')")
+    public ResponseEntity<ApiResponse<AssetDto>> updateAssetJson(
+            @PathVariable UUID assetId,
+            @Valid @RequestBody SaveAssetRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.ok("Asset updated", assetService.updateAsset(assetId, req, null, principal)));
+    }
+
+    @PutMapping(value = "/{assetId}", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAuthority('assets.manage')")
+    public ResponseEntity<ApiResponse<AssetDto>> updateAssetMultipart(
+            @PathVariable UUID assetId,
+            @RequestPart("data") String dataJson,
+            @RequestPart(value = "invoice", required = false) MultipartFile invoice,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        SaveAssetRequest req;
+        try {
+            req = objectMapper.readValue(dataJson, SaveAssetRequest.class);
+        } catch (Exception e) {
+            throw ApiException.badRequest("Invalid asset payload");
+        }
+        return ResponseEntity.ok(ApiResponse.ok("Asset updated", assetService.updateAsset(assetId, req, invoice, principal)));
+    }
+
+    @PostMapping("/{assetId}/retire")
+    @PreAuthorize("hasAuthority('assets.manage')")
+    public ResponseEntity<ApiResponse<AssetDto>> retireAsset(
+            @PathVariable UUID assetId,
+            @RequestBody(required = false) Map<String, String> body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        String reason = body != null ? body.get("reason") : null;
+        return ResponseEntity.ok(ApiResponse.ok("Asset retired", assetService.retireAsset(assetId, reason, principal)));
+    }
+
+    @GetMapping("/{assetId}/invoice")
+    @PreAuthorize("hasAnyAuthority('assets.view','assets.manage')")
+    public ResponseEntity<byte[]> downloadInvoice(@PathVariable UUID assetId) {
+        HiringService.ResumeFilePayload payload = assetService.downloadInvoice(assetId);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + payload.filename().replace("\"", "") + "\"")
+                .contentType(MediaType.parseMediaType(payload.contentType()))
+                .body(payload.data());
+    }
+
+    @GetMapping("/allocations")
+    @PreAuthorize("hasAnyAuthority('assets.view','assets.manage','assets.allocate')")
+    public ResponseEntity<ApiResponse<List<AssetAllocationDto>>> listAllocations(
+            @RequestParam(required = false) UUID membershipId,
+            @RequestParam(defaultValue = "false") boolean activeOnly) {
+        return ResponseEntity.ok(ApiResponse.ok(assetService.listAllocations(membershipId, activeOnly)));
+    }
+
+    @PostMapping("/allocations")
+    @PreAuthorize("hasAuthority('assets.allocate')")
+    public ResponseEntity<ApiResponse<AssetAllocationDto>> allocateAsset(
+            @Valid @RequestBody AllocateAssetRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Asset allocated", assetService.allocateAsset(req, principal)));
+    }
+
+    @PostMapping("/allocations/{allocationId}/return")
+    @PreAuthorize("hasAuthority('assets.allocate')")
+    public ResponseEntity<ApiResponse<AssetAllocationDto>> returnAsset(
+            @PathVariable UUID allocationId,
+            @RequestBody(required = false) ReturnAssetRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.ok("Asset returned", assetService.returnAsset(allocationId, req, principal)));
+    }
+
+    @PostMapping("/allocations/{allocationId}/transfer")
+    @PreAuthorize("hasAuthority('assets.allocate')")
+    public ResponseEntity<ApiResponse<AssetAllocationDto>> transferAsset(
+            @PathVariable UUID allocationId,
+            @Valid @RequestBody TransferAssetRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.ok("Asset transferred", assetService.transferAsset(allocationId, req, principal)));
+    }
+
+    @GetMapping("/maintenance")
+    @PreAuthorize("hasAnyAuthority('assets.view','assets.maintenance','assets.manage')")
+    public ResponseEntity<ApiResponse<List<AssetMaintenanceDto>>> listMaintenance(
+            @RequestParam(required = false) UUID assetId,
+            @RequestParam(required = false) MaintenanceStatus status) {
+        return ResponseEntity.ok(ApiResponse.ok(assetService.listMaintenance(assetId, status)));
+    }
+
+    @PostMapping("/maintenance")
+    @PreAuthorize("hasAnyAuthority('assets.maintenance','assets.manage')")
+    public ResponseEntity<ApiResponse<AssetMaintenanceDto>> createMaintenance(
+            @Valid @RequestBody SaveMaintenanceRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Maintenance record created", assetService.createMaintenance(req, principal)));
+    }
+
+    @PostMapping("/maintenance/{maintenanceId}/resolve")
+    @PreAuthorize("hasAnyAuthority('assets.maintenance','assets.manage')")
+    public ResponseEntity<ApiResponse<AssetMaintenanceDto>> resolveMaintenance(
+            @PathVariable UUID maintenanceId,
+            @Valid @RequestBody ResolveMaintenanceRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.ok("Maintenance updated", assetService.resolveMaintenance(maintenanceId, req, principal)));
+    }
+
+    @GetMapping("/history")
+    @PreAuthorize("hasAnyAuthority('assets.view','assets.manage')")
+    public ResponseEntity<ApiResponse<List<AssetHistoryDto>>> listHistory(
+            @RequestParam(required = false) UUID assetId) {
+        return ResponseEntity.ok(ApiResponse.ok(assetService.listHistory(assetId)));
+    }
+}

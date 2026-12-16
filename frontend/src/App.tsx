@@ -28,6 +28,9 @@ const CreateJobOpeningPage = lazy(() =>
 const CandidateDetailsPage = lazy(() =>
   import('./pages/CandidateDetailsPage').then((m) => ({ default: m.CandidateDetailsPage }))
 );
+const CandidateProfilePage = lazy(() =>
+  import('./pages/CandidateProfilePage').then((m) => ({ default: m.CandidateProfilePage }))
+);
 const InterviewDetailsPage = lazy(() =>
   import('./pages/InterviewDetailsPage').then((m) => ({ default: m.InterviewDetailsPage }))
 );
@@ -39,6 +42,9 @@ const OnboardingEmployeeProfilePage = lazy(() =>
 );
 const EmployeeCompensationProfilePage = lazy(() =>
   import('./pages/EmployeeCompensationProfilePage').then((m) => ({ default: m.EmployeeCompensationProfilePage }))
+);
+const ProjectDetailsPage = lazy(() =>
+  import('./pages/ProjectDetailsPage').then((m) => ({ default: m.ProjectDetailsPage }))
 );
 const CandidateDashboard = lazy(() =>
   import('./pages/CandidateDashboard').then((m) => ({ default: m.CandidateDashboard }))
@@ -133,6 +139,15 @@ export const App: React.FC = () => {
           />
 
           <Route
+            path="/dashboard/hr/candidates/:candidateId"
+            element={
+              <ProtectedRoute allowedUserTypes={['COMPANY_USER']}>
+                <CandidateProfilePage />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
             path="/dashboard/hr/applications/:applicationId"
             element={
               <ProtectedRoute allowedUserTypes={['COMPANY_USER']}>
@@ -164,6 +179,15 @@ export const App: React.FC = () => {
             element={
               <ProtectedRoute allowedUserTypes={['COMPANY_USER']}>
                 <OnboardingEmployeeProfilePage />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/dashboard/hr/workforce/projects/:projectId"
+            element={
+              <ProtectedRoute allowedUserTypes={['COMPANY_USER']}>
+                <ProjectDetailsPage />
               </ProtectedRoute>
             }
           />

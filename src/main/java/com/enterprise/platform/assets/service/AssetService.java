@@ -1,0 +1,549 @@
+package com.enterprise.platform.assets.service;
+
+import com.enterprise.platform.assets.dto.AssetDtos.*;
+import com.enterprise.platform.assets.model.*;
+import com.enterprise.platform.assets.model.AssetEnums.*;
+import com.enterprise.platform.assets.repo.*;
+import com.enterprise.platform.audit.AuditService;
+import com.enterprise.platform.company.Company;
+import com.enterprise.platform.company.CompanyMembership;
+import com.enterprise.platform.company.CompanyMembershipRepository;
+import com.enterprise.platform.company.CompanyRepository;
+import com.enterprise.platform.exception.ApiException;
+import com.enterprise.platform.hiring.HiringService;
+import com.enterprise.platform.security.UserPrincipal;
+import com.enterprise.platform.tenant.TenantContext;
+import com.enterprise.platform.user.User;
+import com.enterprise.platform.user.UserRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.*;
+
+@Service
+@RequiredArgsConstructor
+public class AssetService {
+
+    private final AssetRepository assetRepository;
+    private final AssetAllocationRepository allocationRepository;
+    private final AssetMaintenanceRepository maintenanceRepository;
+    private final AssetHistoryRepository historyRepository;
+    private final CompanyRepository companyRepository;
+    private final CompanyMembershipRepository membershipRepository;
+    private final UserRepository userRepository;
+    private final AuditService auditService;
+
+    @Transactional(readOnly = true)
+    public AssetDashboardDto getDashboard() {
+        UUID companyId = TenantContext.requireCompanyId();
+        List<Asset> assets = assetRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
+
+        long total = assets.size();
+        long allocated = assets.stream().filter(a -> a.getStatus() == AssetStatus.ALLOCATED).count();
+        long available = assets.stream().filter(a -> a.getStatus() == AssetStatus.AVAILABLE).count();
+        long maintenance = assets.stream().filter(a -> a.getStatus() == AssetStatus.UNDER_MAINTENANCE).count();
+        long damaged = assets.stream().filter(a -> a.getStatus() == AssetStatus.DAMAGED).count();
+        long retired = assets.stream().filter(a -> a.getStatus() == AssetStatus.RETIRED).count();
+
+        Map<AssetCategory, List<Asset>> byCat = new EnumMap<>(AssetCategory.class);
+        for (Asset a : assets) {
+            byCat.computeIfAbsent(a.getCategory(), k -> new ArrayList<>()).add(a);
+        }
+
+        List<CategoryAvailabilityDto> breakdown = byCat.entrySet().stream()
+                .map(e -> {
+                    List<Asset> list = e.getValue();
+                    return CategoryAvailabilityDto.builder()
+                            .category(e.getKey())
+                            .total(list.size())
+                            .allocated(list.stream().filter(a -> a.getStatus() == AssetStatus.ALLOCATED).count())
+                            .available(list.stream().filter(a -> a.getStatus() == AssetStatus.AVAILABLE).count())
+                            .maintenance(list.stream().filter(a -> a.getStatus() == AssetStatus.UNDER_MAINTENANCE).count())
+                            .damaged(list.stream().filter(a -> a.getStatus() == AssetStatus.DAMAGED).count())
+                            .retired(list.stream().filter(a -> a.getStatus() == AssetStatus.RETIRED).count())
+                            .build();
+                })
+                .sorted(Comparator.comparing(c -> c.getCategory().name()))
+                .toList();
+
+        return AssetDashboardDto.builder()
+                .totalAssets(total)
+                .allocatedAssets(allocated)
+                .availableAssets(available)
+                .underMaintenanceAssets(maintenance)
+                .damagedAssets(damaged)
+                .retiredAssets(retired)
+                .categoryBreakdown(breakdown)
+                .build();
+    }
+
+    @Transactional(readOnly = true)
+    public List<AssetDto> listAssets(String search, AssetCategory category, AssetCondition condition, AssetStatus status) {
+        UUID companyId = TenantContext.requireCompanyId();
+        String q = search != null ? search.trim().toLowerCase(Locale.ROOT) : "";
+        return assetRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId).stream()
+                .filter(a -> category == null || a.getCategory() == category)
+                .filter(a -> condition == null || a.getCondition() == condition)
+                .filter(a -> status == null || a.getStatus() == status)
+                .filter(a -> q.isEmpty() || matchesSearch(a, q))
+                .map(this::toAssetDto)
+                .toList();
+    }
+
+    private boolean matchesSearch(Asset a, String q) {
+        return (a.getAssetCode() != null && a.getAssetCode().toLowerCase(Locale.ROOT).contains(q))
+                || (a.getName() != null && a.getName().toLowerCase(Locale.ROOT).contains(q))
+                || (a.getBrand() != null && a.getBrand().toLowerCase(Locale.ROOT).contains(q))
+                || (a.getModel() != null && a.getModel().toLowerCase(Locale.ROOT).contains(q))
+                || (a.getSerialNumber() != null && a.getSerialNumber().toLowerCase(Locale.ROOT).contains(q))
+                || (a.getVendor() != null && a.getVendor().toLowerCase(Locale.ROOT).contains(q));
+    }
+
+    @Transactional(readOnly = true)
+    public AssetDto getAsset(UUID assetId) {
+        UUID companyId = TenantContext.requireCompanyId();
+        Asset asset = assetRepository.findByIdAndCompanyId(assetId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Asset not found"));
+        return toAssetDto(asset);
+    }
+
+    @Transactional
+    public AssetDto createAsset(SaveAssetRequest req, MultipartFile invoice, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        Company company = companyRepository.findById(companyId)
+                .orElseThrow(() -> ApiException.notFound("Company not found"));
+        User creator = userRepository.findById(actor.getId()).orElse(null);
+
+        long nextSeq = assetRepository.countByCompanyId(companyId) + 1;
+        String code = String.format("AST-%04d", nextSeq);
+        while (assetRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId).stream()
+                .anyMatch(a -> code.equalsIgnoreCase(a.getAssetCode()))) {
+            nextSeq++;
+            break;
+        }
+        String finalCode = String.format("AST-%04d", nextSeq);
+
+        byte[] invoiceBytes = null;
+        String invoiceName = null;
+        String invoiceMime = null;
+        if (invoice != null && !invoice.isEmpty()) {
+            HiringService.validateDocumentFile(invoice);
+            try {
+                invoiceBytes = invoice.getBytes();
+            } catch (IOException e) {
+                throw ApiException.badRequest("Failed to read invoice file");
+            }
+            invoiceName = invoice.getOriginalFilename() != null ? invoice.getOriginalFilename().trim() : "invoice.pdf";
+            invoiceMime = HiringService.resolveContentType(invoiceName, invoice.getContentType());
+        }
+
+        Asset saved = assetRepository.save(Asset.builder()
+                .company(company)
+                .assetCode(finalCode)
+                .name(req.getName().trim())
+                .category(req.getCategory())
+                .brand(req.getBrand())
+                .model(req.getModel())
+                .serialNumber(req.getSerialNumber())
+                .purchaseDate(req.getPurchaseDate())
+                .purchaseCost(req.getPurchaseCost() != null ? req.getPurchaseCost() : BigDecimal.ZERO)
+                .warrantyExpiryDate(req.getWarrantyExpiryDate())
+                .vendor(req.getVendor())
+                .condition(req.getCondition() != null ? req.getCondition() : AssetCondition.GOOD)
+                .status(req.getStatus() != null ? req.getStatus() : AssetStatus.AVAILABLE)
+                .description(req.getDescription())
+                .invoiceFilename(invoiceName)
+                .invoiceContentType(invoiceMime)
+                .invoiceData(invoiceBytes)
+                .createdBy(creator)
+                .build());
+
+        recordHistory(saved, null, creator, "ASSET_CREATED", "Added asset " + saved.getAssetCode() + " (" + saved.getName() + ")");
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "ASSET_CREATED", "ASSET", saved.getId().toString(),
+                "Created asset " + saved.getAssetCode() + ": " + saved.getName(), null);
+        return toAssetDto(saved);
+    }
+
+    @Transactional
+    public AssetDto updateAsset(UUID assetId, SaveAssetRequest req, MultipartFile invoice, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        Asset asset = assetRepository.findByIdAndCompanyId(assetId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Asset not found"));
+        User actorUser = userRepository.findById(actor.getId()).orElse(null);
+
+        asset.setName(req.getName().trim());
+        asset.setCategory(req.getCategory());
+        asset.setBrand(req.getBrand());
+        asset.setModel(req.getModel());
+        asset.setSerialNumber(req.getSerialNumber());
+        asset.setPurchaseDate(req.getPurchaseDate());
+        if (req.getPurchaseCost() != null) asset.setPurchaseCost(req.getPurchaseCost());
+        asset.setWarrantyExpiryDate(req.getWarrantyExpiryDate());
+        asset.setVendor(req.getVendor());
+        if (req.getCondition() != null) asset.setCondition(req.getCondition());
+        if (req.getStatus() != null) {
+            if (req.getStatus() != AssetStatus.ALLOCATED && allocationRepository.existsByAssetIdAndStatus(assetId, AllocationStatus.ACTIVE)) {
+                throw ApiException.badRequest("Return or transfer the active allocation before changing asset status from ALLOCATED");
+            }
+            asset.setStatus(req.getStatus());
+        }
+        asset.setDescription(req.getDescription());
+
+        if (invoice != null && !invoice.isEmpty()) {
+            HiringService.validateDocumentFile(invoice);
+            try {
+                asset.setInvoiceData(invoice.getBytes());
+            } catch (IOException e) {
+                throw ApiException.badRequest("Failed to read invoice file");
+            }
+            String invoiceName = invoice.getOriginalFilename() != null ? invoice.getOriginalFilename().trim() : "invoice.pdf";
+            asset.setInvoiceFilename(invoiceName);
+            asset.setInvoiceContentType(HiringService.resolveContentType(invoiceName, invoice.getContentType()));
+        }
+
+        Asset saved = assetRepository.save(asset);
+        recordHistory(saved, null, actorUser, "ASSET_UPDATED", "Updated asset details (status=" + saved.getStatus() + ", condition=" + saved.getCondition() + ")");
+        return toAssetDto(saved);
+    }
+
+    @Transactional
+    public AssetDto retireAsset(UUID assetId, String reason, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        Asset asset = assetRepository.findByIdAndCompanyIdForUpdate(assetId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Asset not found"));
+        if (allocationRepository.existsByAssetIdAndStatus(assetId, AllocationStatus.ACTIVE)) {
+            throw ApiException.badRequest("Cannot retire an asset that is currently allocated to an employee. Return it first.");
+        }
+        asset.setStatus(AssetStatus.RETIRED);
+        Asset saved = assetRepository.save(asset);
+        User actorUser = userRepository.findById(actor.getId()).orElse(null);
+        recordHistory(saved, null, actorUser, "ASSET_RETIRED",
+                "Retired/disposed asset" + (reason != null && !reason.isBlank() ? ": " + reason.trim() : ""));
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "ASSET_RETIRED", "ASSET", assetId.toString(),
+                "Retired asset " + saved.getAssetCode(), null);
+        return toAssetDto(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public HiringService.ResumeFilePayload downloadInvoice(UUID assetId) {
+        UUID companyId = TenantContext.requireCompanyId();
+        Asset asset = assetRepository.findByIdAndCompanyId(assetId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Asset not found"));
+        if (asset.getInvoiceData() == null || asset.getInvoiceData().length == 0) {
+            throw ApiException.notFound("No invoice document uploaded for this asset");
+        }
+        return new HiringService.ResumeFilePayload(
+                asset.getInvoiceData(),
+                asset.getInvoiceFilename() != null ? asset.getInvoiceFilename() : "invoice.pdf",
+                asset.getInvoiceContentType() != null ? asset.getInvoiceContentType() : "application/pdf"
+        );
+    }
+
+    @Transactional
+    public AssetAllocationDto allocateAsset(AllocateAssetRequest req, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        Asset asset = assetRepository.findByIdAndCompanyIdForUpdate(req.getAssetId(), companyId)
+                .orElseThrow(() -> ApiException.notFound("Asset not found"));
+
+        if (asset.getStatus() != AssetStatus.AVAILABLE) {
+            throw ApiException.badRequest("Asset " + asset.getAssetCode() + " is not available for allocation (current status: " + asset.getStatus() + ")");
+        }
+        if (allocationRepository.existsByAssetIdAndStatus(asset.getId(), AllocationStatus.ACTIVE)) {
+            throw ApiException.conflict("Asset " + asset.getAssetCode() + " is already actively allocated to another employee");
+        }
+
+        CompanyMembership member = membershipRepository.findByIdAndCompanyId(req.getMembershipId(), companyId)
+                .orElseThrow(() -> ApiException.notFound("Employee not found"));
+        User actorUser = userRepository.findById(actor.getId()).orElse(null);
+
+        AssetCondition cond = req.getConditionAtAllocation() != null ? req.getConditionAtAllocation() : asset.getCondition();
+        AssetAllocation saved = allocationRepository.save(AssetAllocation.builder()
+                .company(asset.getCompany())
+                .asset(asset)
+                .membership(member)
+                .allocationDate(req.getAllocationDate() != null ? req.getAllocationDate() : LocalDate.now())
+                .expectedReturnDate(req.getExpectedReturnDate())
+                .status(AllocationStatus.ACTIVE)
+                .conditionAtAllocation(cond)
+                .allocationNotes(req.getAllocationNotes())
+                .allocatedBy(actorUser)
+                .build());
+
+        asset.setStatus(AssetStatus.ALLOCATED);
+        assetRepository.save(asset);
+
+        recordHistory(asset, member, actorUser, "ASSET_ALLOCATED",
+                "Allocated " + asset.getAssetCode() + " to " + member.getUser().getFullName());
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "ASSET_ALLOCATED", "ASSET_ALLOCATION", saved.getId().toString(),
+                "Allocated " + asset.getAssetCode() + " to " + member.getUser().getEmail(), null);
+        return toAllocationDto(saved);
+    }
+
+    @Transactional
+    public AssetAllocationDto returnAsset(UUID allocationId, ReturnAssetRequest req, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        AssetAllocation alloc = allocationRepository.findByIdAndCompanyId(allocationId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Allocation not found"));
+        if (alloc.getStatus() != AllocationStatus.ACTIVE) {
+            throw ApiException.badRequest("This allocation is already closed");
+        }
+        Asset asset = assetRepository.findByIdAndCompanyIdForUpdate(alloc.getAsset().getId(), companyId)
+                .orElseThrow(() -> ApiException.notFound("Asset not found"));
+        User actorUser = userRepository.findById(actor.getId()).orElse(null);
+
+        AssetCondition returnCond = req != null && req.getConditionAtReturn() != null
+                ? req.getConditionAtReturn() : asset.getCondition();
+
+        alloc.setStatus(AllocationStatus.RETURNED);
+        alloc.setActualReturnDate(req != null && req.getReturnDate() != null ? req.getReturnDate() : LocalDate.now());
+        alloc.setConditionAtReturn(returnCond);
+        alloc.setReturnNotes(req != null ? req.getReturnNotes() : null);
+        alloc.setReturnedBy(actorUser);
+        AssetAllocation saved = allocationRepository.save(alloc);
+
+        asset.setCondition(returnCond);
+        asset.setStatus(returnCond == AssetCondition.DAMAGED ? AssetStatus.DAMAGED : AssetStatus.AVAILABLE);
+        assetRepository.save(asset);
+
+        recordHistory(asset, alloc.getMembership(), actorUser, "ASSET_RETURNED",
+                "Returned " + asset.getAssetCode() + " from " + alloc.getMembership().getUser().getFullName() + " (condition: " + returnCond + ")");
+        return toAllocationDto(saved);
+    }
+
+    @Transactional
+    public AssetAllocationDto transferAsset(UUID allocationId, TransferAssetRequest req, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        AssetAllocation oldAlloc = allocationRepository.findByIdAndCompanyId(allocationId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Allocation not found"));
+        if (oldAlloc.getStatus() != AllocationStatus.ACTIVE) {
+            throw ApiException.badRequest("Only active allocations can be transferred");
+        }
+        Asset asset = assetRepository.findByIdAndCompanyIdForUpdate(oldAlloc.getAsset().getId(), companyId)
+                .orElseThrow(() -> ApiException.notFound("Asset not found"));
+        CompanyMembership target = membershipRepository.findByIdAndCompanyId(req.getTargetMembershipId(), companyId)
+                .orElseThrow(() -> ApiException.notFound("Target employee not found"));
+        User actorUser = userRepository.findById(actor.getId()).orElse(null);
+
+        LocalDate transferDate = req.getTransferDate() != null ? req.getTransferDate() : LocalDate.now();
+        oldAlloc.setStatus(AllocationStatus.TRANSFERRED);
+        oldAlloc.setActualReturnDate(transferDate);
+        oldAlloc.setReturnNotes("Transferred to " + target.getUser().getFullName());
+        oldAlloc.setReturnedBy(actorUser);
+        allocationRepository.save(oldAlloc);
+
+        AssetCondition cond = req.getConditionAtTransfer() != null ? req.getConditionAtTransfer() : asset.getCondition();
+        AssetAllocation newAlloc = allocationRepository.save(AssetAllocation.builder()
+                .company(asset.getCompany())
+                .asset(asset)
+                .membership(target)
+                .allocationDate(transferDate)
+                .expectedReturnDate(req.getExpectedReturnDate())
+                .status(AllocationStatus.ACTIVE)
+                .conditionAtAllocation(cond)
+                .allocationNotes(req.getNotes() != null ? req.getNotes() : "Transferred from " + oldAlloc.getMembership().getUser().getFullName())
+                .allocatedBy(actorUser)
+                .build());
+
+        asset.setCondition(cond);
+        asset.setStatus(AssetStatus.ALLOCATED);
+        assetRepository.save(asset);
+
+        recordHistory(asset, target, actorUser, "ASSET_TRANSFERRED",
+                "Transferred " + asset.getAssetCode() + " from " + oldAlloc.getMembership().getUser().getFullName() + " to " + target.getUser().getFullName());
+        return toAllocationDto(newAlloc);
+    }
+
+    @Transactional(readOnly = true)
+    public List<AssetAllocationDto> listAllocations(UUID membershipId, boolean activeOnly) {
+        UUID companyId = TenantContext.requireCompanyId();
+        List<AssetAllocation> list = membershipId != null
+                ? allocationRepository.findAllByCompanyIdAndMembershipIdOrderByCreatedAtDesc(companyId, membershipId)
+                : allocationRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
+        return list.stream()
+                .filter(a -> !activeOnly || a.getStatus() == AllocationStatus.ACTIVE)
+                .map(this::toAllocationDto)
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<AssetMaintenanceDto> listMaintenance(UUID assetId, MaintenanceStatus status) {
+        UUID companyId = TenantContext.requireCompanyId();
+        List<AssetMaintenance> list = assetId != null
+                ? maintenanceRepository.findAllByCompanyIdAndAssetIdOrderByCreatedAtDesc(companyId, assetId)
+                : maintenanceRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
+        return list.stream()
+                .filter(m -> status == null || m.getStatus() == status)
+                .map(this::toMaintenanceDto)
+                .toList();
+    }
+
+    @Transactional
+    public AssetMaintenanceDto createMaintenance(SaveMaintenanceRequest req, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        Asset asset = assetRepository.findByIdAndCompanyIdForUpdate(req.getAssetId(), companyId)
+                .orElseThrow(() -> ApiException.notFound("Asset not found"));
+        if (allocationRepository.existsByAssetIdAndStatus(asset.getId(), AllocationStatus.ACTIVE)) {
+            throw ApiException.badRequest("Return the asset from its current employee before placing it under maintenance.");
+        }
+        User actorUser = userRepository.findById(actor.getId()).orElse(null);
+
+        AssetMaintenance saved = maintenanceRepository.save(AssetMaintenance.builder()
+                .company(asset.getCompany())
+                .asset(asset)
+                .issueDescription(req.getIssueDescription().trim())
+                .maintenanceType(req.getMaintenanceType() != null ? req.getMaintenanceType() : MaintenanceType.REPAIR)
+                .vendor(req.getVendor())
+                .cost(req.getCost() != null ? req.getCost() : BigDecimal.ZERO)
+                .reportedDate(req.getReportedDate() != null ? req.getReportedDate() : LocalDate.now())
+                .status(MaintenanceStatus.OPEN)
+                .reportedBy(actorUser)
+                .build());
+
+        asset.setStatus(AssetStatus.UNDER_MAINTENANCE);
+        if (saved.getMaintenanceType() == MaintenanceType.DAMAGE) {
+            asset.setCondition(AssetCondition.DAMAGED);
+        }
+        assetRepository.save(asset);
+
+        recordHistory(asset, null, actorUser, "MAINTENANCE_LOGGED",
+                "Logged " + saved.getMaintenanceType() + ": " + saved.getIssueDescription());
+        return toMaintenanceDto(saved);
+    }
+
+    @Transactional
+    public AssetMaintenanceDto resolveMaintenance(UUID maintenanceId, ResolveMaintenanceRequest req, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        AssetMaintenance m = maintenanceRepository.findByIdAndCompanyId(maintenanceId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Maintenance record not found"));
+        Asset asset = assetRepository.findByIdAndCompanyIdForUpdate(m.getAsset().getId(), companyId)
+                .orElseThrow(() -> ApiException.notFound("Asset not found"));
+        User actorUser = userRepository.findById(actor.getId()).orElse(null);
+
+        m.setStatus(req.getStatus());
+        if (req.getFinalCost() != null) m.setCost(req.getFinalCost());
+        if (req.getResolutionNotes() != null) m.setResolutionNotes(req.getResolutionNotes());
+        if (req.getStatus() == MaintenanceStatus.COMPLETED || req.getStatus() == MaintenanceStatus.CANCELLED) {
+            m.setCompletedDate(LocalDate.now());
+            AssetCondition nextCond = req.getResultingCondition() != null ? req.getResultingCondition() : AssetCondition.GOOD;
+            asset.setCondition(nextCond);
+            asset.setStatus(nextCond == AssetCondition.DAMAGED ? AssetStatus.DAMAGED : AssetStatus.AVAILABLE);
+            assetRepository.save(asset);
+        }
+        AssetMaintenance saved = maintenanceRepository.save(m);
+        recordHistory(asset, null, actorUser, "MAINTENANCE_UPDATED",
+                "Maintenance " + saved.getStatus() + (saved.getResolutionNotes() != null ? ": " + saved.getResolutionNotes() : ""));
+        return toMaintenanceDto(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public List<AssetHistoryDto> listHistory(UUID assetId) {
+        UUID companyId = TenantContext.requireCompanyId();
+        List<AssetHistory> list = assetId != null
+                ? historyRepository.findAllByCompanyIdAndAssetIdOrderByCreatedAtDesc(companyId, assetId)
+                : historyRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
+        return list.stream().map(this::toHistoryDto).toList();
+    }
+
+    private void recordHistory(Asset asset, CompanyMembership member, User actor, String action, String details) {
+        historyRepository.save(AssetHistory.builder()
+                .company(asset.getCompany())
+                .asset(asset)
+                .membership(member)
+                .action(action)
+                .details(details)
+                .actorUser(actor)
+                .build());
+    }
+
+    private AssetDto toAssetDto(Asset a) {
+        Optional<AssetAllocation> active = allocationRepository.findByAssetIdAndStatus(a.getId(), AllocationStatus.ACTIVE);
+        return AssetDto.builder()
+                .id(a.getId())
+                .assetCode(a.getAssetCode())
+                .name(a.getName())
+                .category(a.getCategory())
+                .brand(a.getBrand())
+                .model(a.getModel())
+                .serialNumber(a.getSerialNumber())
+                .purchaseDate(a.getPurchaseDate())
+                .purchaseCost(a.getPurchaseCost())
+                .warrantyExpiryDate(a.getWarrantyExpiryDate())
+                .vendor(a.getVendor())
+                .condition(a.getCondition())
+                .status(a.getStatus())
+                .description(a.getDescription())
+                .invoiceFilename(a.getInvoiceFilename())
+                .hasInvoice(a.getInvoiceData() != null && a.getInvoiceData().length > 0)
+                .currentAllocationId(active.map(AssetAllocation::getId).orElse(null))
+                .allocatedToMembershipId(active.map(al -> al.getMembership().getId()).orElse(null))
+                .allocatedToName(active.map(al -> al.getMembership().getUser().getFullName()).orElse(null))
+                .allocatedToEmployeeId(active.map(al -> al.getMembership().getEmployeeId()).orElse(null))
+                .allocationDate(active.map(AssetAllocation::getAllocationDate).orElse(null))
+                .createdAt(a.getCreatedAt())
+                .build();
+    }
+
+    private AssetAllocationDto toAllocationDto(AssetAllocation al) {
+        return AssetAllocationDto.builder()
+                .id(al.getId())
+                .assetId(al.getAsset().getId())
+                .assetCode(al.getAsset().getAssetCode())
+                .assetName(al.getAsset().getName())
+                .assetCategory(al.getAsset().getCategory())
+                .membershipId(al.getMembership().getId())
+                .employeeName(al.getMembership().getUser().getFullName())
+                .employeeId(al.getMembership().getEmployeeId())
+                .allocationDate(al.getAllocationDate())
+                .expectedReturnDate(al.getExpectedReturnDate())
+                .actualReturnDate(al.getActualReturnDate())
+                .status(al.getStatus())
+                .conditionAtAllocation(al.getConditionAtAllocation())
+                .conditionAtReturn(al.getConditionAtReturn())
+                .allocationNotes(al.getAllocationNotes())
+                .returnNotes(al.getReturnNotes())
+                .allocatedByName(al.getAllocatedBy() != null ? al.getAllocatedBy().getFullName() : null)
+                .createdAt(al.getCreatedAt())
+                .build();
+    }
+
+    private AssetMaintenanceDto toMaintenanceDto(AssetMaintenance m) {
+        return AssetMaintenanceDto.builder()
+                .id(m.getId())
+                .assetId(m.getAsset().getId())
+                .assetCode(m.getAsset().getAssetCode())
+                .assetName(m.getAsset().getName())
+                .issueDescription(m.getIssueDescription())
+                .maintenanceType(m.getMaintenanceType())
+                .vendor(m.getVendor())
+                .cost(m.getCost())
+                .reportedDate(m.getReportedDate())
+                .completedDate(m.getCompletedDate())
+                .status(m.getStatus())
+                .resolutionNotes(m.getResolutionNotes())
+                .reportedByName(m.getReportedBy() != null ? m.getReportedBy().getFullName() : null)
+                .createdAt(m.getCreatedAt())
+                .build();
+    }
+
+    private AssetHistoryDto toHistoryDto(AssetHistory h) {
+        return AssetHistoryDto.builder()
+                .id(h.getId())
+                .assetId(h.getAsset().getId())
+                .assetCode(h.getAsset().getAssetCode())
+                .assetName(h.getAsset().getName())
+                .employeeName(h.getMembership() != null ? h.getMembership().getUser().getFullName() : null)
+                .action(h.getAction())
+                .details(h.getDetails())
+                .actorName(h.getActorUser() != null ? h.getActorUser().getFullName() : "System")
+                .createdAt(h.getCreatedAt())
+                .build();
+    }
+}

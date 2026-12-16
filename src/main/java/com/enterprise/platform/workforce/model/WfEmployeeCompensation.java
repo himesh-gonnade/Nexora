@@ -47,9 +47,48 @@ public class WfEmployeeCompensation extends BaseEntity {
     @Builder.Default
     private BigDecimal annualCtc = BigDecimal.ZERO;
 
+    @Column(name = "monthly_ctc", nullable = false, precision = 14, scale = 2)
+    @Builder.Default
+    private BigDecimal monthlyCtc = BigDecimal.ZERO;
+
+    @Column(name = "monthly_gross_salary", nullable = false, precision = 14, scale = 2)
+    @Builder.Default
+    private BigDecimal monthlyGrossSalary = BigDecimal.ZERO;
+
+    @Column(name = "basic_salary", nullable = false, precision = 14, scale = 2)
+    @Builder.Default
+    private BigDecimal basicSalary = BigDecimal.ZERO;
+
+    @Column(name = "hra", nullable = false, precision = 14, scale = 2)
+    @Builder.Default
+    private BigDecimal hra = BigDecimal.ZERO;
+
+    @Column(name = "special_allowances", nullable = false, precision = 14, scale = 2)
+    @Builder.Default
+    private BigDecimal specialAllowances = BigDecimal.ZERO;
+
+    @Column(name = "other_allowances", nullable = false, precision = 14, scale = 2)
+    @Builder.Default
+    private BigDecimal otherAllowances = BigDecimal.ZERO;
+
     @Column(name = "allowances", nullable = false, precision = 14, scale = 2)
     @Builder.Default
     private BigDecimal allowances = BigDecimal.ZERO;
+
+    @Column(name = "provident_fund", nullable = false, precision = 14, scale = 2)
+    @Builder.Default
+    private BigDecimal providentFund = BigDecimal.ZERO;
+
+    @Column(name = "professional_tax", nullable = false, precision = 14, scale = 2)
+    @Builder.Default
+    private BigDecimal professionalTax = BigDecimal.ZERO;
+
+    @Column(name = "other_deductions", nullable = false, precision = 14, scale = 2)
+    @Builder.Default
+    private BigDecimal otherDeductions = BigDecimal.ZERO;
+
+    @Column(name = "revision_reason", columnDefinition = "TEXT")
+    private String revisionReason;
 
     @Column(name = "project_id")
     private java.util.UUID projectId;

@@ -155,10 +155,47 @@ public class WorkforcePayrollService {
                     compensationRepository.save(old);
                 });
 
+        BigDecimal hra = nz(req.getHra());
+        BigDecimal specialAllowances = nz(req.getSpecialAllowances());
+        BigDecimal otherAllowances = nz(req.getOtherAllowances());
+        BigDecimal totalAllowances = nz(req.getAllowances());
+        BigDecimal componentAllowances = hra.add(specialAllowances).add(otherAllowances);
+        if (componentAllowances.compareTo(BigDecimal.ZERO) > 0) {
+            totalAllowances = componentAllowances;
+        }
+
+        BigDecimal pf = nz(req.getProvidentFund());
+        BigDecimal pt = nz(req.getProfessionalTax());
+        BigDecimal otherDed = nz(req.getOtherDeductions());
+        BigDecimal totalDeductions = nz(req.getDefaultDeductions());
+        BigDecimal componentDeductions = pf.add(pt).add(otherDed);
+        if (componentDeductions.compareTo(BigDecimal.ZERO) > 0) {
+            totalDeductions = componentDeductions;
+        }
+
+        BigDecimal basicSal = nz(req.getBasicSalary());
+        BigDecimal monthlyGross = nz(req.getMonthlyGrossSalary());
         BigDecimal monthly = nz(req.getMonthlySalary());
+        if (monthlyGross.compareTo(BigDecimal.ZERO) == 0 && (basicSal.compareTo(BigDecimal.ZERO) > 0 || totalAllowances.compareTo(BigDecimal.ZERO) > 0)) {
+            monthlyGross = basicSal.add(totalAllowances);
+        }
+        if (monthly.compareTo(BigDecimal.ZERO) == 0 && monthlyGross.compareTo(BigDecimal.ZERO) > 0) {
+            monthly = monthlyGross;
+        } else if (monthlyGross.compareTo(BigDecimal.ZERO) == 0 && monthly.compareTo(BigDecimal.ZERO) > 0) {
+            monthlyGross = monthly;
+        }
+
+        BigDecimal monthlyCtc = nz(req.getMonthlyCtc());
         BigDecimal annualCtc = nz(req.getAnnualCtc());
-        if (req.getCompensationModel() == CompensationModel.MONTHLY_FIXED && annualCtc.compareTo(BigDecimal.ZERO) == 0 && monthly.compareTo(BigDecimal.ZERO) > 0) {
-            annualCtc = monthly.multiply(BigDecimal.valueOf(12)).setScale(2, RoundingMode.HALF_UP);
+        if (req.getCompensationModel() == CompensationModel.MONTHLY_FIXED) {
+            if (annualCtc.compareTo(BigDecimal.ZERO) == 0 && monthlyCtc.compareTo(BigDecimal.ZERO) > 0) {
+                annualCtc = monthlyCtc.multiply(BigDecimal.valueOf(12)).setScale(2, RoundingMode.HALF_UP);
+            } else if (annualCtc.compareTo(BigDecimal.ZERO) == 0 && monthlyGross.compareTo(BigDecimal.ZERO) > 0) {
+                annualCtc = monthlyGross.multiply(BigDecimal.valueOf(12)).setScale(2, RoundingMode.HALF_UP);
+            }
+            if (monthlyCtc.compareTo(BigDecimal.ZERO) == 0 && annualCtc.compareTo(BigDecimal.ZERO) > 0) {
+                monthlyCtc = annualCtc.divide(BigDecimal.valueOf(12), 2, RoundingMode.HALF_UP);
+            }
         }
 
         WfEmployeeCompensation saved = compensationRepository.save(WfEmployeeCompensation.builder()
@@ -170,7 +207,17 @@ public class WorkforcePayrollService {
                 .dailyRate(nz(req.getDailyRate()))
                 .hourlyRate(nz(req.getHourlyRate()))
                 .annualCtc(annualCtc)
-                .allowances(nz(req.getAllowances()))
+                .monthlyCtc(monthlyCtc)
+                .monthlyGrossSalary(monthlyGross)
+                .basicSalary(basicSal)
+                .hra(hra)
+                .specialAllowances(specialAllowances)
+                .otherAllowances(otherAllowances)
+                .allowances(totalAllowances)
+                .providentFund(pf)
+                .professionalTax(pt)
+                .otherDeductions(otherDed)
+                .revisionReason(req.getRevisionReason())
                 .projectId(req.getProjectId())
                 .milestonePaymentType(req.getMilestonePaymentType())
                 .projectAmount(nz(req.getProjectAmount()))
@@ -178,7 +225,7 @@ public class WorkforcePayrollService {
                 .notes(req.getNotes())
                 .defaultIncentives(nz(req.getDefaultIncentives()))
                 .defaultBonus(nz(req.getDefaultBonus()))
-                .defaultDeductions(nz(req.getDefaultDeductions()))
+                .defaultDeductions(totalDeductions)
                 .payrollFrequency(req.getPayrollFrequency() != null ? req.getPayrollFrequency() : "MONTHLY")
                 .effectiveFrom(req.getEffectiveFrom())
                 .effectiveTo(req.getEffectiveTo())
@@ -310,9 +357,18 @@ public class WorkforcePayrollService {
                     .map(WfProjectMilestone::getAmount)
                     .reduce(BigDecimal.ZERO, BigDecimal::add);
 
+            boolean hasStructuredBreakdown = comp.getCompensationModel() == CompensationModel.MONTHLY_FIXED
+                    && comp.getBasicSalary() != null && comp.getBasicSalary().compareTo(BigDecimal.ZERO) > 0;
+
+            BigDecimal allowances = nz(comp.getAllowances());
+            BigDecimal proratedAllowances = hasStructuredBreakdown && scheduledDays.compareTo(BigDecimal.ZERO) > 0
+                    ? allowances.multiply(payableDays).divide(scheduledDays, 2, RoundingMode.HALF_UP)
+                    : allowances;
+
             BigDecimal basicSalary = switch (comp.getCompensationModel()) {
                 case MONTHLY_FIXED -> scheduledDays.compareTo(BigDecimal.ZERO) > 0
-                        ? comp.getMonthlySalary().multiply(payableDays).divide(scheduledDays, 2, RoundingMode.HALF_UP)
+                        ? (hasStructuredBreakdown ? comp.getBasicSalary() : comp.getMonthlySalary())
+                                .multiply(payableDays).divide(scheduledDays, 2, RoundingMode.HALF_UP)
                         : BigDecimal.ZERO;
                 case DAILY_WAGE -> comp.getDailyRate().multiply(payableDays).setScale(2, RoundingMode.HALF_UP);
                 case HOURLY -> comp.getHourlyRate().multiply(approvedHours).setScale(2, RoundingMode.HALF_UP);
@@ -322,12 +378,11 @@ public class WorkforcePayrollService {
             BigDecimal effectiveProjectEarnings = comp.getCompensationModel() == CompensationModel.PROJECT_BASED
                     ? BigDecimal.ZERO : projectEarnings;
 
-            BigDecimal allowances = nz(comp.getAllowances());
             BigDecimal incentives = nz(comp.getDefaultIncentives());
             BigDecimal bonus = nz(comp.getDefaultBonus());
             BigDecimal deductions = nz(comp.getDefaultDeductions());
             BigDecimal leaveDeductions = BigDecimal.ZERO;
-            BigDecimal grossSalary = basicSalary.add(allowances).add(effectiveProjectEarnings).add(incentives).add(bonus)
+            BigDecimal grossSalary = basicSalary.add(proratedAllowances).add(effectiveProjectEarnings).add(incentives).add(bonus)
                     .setScale(2, RoundingMode.HALF_UP);
 
             Map<String, BigDecimal> vars = new HashMap<>();
@@ -353,7 +408,7 @@ public class WorkforcePayrollService {
                     ? comp.getSalaryStructure().getRoundingRule()
                     : RoundingRule.ROUND_HALF_UP_2;
 
-            BigDecimal net = SalaryFormulaEngine.evaluate(formula, vars, rule).add(allowances);
+            BigDecimal net = SalaryFormulaEngine.evaluate(formula, vars, rule).add(proratedAllowances);
             if (effectiveProjectEarnings.compareTo(BigDecimal.ZERO) > 0 && !formula.toUpperCase(Locale.ROOT).contains("APPROVED_PROJECT_EARNINGS")) {
                 net = net.add(effectiveProjectEarnings);
             }
@@ -370,10 +425,12 @@ public class WorkforcePayrollService {
             rec.setPayableDays(payableDays);
             rec.setApprovedHours(approvedHours);
             rec.setBasicSalary(basicSalary);
-            rec.setAllowances(allowances);
+            rec.setAllowances(proratedAllowances);
             rec.setGrossSalary(grossSalary);
             rec.setAnnualCtc(nz(comp.getAnnualCtc()));
-            rec.setMonthlyCtc(comp.getCompensationModel() == CompensationModel.MONTHLY_FIXED ? nz(comp.getMonthlySalary()) : grossSalary);
+            rec.setMonthlyCtc(comp.getMonthlyCtc() != null && comp.getMonthlyCtc().compareTo(BigDecimal.ZERO) > 0
+                    ? comp.getMonthlyCtc()
+                    : (comp.getCompensationModel() == CompensationModel.MONTHLY_FIXED ? nz(comp.getMonthlySalary()) : grossSalary));
             rec.setProjectEarnings(projectEarnings);
             rec.setIncentives(incentives);
             rec.setBonus(bonus);
@@ -685,7 +742,18 @@ public class WorkforcePayrollService {
                 .salaryStructureName(c.getSalaryStructure() != null ? c.getSalaryStructure().getName() : null)
                 .compensationModel(c.getCompensationModel())
                 .monthlySalary(c.getMonthlySalary()).dailyRate(c.getDailyRate()).hourlyRate(c.getHourlyRate())
-                .annualCtc(c.getAnnualCtc()).allowances(c.getAllowances())
+                .annualCtc(c.getAnnualCtc())
+                .monthlyCtc(c.getMonthlyCtc())
+                .monthlyGrossSalary(c.getMonthlyGrossSalary())
+                .basicSalary(c.getBasicSalary())
+                .hra(c.getHra())
+                .specialAllowances(c.getSpecialAllowances())
+                .otherAllowances(c.getOtherAllowances())
+                .allowances(c.getAllowances())
+                .providentFund(c.getProvidentFund())
+                .professionalTax(c.getProfessionalTax())
+                .otherDeductions(c.getOtherDeductions())
+                .revisionReason(c.getRevisionReason())
                 .projectId(c.getProjectId()).projectName(projName)
                 .milestonePaymentType(c.getMilestonePaymentType()).projectAmount(c.getProjectAmount())
                 .completionCriteria(c.getCompletionCriteria()).notes(c.getNotes())

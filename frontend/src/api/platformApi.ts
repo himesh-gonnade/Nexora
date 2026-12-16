@@ -795,13 +795,29 @@ export const platformApi = {
     (await apiClient.delete<ApiResponse<CandidateProfile>>('/api/v1/candidate/profile/resume')).data.data,
   browsePublishedJobs: async () =>
     (await apiClient.get<ApiResponse<JobOpening[]>>('/api/v1/candidate/jobs')).data.data,
-  applyForJob: async (jobId: string, coverLetter?: string, formResponses?: Record<string, string>) =>
-    (
+  applyForJob: async (
+    jobId: string,
+    coverLetter?: string,
+    formResponses?: Record<string, string>,
+    resumeFile?: File | null
+  ) => {
+    if (resumeFile) {
+      const formData = new FormData();
+      formData.append('data', JSON.stringify({ coverLetter, formResponses }));
+      formData.append('resume', resumeFile);
+      return (
+        await apiClient.post<ApiResponse<JobApplication>>(`/api/v1/candidate/jobs/${jobId}/apply`, formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        })
+      ).data.data;
+    }
+    return (
       await apiClient.post<ApiResponse<JobApplication>>(`/api/v1/candidate/jobs/${jobId}/apply`, {
         coverLetter,
         formResponses,
       })
-    ).data.data,
+    ).data.data;
+  },
   listCandidateApplications: async () =>
     (await apiClient.get<ApiResponse<JobApplication[]>>('/api/v1/candidate/applications')).data.data,
   listCandidateInterviews: async () =>

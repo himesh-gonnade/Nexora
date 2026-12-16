@@ -301,10 +301,13 @@ export const CandidateDetailsPage: React.FC = () => {
     try {
       const rawBlob = await platformApi.downloadApplicationResume(app.id);
       const filename = (app.resumeFilename || '').toLowerCase();
-      const mime =
-        filename.endsWith('.pdf')
-          ? 'application/pdf'
-          : rawBlob.type || 'application/octet-stream';
+      const mime = filename.endsWith('.pdf')
+        ? 'application/pdf'
+        : filename.endsWith('.png')
+          ? 'image/png'
+          : filename.endsWith('.jpg') || filename.endsWith('.jpeg')
+            ? 'image/jpeg'
+            : app.resumeContentType || rawBlob.type || 'application/octet-stream';
       const typedBlob = new Blob([rawBlob], { type: mime });
       const objectUrl = URL.createObjectURL(typedBlob);
       setResumePreviewMime(mime);
@@ -384,6 +387,9 @@ export const CandidateDetailsPage: React.FC = () => {
   const isPdfPreview =
     resumePreviewMime === 'application/pdf' ||
     (app?.resumeFilename || '').toLowerCase().endsWith('.pdf');
+  const isImagePreview =
+    resumePreviewMime.startsWith('image/') ||
+    /\.(png|jpe?g)$/i.test(app?.resumeFilename || '');
 
   return (
     <AppShell
@@ -816,9 +822,12 @@ export const CandidateDetailsPage: React.FC = () => {
                         <div className="text-sm font-semibold text-slate-900 truncate">
                           {app.resumeFilename || 'Candidate Resume'}
                         </div>
-                        {app.resumeSizeBytes && (
-                          <div className="text-xs text-slate-500">{formatFileSize(app.resumeSizeBytes)}</div>
-                        )}
+                        <div className="text-xs text-slate-500 flex flex-wrap gap-2">
+                          {app.resumeSizeBytes && <span>{formatFileSize(app.resumeSizeBytes)}</span>}
+                          {app.resumeUploadedAt && (
+                            <span>· Uploaded {new Date(app.resumeUploadedAt).toLocaleString()}</span>
+                          )}
+                        </div>
                       </div>
                     </div>
 
@@ -1282,7 +1291,7 @@ export const CandidateDetailsPage: React.FC = () => {
               </div>
 
               <div className="flex items-center gap-2">
-                {isPdfPreview && (
+                {(isPdfPreview || isImagePreview) && (
                   <a
                     href={resumePreviewUrl}
                     target="_blank"
@@ -1320,6 +1329,14 @@ export const CandidateDetailsPage: React.FC = () => {
                   title="Candidate Resume Preview"
                   className="w-full h-full bg-white border-0"
                 />
+              ) : isImagePreview ? (
+                <div className="h-full w-full flex items-center justify-center p-6 overflow-auto bg-slate-900/5">
+                  <img
+                    src={resumePreviewUrl}
+                    alt={app.resumeFilename || 'Candidate Document Preview'}
+                    className="max-h-full max-w-full object-contain rounded-lg shadow-sm bg-white"
+                  />
+                </div>
               ) : (
                 <div className="h-full flex flex-col items-center justify-center p-8 text-center space-y-4 bg-white">
                   <div className="h-14 w-14 rounded-2xl bg-slate-100 text-slate-400 flex items-center justify-center">

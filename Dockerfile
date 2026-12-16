@@ -6,6 +6,7 @@ COPY .mvn/ .mvn/
 COPY mvnw pom.xml ./
 RUN ./mvnw dependency:go-offline -B
 
+ENV MAVEN_OPTS="-Xms128m -Xmx512m"
 COPY src/ src/
 RUN ./mvnw package -DskipTests -B
 

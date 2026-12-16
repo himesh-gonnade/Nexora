@@ -1,6 +1,7 @@
 package com.enterprise.platform.workforce.service;
 
 import com.enterprise.platform.audit.AuditService;
+import com.enterprise.platform.common.PageResponse;
 import com.enterprise.platform.company.Company;
 import com.enterprise.platform.company.CompanyMembership;
 import com.enterprise.platform.company.CompanyMembershipRepository;
@@ -292,6 +293,81 @@ public class WorkforceAttendanceService {
                 ? attendanceRepository.findAllByCompanyIdAndMembershipIdAndAttendanceDateBetweenOrderByAttendanceDateAsc(companyId, membershipId, from, to)
                 : attendanceRepository.findAllByCompanyIdAndAttendanceDateBetweenOrderByAttendanceDateAsc(companyId, from, to);
         return list.stream().map(this::toRecordDto).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public PageResponse<AttendanceRecordDto> searchAttendance(
+            LocalDate from,
+            LocalDate to,
+            LocalDate specificDate,
+            List<UUID> membershipIds,
+            List<AttendanceStatus> statuses,
+            AttendanceSource source,
+            BigDecimal minHours,
+            BigDecimal maxHours,
+            BigDecimal payableDay,
+            String sortBy,
+            String sortDir,
+            int page,
+            int size
+    ) {
+        UUID companyId = TenantContext.requireCompanyId();
+        LocalDate effectiveFrom = specificDate != null ? specificDate : (from != null ? from : LocalDate.now().withDayOfMonth(1));
+        LocalDate effectiveTo = specificDate != null ? specificDate : (to != null ? to : LocalDate.now());
+
+        List<WfAttendanceRecord> raw = attendanceRepository
+                .findAllByCompanyIdAndAttendanceDateBetweenOrderByAttendanceDateAsc(companyId, effectiveFrom, effectiveTo);
+
+        java.util.Set<UUID> memberFilter = membershipIds != null && !membershipIds.isEmpty()
+                ? new java.util.HashSet<>(membershipIds) : null;
+        java.util.Set<AttendanceStatus> statusFilter = statuses != null && !statuses.isEmpty()
+                ? new java.util.HashSet<>(statuses) : null;
+
+        int minMinutes = minHours != null ? minHours.multiply(BigDecimal.valueOf(60)).intValue() : -1;
+        int maxMinutes = maxHours != null ? maxHours.multiply(BigDecimal.valueOf(60)).intValue() : Integer.MAX_VALUE;
+
+        List<AttendanceRecordDto> filtered = raw.stream()
+                .filter(r -> memberFilter == null || memberFilter.contains(r.getMembership().getId()))
+                .filter(r -> statusFilter == null || statusFilter.contains(r.getStatus()))
+                .filter(r -> source == null || r.getSource() == source)
+                .filter(r -> r.getApprovedMinutes() >= minMinutes && r.getApprovedMinutes() <= maxMinutes)
+                .filter(r -> payableDay == null || (r.getPayableDayFraction() != null && r.getPayableDayFraction().compareTo(payableDay) == 0))
+                .map(this::toRecordDto)
+                .sorted((a, b) -> {
+                    int cmp;
+                    String key = sortBy != null ? sortBy : "date";
+                    cmp = switch (key) {
+                        case "employee" -> nullSafe(a.getEmployeeName()).compareToIgnoreCase(nullSafe(b.getEmployeeName()));
+                        case "hours" -> Integer.compare(a.getApprovedMinutes(), b.getApprovedMinutes());
+                        case "status" -> a.getStatus().name().compareTo(b.getStatus().name());
+                        case "payable" -> (a.getPayableDayFraction() != null ? a.getPayableDayFraction() : BigDecimal.ZERO)
+                                .compareTo(b.getPayableDayFraction() != null ? b.getPayableDayFraction() : BigDecimal.ZERO);
+                        case "source" -> a.getSource().name().compareTo(b.getSource().name());
+                        default -> a.getAttendanceDate().compareTo(b.getAttendanceDate());
+                    };
+                    return "asc".equalsIgnoreCase(sortDir) ? cmp : -cmp;
+                })
+                .toList();
+
+        int safePage = Math.max(0, page);
+        int safeSize = Math.min(Math.max(1, size), 100);
+        int start = Math.min(safePage * safeSize, filtered.size());
+        int end = Math.min(start + safeSize, filtered.size());
+        List<AttendanceRecordDto> content = filtered.subList(start, end);
+        int totalPages = filtered.isEmpty() ? 0 : (int) Math.ceil((double) filtered.size() / safeSize);
+
+        return PageResponse.<AttendanceRecordDto>builder()
+                .content(content)
+                .page(safePage)
+                .size(safeSize)
+                .totalElements(filtered.size())
+                .totalPages(totalPages)
+                .last(safePage + 1 >= totalPages)
+                .build();
+    }
+
+    private String nullSafe(String s) {
+        return s == null ? "" : s;
     }
 
     @Transactional(readOnly = true)

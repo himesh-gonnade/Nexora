@@ -21,6 +21,9 @@ import type {
   WfPayrollPeriod,
   WfPayrollRecord,
   WfProject,
+  WfProjectActivity,
+  WfProjectDocument,
+  WfProjectTask,
   WfSalaryStructure,
   WfWorkReport,
   WorkEntryStatus,
@@ -40,25 +43,76 @@ export const workforceApi = {
   // Projects
   listProjects: async (includeArchived = false) =>
     (await apiClient.get<ApiResponse<WfProject[]>>(`/api/v1/workforce/projects?includeArchived=${includeArchived}`)).data.data,
+  getProject: async (id: string) =>
+    (await apiClient.get<ApiResponse<WfProject>>(`/api/v1/workforce/projects/${id}`)).data.data,
   createProject: async (payload: {
     name: string; description?: string; objectives?: string; startDate?: string; deadline?: string;
     priority?: WorkPriority; status?: ProjectStatus; managerUserId?: string; budgetAmount?: number;
   }) => (await apiClient.post<ApiResponse<WfProject>>('/api/v1/workforce/projects', payload)).data.data,
   updateProject: async (id: string, payload: Record<string, unknown>) =>
     (await apiClient.put<ApiResponse<WfProject>>(`/api/v1/workforce/projects/${id}`, payload)).data.data,
-  assignMember: async (projectId: string, membershipId: string, roleOnProject = 'MEMBER') =>
-    (await apiClient.post(`/api/v1/workforce/projects/${projectId}/members`, { membershipId, roleOnProject })).data.data,
+  assignMember: async (projectId: string, membershipId: string, roleOnProject = 'MEMBER', responsibilities?: string) =>
+    (await apiClient.post(`/api/v1/workforce/projects/${projectId}/members`, { membershipId, roleOnProject, responsibilities })).data.data,
   removeMember: async (projectId: string, membershipId: string) =>
     await apiClient.delete(`/api/v1/workforce/projects/${projectId}/members/${membershipId}`),
   createTask: async (projectId: string, payload: {
-    title: string; description?: string; assigneeMembershipId?: string; dueDate?: string;
+    title: string; description?: string; assigneeMembershipId?: string; startDate?: string; dueDate?: string;
     estimatedHours?: number; priority?: WorkPriority; parentTaskId?: string;
-  }) => (await apiClient.post(`/api/v1/workforce/projects/${projectId}/tasks`, payload)).data.data,
+  }) => (await apiClient.post<ApiResponse<WfProjectTask>>(`/api/v1/workforce/projects/${projectId}/tasks`, payload)).data.data,
   updateTask: async (taskId: string, payload: {
+    title?: string; description?: string; startDate?: string; dueDate?: string; priority?: WorkPriority;
     status?: ProjectTaskStatus; progressPercent?: number; feedback?: string; assigneeMembershipId?: string;
-  }) => (await apiClient.put(`/api/v1/workforce/tasks/${taskId}`, payload)).data.data,
+  }) => (await apiClient.put<ApiResponse<WfProjectTask>>(`/api/v1/workforce/tasks/${taskId}`, payload)).data.data,
+  deleteTask: async (taskId: string) =>
+    await apiClient.delete(`/api/v1/workforce/tasks/${taskId}`),
+  listIndependentTasks: async (params?: { assigneeMembershipId?: string; priority?: WorkPriority; status?: ProjectTaskStatus }) => {
+    const q = new URLSearchParams();
+    if (params?.assigneeMembershipId) q.set('assigneeMembershipId', params.assigneeMembershipId);
+    if (params?.priority) q.set('priority', params.priority);
+    if (params?.status) q.set('status', params.status);
+    const qs = q.toString() ? `?${q.toString()}` : '';
+    return (await apiClient.get<ApiResponse<WfProjectTask[]>>(`/api/v1/workforce/independent-tasks${qs}`)).data.data;
+  },
+  createIndependentTasks: async (
+    payload: {
+      title: string; description?: string; assigneeMembershipIds?: string[]; startDate?: string; dueDate?: string;
+      estimatedHours?: number; priority?: WorkPriority;
+    },
+    attachment?: File | null
+  ) => {
+    if (attachment) {
+      const fd = new FormData();
+      fd.append('data', JSON.stringify(payload));
+      fd.append('attachment', attachment);
+      return (
+        await apiClient.post<ApiResponse<WfProjectTask[]>>('/api/v1/workforce/independent-tasks', fd, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        })
+      ).data.data;
+    }
+    return (await apiClient.post<ApiResponse<WfProjectTask[]>>('/api/v1/workforce/independent-tasks', payload)).data.data;
+  },
+  downloadTaskAttachment: async (taskId: string) =>
+    (await apiClient.get<Blob>(`/api/v1/workforce/tasks/${taskId}/attachment`, { responseType: 'blob' })).data,
+  listProjectDocuments: async (projectId: string) =>
+    (await apiClient.get<ApiResponse<WfProjectDocument[]>>(`/api/v1/workforce/projects/${projectId}/documents`)).data.data,
+  uploadProjectDocument: async (projectId: string, file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return (
+      await apiClient.post<ApiResponse<WfProjectDocument>>(`/api/v1/workforce/projects/${projectId}/documents`, fd, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+    ).data.data;
+  },
+  downloadProjectDocument: async (docId: string) =>
+    (await apiClient.get<Blob>(`/api/v1/workforce/project-documents/${docId}/download`, { responseType: 'blob' })).data,
+  deleteProjectDocument: async (docId: string) =>
+    await apiClient.delete(`/api/v1/workforce/project-documents/${docId}`),
+  listProjectActivities: async (projectId: string) =>
+    (await apiClient.get<ApiResponse<WfProjectActivity[]>>(`/api/v1/workforce/projects/${projectId}/activities`)).data.data,
   createMilestone: async (projectId: string, payload: {
-    title: string; membershipId?: string; amount: number; dueDate?: string; deliverableNotes?: string;
+    title: string; description?: string; membershipId?: string; amount: number; dueDate?: string; deliverableNotes?: string;
   }) => (await apiClient.post(`/api/v1/workforce/projects/${projectId}/milestones`, payload)).data.data,
   updateMilestoneStatus: async (milestoneId: string, status: MilestoneStatus) =>
     (await apiClient.patch(`/api/v1/workforce/milestones/${milestoneId}/status?status=${status}`)).data.data,
@@ -92,6 +146,48 @@ export const workforceApi = {
     const qs = membershipId ? `&membershipId=${membershipId}` : '';
     return (await apiClient.get<ApiResponse<WfAttendanceRecord[]>>(`/api/v1/workforce/attendance?from=${from}&to=${to}${qs}`)).data.data;
   },
+  searchAttendance: async (params: {
+    from?: string;
+    to?: string;
+    date?: string;
+    membershipIds?: string[];
+    statuses?: AttendanceStatus[];
+    source?: string;
+    minHours?: string;
+    maxHours?: string;
+    payableDay?: string;
+    sortBy?: string;
+    sortDir?: 'asc' | 'desc';
+    page?: number;
+    size?: number;
+  }) => {
+    const q = new URLSearchParams();
+    if (params.from) q.set('from', params.from);
+    if (params.to) q.set('to', params.to);
+    if (params.date) q.set('date', params.date);
+    params.membershipIds?.forEach((id) => q.append('membershipIds', id));
+    params.statuses?.forEach((s) => q.append('statuses', s));
+    if (params.source) q.set('source', params.source);
+    if (params.minHours) q.set('minHours', params.minHours);
+    if (params.maxHours) q.set('maxHours', params.maxHours);
+    if (params.payableDay) q.set('payableDay', params.payableDay);
+    if (params.sortBy) q.set('sortBy', params.sortBy);
+    if (params.sortDir) q.set('sortDir', params.sortDir);
+    q.set('page', String(params.page ?? 0));
+    q.set('size', String(params.size ?? 20));
+    return (
+      await apiClient.get<
+        ApiResponse<{
+          content: WfAttendanceRecord[];
+          page: number;
+          size: number;
+          totalElements: number;
+          totalPages: number;
+          last: boolean;
+        }>
+      >(`/api/v1/workforce/attendance/search?${q.toString()}`)
+    ).data.data;
+  },
   summarizeAttendance: async (from: string, to: string, membershipId?: string) => {
     const qs = membershipId ? `&membershipId=${membershipId}` : '';
     return (await apiClient.get<ApiResponse<WfAttendanceSummary>>(`/api/v1/workforce/attendance/summary?from=${from}&to=${to}${qs}`)).data.data;
@@ -118,7 +214,10 @@ export const workforceApi = {
   saveCompensation: async (payload: {
     membershipId: string; salaryStructureId?: string; compensationModel: CompensationModel;
     monthlySalary?: number; dailyRate?: number; hourlyRate?: number;
-    annualCtc?: number; allowances?: number;
+    annualCtc?: number; monthlyCtc?: number; monthlyGrossSalary?: number;
+    basicSalary?: number; hra?: number; specialAllowances?: number; otherAllowances?: number;
+    allowances?: number; providentFund?: number; professionalTax?: number; otherDeductions?: number;
+    revisionReason?: string;
     projectId?: string; milestonePaymentType?: string; projectAmount?: number; completionCriteria?: string; notes?: string;
     defaultIncentives?: number; defaultBonus?: number; defaultDeductions?: number; payrollFrequency?: string; effectiveFrom: string;
   }) => (await apiClient.post<ApiResponse<WfCompensation>>('/api/v1/workforce/payroll/compensations', payload)).data.data,

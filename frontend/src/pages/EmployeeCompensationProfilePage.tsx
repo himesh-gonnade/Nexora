@@ -2,9 +2,11 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Wallet, CalendarCheck2, Briefcase, CheckCircle2, AlertTriangle, Download, Edit3 } from 'lucide-react';
 import { workforceApi } from '../api/workforceApi';
+import { HrWorkspaceShell } from '../components/HrWorkspaceShell';
 import type { CompensationModel, WfEmployeeCompensationProfile, WfPayrollRecord, WfProject } from '../types/workforce';
 import { formatDurationHM, formatStatusLabel, getStatusBadgeClass } from '../components/onboarding/onboardingUtils';
 import { PayslipModal } from '../components/workforce/PayslipModal';
+import { EmployeeAllocatedAssetsCard } from '../components/assets/EmployeeAllocatedAssetsCard';
 
 export const EmployeeCompensationProfilePage: React.FC = () => {
   const { membershipId } = useParams<{ membershipId: string }>();
@@ -20,14 +22,23 @@ export const EmployeeCompensationProfilePage: React.FC = () => {
   const [cModel, setCModel] = useState<CompensationModel>('MONTHLY_FIXED');
   const [cMonthly, setCMonthly] = useState('30000');
   const [cAnnualCtc, setCAnnualCtc] = useState('360000');
-  const [cAllowances, setCAllowances] = useState('0');
+  const [cMonthlyCtc, setCMonthlyCtc] = useState('30000');
+  const [cBasic, setCBasic] = useState('15000');
+  const [cHra, setCHra] = useState('6000');
+  const [cSpecialAllowances, setCSpecialAllowances] = useState('5000');
+  const [cOtherAllowances, setCOtherAllowances] = useState('4000');
+  const [cAllowances, setCAllowances] = useState('15000');
+  const [cPf, setCPf] = useState('1800');
+  const [cPt, setCPt] = useState('200');
+  const [cOtherDeductions, setCOtherDeductions] = useState('0');
+  const [cDeductions, setCDeductions] = useState('2000');
+  const [cReason, setCReason] = useState('');
   const [cDaily, setCDaily] = useState('1000');
   const [cHourly, setCHourly] = useState('150');
   const [cProjectId, setCProjectId] = useState('');
   const [cMilestoneType, setCMilestoneType] = useState('MILESTONE');
   const [cProjectAmt, setCProjectAmt] = useState('0');
   const [cCriteria, setCCriteria] = useState('');
-  const [cDeductions, setCDeductions] = useState('0');
   const [cFreq, setCFreq] = useState('MONTHLY');
   const [cEffective, setCEffective] = useState(new Date().toISOString().slice(0, 10));
 
@@ -44,9 +55,17 @@ export const EmployeeCompensationProfilePage: React.FC = () => {
       if (prof.currentCompensation) {
         const cur = prof.currentCompensation;
         setCModel(cur.compensationModel);
-        setCMonthly(String(cur.monthlySalary || 0));
+        setCMonthly(String(cur.monthlyGrossSalary || cur.monthlySalary || 0));
         setCAnnualCtc(String(cur.annualCtc || (cur.monthlySalary ? cur.monthlySalary * 12 : 0)));
+        setCMonthlyCtc(String(cur.monthlyCtc || cur.monthlySalary || 0));
+        setCBasic(String(cur.basicSalary || 0));
+        setCHra(String(cur.hra || 0));
+        setCSpecialAllowances(String(cur.specialAllowances || 0));
+        setCOtherAllowances(String(cur.otherAllowances || 0));
         setCAllowances(String(cur.allowances || 0));
+        setCPf(String(cur.providentFund || 0));
+        setCPt(String(cur.professionalTax || 0));
+        setCOtherDeductions(String(cur.otherDeductions || 0));
         setCDaily(String(cur.dailyRate || 0));
         setCHourly(String(cur.hourlyRate || 0));
         setCProjectId(cur.projectId || '');
@@ -75,8 +94,18 @@ export const EmployeeCompensationProfilePage: React.FC = () => {
         membershipId,
         compensationModel: cModel,
         monthlySalary: cModel === 'MONTHLY_FIXED' ? Number(cMonthly) || 0 : 0,
+        monthlyGrossSalary: cModel === 'MONTHLY_FIXED' ? Number(cMonthly) || 0 : 0,
         annualCtc: cModel === 'MONTHLY_FIXED' ? Number(cAnnualCtc) || 0 : 0,
+        monthlyCtc: cModel === 'MONTHLY_FIXED' ? Number(cMonthlyCtc) || 0 : 0,
+        basicSalary: cModel === 'MONTHLY_FIXED' ? Number(cBasic) || 0 : 0,
+        hra: cModel === 'MONTHLY_FIXED' ? Number(cHra) || 0 : 0,
+        specialAllowances: cModel === 'MONTHLY_FIXED' ? Number(cSpecialAllowances) || 0 : 0,
+        otherAllowances: cModel === 'MONTHLY_FIXED' ? Number(cOtherAllowances) || 0 : 0,
         allowances: Number(cAllowances) || 0,
+        providentFund: Number(cPf) || 0,
+        professionalTax: Number(cPt) || 0,
+        otherDeductions: Number(cOtherDeductions) || 0,
+        revisionReason: cReason.trim() || undefined,
         dailyRate: cModel === 'DAILY_WAGE' ? Number(cDaily) || 0 : 0,
         hourlyRate: cModel === 'HOURLY' ? Number(cHourly) || 0 : 0,
         projectId: cModel === 'PROJECT_BASED' ? cProjectId || undefined : undefined,
@@ -107,8 +136,14 @@ export const EmployeeCompensationProfilePage: React.FC = () => {
   const latest = profile.latestPayroll;
 
   return (
-    <div className="min-h-screen bg-slate-50 p-6 sm:p-8">
-      <div className="max-w-6xl mx-auto space-y-6">
+    <HrWorkspaceShell
+      title={profile.employee.fullName}
+      subtitle="Workforce Management · Employee Compensation & Assets"
+      activeTab="workforce.payroll"
+      toast={msg}
+      onDismissToast={() => setMsg(null)}
+    >
+      <div className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
@@ -215,7 +250,36 @@ export const EmployeeCompensationProfilePage: React.FC = () => {
                   </label>
                   <label className="space-y-1">
                     <span className="font-semibold text-slate-700">Annual CTC / Package (₹)</span>
-                    <input type="number" step="0.01" value={cAnnualCtc} onChange={(e) => setCAnnualCtc(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={cAnnualCtc}
+                      onChange={(e) => {
+                        setCAnnualCtc(e.target.value);
+                        setCMonthlyCtc(String(Math.round((Number(e.target.value) || 0) / 12)));
+                      }}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="font-semibold text-slate-700">Monthly CTC (₹)</span>
+                    <input type="number" step="0.01" value={cMonthlyCtc} onChange={(e) => setCMonthlyCtc(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="font-semibold text-slate-700">Basic Salary (₹)</span>
+                    <input type="number" step="0.01" value={cBasic} onChange={(e) => setCBasic(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="font-semibold text-slate-700">HRA (₹)</span>
+                    <input type="number" step="0.01" value={cHra} onChange={(e) => setCHra(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="font-semibold text-slate-700">Special Allowances (₹)</span>
+                    <input type="number" step="0.01" value={cSpecialAllowances} onChange={(e) => setCSpecialAllowances(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="font-semibold text-slate-700">Other Allowances (₹)</span>
+                    <input type="number" step="0.01" value={cOtherAllowances} onChange={(e) => setCOtherAllowances(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
                   </label>
                 </>
               )}
@@ -257,12 +321,20 @@ export const EmployeeCompensationProfilePage: React.FC = () => {
               )}
 
               <label className="space-y-1">
-                <span className="font-semibold text-slate-700">Standard Allowances (₹)</span>
-                <input type="number" step="0.01" value={cAllowances} onChange={(e) => setCAllowances(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                <span className="font-semibold text-slate-700">Provident Fund (PF) (₹)</span>
+                <input type="number" step="0.01" value={cPf} onChange={(e) => setCPf(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
               </label>
               <label className="space-y-1">
-                <span className="font-semibold text-slate-700">Standard Deductions (₹)</span>
-                <input type="number" step="0.01" value={cDeductions} onChange={(e) => setCDeductions(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                <span className="font-semibold text-slate-700">Professional Tax (PT) (₹)</span>
+                <input type="number" step="0.01" value={cPt} onChange={(e) => setCPt(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold text-slate-700">Other Deductions (₹)</span>
+                <input type="number" step="0.01" value={cOtherDeductions} onChange={(e) => setCOtherDeductions(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+              </label>
+              <label className="space-y-1 sm:col-span-3">
+                <span className="font-semibold text-slate-700">Revision Reason / Audit Note</span>
+                <input value={cReason} onChange={(e) => setCReason(e.target.value)} placeholder="e.g. Annual Appraisal 2026" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
               </label>
             </div>
             <div className="flex justify-end gap-2">
@@ -281,8 +353,13 @@ export const EmployeeCompensationProfilePage: React.FC = () => {
                 <div className="flex justify-between"><span className="text-slate-500">Model</span><span className="font-semibold">{formatStatusLabel(cur.compensationModel)}</span></div>
                 {cur.compensationModel === 'MONTHLY_FIXED' && (
                   <>
-                    <div className="flex justify-between"><span className="text-slate-500">Monthly Gross</span><span className="font-semibold">₹{cur.monthlySalary.toLocaleString()}</span></div>
                     <div className="flex justify-between"><span className="text-slate-500">Annual CTC</span><span className="font-semibold">₹{(cur.annualCtc || 0).toLocaleString()}</span></div>
+                    <div className="flex justify-between"><span className="text-slate-500">Monthly CTC</span><span className="font-semibold">₹{(cur.monthlyCtc || cur.monthlySalary || 0).toLocaleString()}</span></div>
+                    <div className="flex justify-between"><span className="text-slate-500">Monthly Gross</span><span className="font-semibold">₹{(cur.monthlyGrossSalary || cur.monthlySalary || 0).toLocaleString()}</span></div>
+                    <div className="flex justify-between"><span className="text-slate-500">Basic Salary</span><span>₹{(cur.basicSalary || 0).toLocaleString()}</span></div>
+                    <div className="flex justify-between"><span className="text-slate-500">HRA</span><span>₹{(cur.hra || 0).toLocaleString()}</span></div>
+                    <div className="flex justify-between"><span className="text-slate-500">Special / Other Allowances</span><span>₹{((cur.specialAllowances || 0) + (cur.otherAllowances || 0) || cur.allowances || 0).toLocaleString()}</span></div>
+                    <div className="flex justify-between"><span className="text-slate-500">PF / PT / Other Deductions</span><span>₹{(cur.providentFund || 0).toLocaleString()} / ₹{(cur.professionalTax || 0).toLocaleString()} / ₹{(cur.otherDeductions || 0).toLocaleString()}</span></div>
                   </>
                 )}
                 {cur.compensationModel === 'DAILY_WAGE' && (
@@ -337,6 +414,14 @@ export const EmployeeCompensationProfilePage: React.FC = () => {
             )}
           </div>
         </div>
+
+        {/* Employee Allocated Assets */}
+        <EmployeeAllocatedAssetsCard
+          membershipId={membershipId}
+          employeeId={profile.employee.employeeId}
+          employeeEmail={profile.employee.email}
+          onNotify={(type, text) => setMsg({ type, text })}
+        />
 
         {/* Compensation History & Payroll History */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 text-xs">
@@ -393,6 +478,6 @@ export const EmployeeCompensationProfilePage: React.FC = () => {
       </div>
 
       {payslipRecord && <PayslipModal record={payslipRecord} onClose={() => setPayslipRecord(null)} />}
-    </div>
+    </HrWorkspaceShell>
   );
 };

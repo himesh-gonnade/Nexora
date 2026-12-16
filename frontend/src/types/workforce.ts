@@ -37,24 +37,49 @@ export interface WfProjectMember {
   fullName: string;
   designation?: string;
   roleOnProject: string;
+  responsibilities?: string;
   active: boolean;
 }
 
 export interface WfProjectTask {
   id: string;
-  projectId: string;
+  projectId?: string;
   projectName?: string;
   parentTaskId?: string;
   title: string;
   description?: string;
   assigneeMembershipId?: string;
   assigneeName?: string;
+  startDate?: string;
   dueDate?: string;
   estimatedHours: number;
   priority: WorkPriority;
   status: ProjectTaskStatus;
   progressPercent: number;
   feedback?: string;
+  attachmentName?: string;
+  hasAttachment?: boolean;
+  createdByName?: string;
+  createdAt?: string;
+}
+
+export interface WfProjectDocument {
+  id: string;
+  projectId: string;
+  fileName: string;
+  contentType?: string;
+  fileSizeBytes?: number;
+  uploadedByName?: string;
+  createdAt: string;
+}
+
+export interface WfProjectActivity {
+  id: string;
+  projectId: string;
+  action: string;
+  details?: string;
+  actorName?: string;
+  createdAt: string;
 }
 
 export interface WfProjectMilestone {
@@ -220,7 +245,17 @@ export interface WfCompensation {
   dailyRate: number;
   hourlyRate: number;
   annualCtc?: number;
+  monthlyCtc?: number;
+  monthlyGrossSalary?: number;
+  basicSalary?: number;
+  hra?: number;
+  specialAllowances?: number;
+  otherAllowances?: number;
   allowances?: number;
+  providentFund?: number;
+  professionalTax?: number;
+  otherDeductions?: number;
+  revisionReason?: string;
   projectId?: string;
   projectName?: string;
   milestonePaymentType?: string;

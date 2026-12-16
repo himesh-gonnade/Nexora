@@ -238,7 +238,9 @@ public class HiringDtos {
         private String coverLetter;
         private String resumeSnapshotUrl;
         private String resumeFilename;
+        private String resumeContentType;
         private Long resumeSizeBytes;
+        private Instant resumeUploadedAt;
         private boolean hasUploadedResume;
         private String hrNotes;
         private Instant appliedAt;

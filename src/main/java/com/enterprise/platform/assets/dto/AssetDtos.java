@@ -1,0 +1,180 @@
+package com.enterprise.platform.assets.dto;
+
+import com.enterprise.platform.assets.model.AssetEnums.*;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.UUID;
+
+public final class AssetDtos {
+    private AssetDtos() {}
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class CategoryAvailabilityDto {
+        private AssetCategory category;
+        private long total;
+        private long allocated;
+        private long available;
+        private long maintenance;
+        private long damaged;
+        private long retired;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class AssetDashboardDto {
+        private long totalAssets;
+        private long allocatedAssets;
+        private long availableAssets;
+        private long underMaintenanceAssets;
+        private long damagedAssets;
+        private long retiredAssets;
+        private List<CategoryAvailabilityDto> categoryBreakdown;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class AssetDto {
+        private UUID id;
+        private String assetCode;
+        private String name;
+        private AssetCategory category;
+        private String brand;
+        private String model;
+        private String serialNumber;
+        private LocalDate purchaseDate;
+        private BigDecimal purchaseCost;
+        private LocalDate warrantyExpiryDate;
+        private String vendor;
+        private AssetCondition condition;
+        private AssetStatus status;
+        private String description;
+        private String invoiceFilename;
+        private boolean hasInvoice;
+        private UUID currentAllocationId;
+        private UUID allocatedToMembershipId;
+        private String allocatedToName;
+        private String allocatedToEmployeeId;
+        private LocalDate allocationDate;
+        private Instant createdAt;
+    }
+
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class SaveAssetRequest {
+        @NotBlank private String name;
+        @NotNull private AssetCategory category;
+        private String brand;
+        private String model;
+        private String serialNumber;
+        private LocalDate purchaseDate;
+        private BigDecimal purchaseCost;
+        private LocalDate warrantyExpiryDate;
+        private String vendor;
+        private AssetCondition condition;
+        private AssetStatus status;
+        private String description;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class AssetAllocationDto {
+        private UUID id;
+        private UUID assetId;
+        private String assetCode;
+        private String assetName;
+        private AssetCategory assetCategory;
+        private UUID membershipId;
+        private String employeeName;
+        private String employeeId;
+        private LocalDate allocationDate;
+        private LocalDate expectedReturnDate;
+        private LocalDate actualReturnDate;
+        private AllocationStatus status;
+        private AssetCondition conditionAtAllocation;
+        private AssetCondition conditionAtReturn;
+        private String allocationNotes;
+        private String returnNotes;
+        private String allocatedByName;
+        private Instant createdAt;
+    }
+
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class AllocateAssetRequest {
+        @NotNull private UUID assetId;
+        @NotNull private UUID membershipId;
+        private LocalDate allocationDate;
+        private LocalDate expectedReturnDate;
+        private AssetCondition conditionAtAllocation;
+        private String allocationNotes;
+    }
+
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class ReturnAssetRequest {
+        private LocalDate returnDate;
+        private AssetCondition conditionAtReturn;
+        private String returnNotes;
+    }
+
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class TransferAssetRequest {
+        @NotNull private UUID targetMembershipId;
+        private LocalDate transferDate;
+        private LocalDate expectedReturnDate;
+        private AssetCondition conditionAtTransfer;
+        private String notes;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class AssetMaintenanceDto {
+        private UUID id;
+        private UUID assetId;
+        private String assetCode;
+        private String assetName;
+        private String issueDescription;
+        private MaintenanceType maintenanceType;
+        private String vendor;
+        private BigDecimal cost;
+        private LocalDate reportedDate;
+        private LocalDate completedDate;
+        private MaintenanceStatus status;
+        private String resolutionNotes;
+        private String reportedByName;
+        private Instant createdAt;
+    }
+
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class SaveMaintenanceRequest {
+        @NotNull private UUID assetId;
+        @NotBlank private String issueDescription;
+        private MaintenanceType maintenanceType;
+        private String vendor;
+        private BigDecimal cost;
+        private LocalDate reportedDate;
+    }
+
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class ResolveMaintenanceRequest {
+        @NotNull private MaintenanceStatus status;
+        private AssetCondition resultingCondition;
+        private BigDecimal finalCost;
+        private String resolutionNotes;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class AssetHistoryDto {
+        private UUID id;
+        private UUID assetId;
+        private String assetCode;
+        private String assetName;
+        private String employeeName;
+        private String action;
+        private String details;
+        private String actorName;
+        private Instant createdAt;
+    }
+}

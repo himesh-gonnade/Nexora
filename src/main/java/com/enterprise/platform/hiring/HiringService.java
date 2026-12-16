@@ -7,6 +7,10 @@ import com.enterprise.platform.company.CompanyRepository;
 import com.enterprise.platform.company.Department;
 import com.enterprise.platform.company.DepartmentRepository;
 import com.enterprise.platform.exception.ApiException;
+import com.enterprise.platform.hiring.candidates.Candidate;
+import com.enterprise.platform.hiring.candidates.CandidateRepository;
+import com.enterprise.platform.hiring.candidates.CandidateResume;
+import com.enterprise.platform.hiring.candidates.CandidateResumeRepository;
 import com.enterprise.platform.hiring.candidates.ResumeParserService;
 import com.enterprise.platform.hiring.candidates.dto.CandidateDtos.ParsedResumeResponse;
 import com.enterprise.platform.hiring.dto.HiringDtos.*;
@@ -47,6 +51,8 @@ public class HiringService {
     private final UserRepository userRepository;
     private final OnboardingService onboardingService;
     private final ResumeParserService resumeParserService;
+    private final CandidateRepository candidateRepository;
+    private final CandidateResumeRepository candidateResumeRepository;
     private final AuditService auditService;
     private final EntityManager entityManager;
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -1103,9 +1109,50 @@ public class HiringService {
     }
 
     private static final long MAX_RESUME_SIZE_BYTES = 5 * 1024 * 1024;
-    private static final Set<String> ALLOWED_RESUME_EXTENSIONS = Set.of(".pdf", ".doc", ".docx");
+    private static final Set<String> ALLOWED_RESUME_EXTENSIONS = Set.of(".pdf", ".doc", ".docx", ".jpg", ".jpeg", ".png");
+    private static final Set<String> ALLOWED_RESUME_MIME_TYPES = Set.of(
+            "application/pdf",
+            "application/msword",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "image/jpeg",
+            "image/jpg",
+            "image/png",
+            "application/octet-stream"
+    );
 
     public record ResumeFilePayload(byte[] data, String filename, String contentType) {}
+
+    public static void validateDocumentFile(MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw ApiException.badRequest("Please select a file to upload");
+        }
+        if (file.getSize() > MAX_RESUME_SIZE_BYTES) {
+            throw ApiException.badRequest("File size must not exceed 5 MB");
+        }
+        String originalFilename = file.getOriginalFilename() != null ? file.getOriginalFilename().trim() : "";
+        String lowerName = originalFilename.toLowerCase(Locale.ROOT);
+        boolean validExt = ALLOWED_RESUME_EXTENSIONS.stream().anyMatch(lowerName::endsWith);
+        if (!validExt) {
+            throw ApiException.badRequest("Unsupported file format. Please upload a PDF, JPG, JPEG, PNG, DOC, or DOCX file.");
+        }
+        String contentType = file.getContentType();
+        if (contentType != null && !contentType.isBlank()) {
+            String normalizedMime = contentType.toLowerCase(Locale.ROOT).split(";")[0].trim();
+            if (!ALLOWED_RESUME_MIME_TYPES.contains(normalizedMime)) {
+                throw ApiException.badRequest("Unsupported file MIME type (" + normalizedMime + "). Allowed formats: PDF, JPG, JPEG, PNG, DOC, DOCX.");
+            }
+        }
+    }
+
+    public static String resolveContentType(String filename, String rawContentType) {
+        String lower = filename != null ? filename.toLowerCase(Locale.ROOT) : "";
+        if (lower.endsWith(".pdf")) return "application/pdf";
+        if (lower.endsWith(".png")) return "image/png";
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+        if (lower.endsWith(".docx")) return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        if (lower.endsWith(".doc")) return "application/msword";
+        return rawContentType != null && !rawContentType.isBlank() ? rawContentType : "application/octet-stream";
+    }
 
     @Transactional
     public CandidateProfileResponse updateCandidateProfile(CandidateProfileRequest request, UserPrincipal principal) {
@@ -1161,19 +1208,8 @@ public class HiringService {
 
     @Transactional
     public CandidateProfileResponse uploadCandidateResume(MultipartFile file, UserPrincipal principal) {
-        if (file == null || file.isEmpty()) {
-            throw ApiException.badRequest("Please select a resume file to upload");
-        }
-        if (file.getSize() > MAX_RESUME_SIZE_BYTES) {
-            throw ApiException.badRequest("Resume file size must not exceed 5 MB");
-        }
-
+        validateDocumentFile(file);
         String originalFilename = file.getOriginalFilename() != null ? file.getOriginalFilename().trim() : "resume.pdf";
-        String lowerName = originalFilename.toLowerCase(Locale.ROOT);
-        boolean validExt = ALLOWED_RESUME_EXTENSIONS.stream().anyMatch(lowerName::endsWith);
-        if (!validExt) {
-            throw ApiException.badRequest("Unsupported resume format. Please upload a PDF, DOC, or DOCX file.");
-        }
 
         User user = userRepository.findById(principal.getId())
                 .orElseThrow(() -> ApiException.notFound("User not found"));
@@ -1188,9 +1224,7 @@ public class HiringService {
         }
         profile.setResumeData(fileBytes);
         profile.setResumeFilename(originalFilename);
-        profile.setResumeContentType(
-                file.getContentType() != null ? file.getContentType() : "application/octet-stream"
-        );
+        profile.setResumeContentType(resolveContentType(originalFilename, file.getContentType()));
         profile.setResumeSizeBytes(file.getSize());
         profile.setResumeUploadedAt(Instant.now());
 
@@ -1302,19 +1336,57 @@ public class HiringService {
         UUID companyId = TenantContext.requireCompanyId();
         JobApplication app = applicationRepository.findByIdAndCompanyId(applicationId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Application not found"));
-        CandidateProfile profile = candidateProfileRepository.findByUserId(app.getCandidate().getId())
-                .orElseThrow(() -> ApiException.notFound("Candidate has not uploaded a resume file"));
-        if (profile.getResumeData() == null || profile.getResumeData().length == 0) {
-            throw ApiException.notFound("Candidate has not uploaded a resume file");
+
+        if (app.getResumeData() != null && app.getResumeData().length > 0) {
+            String filename = app.getResumeSnapshotFilename() != null ? app.getResumeSnapshotFilename() : "resume.pdf";
+            return new ResumeFilePayload(
+                    app.getResumeData(),
+                    filename,
+                    resolveContentType(filename, app.getResumeContentType())
+            );
         }
-        String filename = profile.getResumeFilename() != null
-                ? profile.getResumeFilename()
-                : (app.getResumeSnapshotFilename() != null ? app.getResumeSnapshotFilename() : "resume.pdf");
-        return new ResumeFilePayload(
-                profile.getResumeData(),
-                filename,
-                profile.getResumeContentType() != null ? profile.getResumeContentType() : "application/octet-stream"
-        );
+
+        CandidateProfile profile = candidateProfileRepository.findByUserId(app.getCandidate().getId()).orElse(null);
+        if (profile != null && profile.getResumeData() != null && profile.getResumeData().length > 0) {
+            String filename = profile.getResumeFilename() != null
+                    ? profile.getResumeFilename()
+                    : (app.getResumeSnapshotFilename() != null ? app.getResumeSnapshotFilename() : "resume.pdf");
+            return new ResumeFilePayload(
+                    profile.getResumeData(),
+                    filename,
+                    resolveContentType(filename, profile.getResumeContentType())
+            );
+        }
+
+        CandidateResume central = resolveCentralizedResume(app);
+        if (central != null && central.getFileData() != null && central.getFileData().length > 0) {
+            return new ResumeFilePayload(
+                    central.getFileData(),
+                    central.getFileName() != null ? central.getFileName() : "resume.pdf",
+                    resolveContentType(central.getFileName(), central.getContentType())
+            );
+        }
+
+        throw ApiException.notFound("Candidate has not uploaded a resume file");
+    }
+
+    private CandidateResume resolveCentralizedResume(JobApplication app) {
+        UUID companyId = app.getCompany().getId();
+        UUID candidateRecordId = app.getCandidateRecord() != null ? app.getCandidateRecord().getId() : null;
+        if (candidateRecordId == null && app.getCandidate() != null && app.getCandidate().getEmail() != null) {
+            candidateRecordId = candidateRepository.findByCompanyIdAndEmailIgnoreCase(companyId, app.getCandidate().getEmail())
+                    .map(Candidate::getId)
+                    .orElse(null);
+        }
+        if (candidateRecordId == null) {
+            return null;
+        }
+        List<CandidateResume> resumes = candidateResumeRepository.findAllByCandidateIdAndCompanyIdOrderByUploadedAtDesc(
+                candidateRecordId, companyId);
+        if (resumes.isEmpty()) {
+            return null;
+        }
+        return resumes.stream().filter(CandidateResume::isPrimary).findFirst().orElse(resumes.get(0));
     }
 
     @Transactional
@@ -1327,6 +1399,11 @@ public class HiringService {
 
     @Transactional
     public ApplicationResponse applyForJob(UUID jobId, ApplyJobRequest request, UserPrincipal principal) {
+        return applyForJob(jobId, request, null, principal);
+    }
+
+    @Transactional
+    public ApplicationResponse applyForJob(UUID jobId, ApplyJobRequest request, MultipartFile resumeFile, UserPrincipal principal) {
         JobOpening job = jobOpeningRepository.findById(jobId)
                 .orElseThrow(() -> ApiException.notFound("Job opening not found"));
         if (isDeadlineExpired(job.getApplicationDeadline())) {
@@ -1344,6 +1421,50 @@ public class HiringService {
                 .orElseThrow(() -> ApiException.notFound("Candidate user not found"));
         CandidateProfile profile = candidateProfileRepository.findByUserId(candidate.getId()).orElse(null);
 
+        byte[] appResumeData = null;
+        String appResumeFilename = null;
+        String appResumeContentType = null;
+        Long appResumeSizeBytes = null;
+        Instant appResumeUploadedAt = null;
+
+        if (resumeFile != null && !resumeFile.isEmpty()) {
+            validateDocumentFile(resumeFile);
+            try {
+                appResumeData = resumeFile.getBytes();
+            } catch (IOException e) {
+                throw ApiException.badRequest("Failed to read uploaded resume file");
+            }
+            appResumeFilename = resumeFile.getOriginalFilename() != null ? resumeFile.getOriginalFilename().trim() : "resume.pdf";
+            appResumeContentType = resolveContentType(appResumeFilename, resumeFile.getContentType());
+            appResumeSizeBytes = resumeFile.getSize();
+            appResumeUploadedAt = Instant.now();
+
+            // Populate profile resume only if the candidate doesn't already have one (never overwrite existing profile resume)
+            if (profile == null) {
+                profile = candidateProfileRepository.save(CandidateProfile.builder()
+                        .user(candidate)
+                        .resumeData(appResumeData)
+                        .resumeFilename(appResumeFilename)
+                        .resumeContentType(appResumeContentType)
+                        .resumeSizeBytes(appResumeSizeBytes)
+                        .resumeUploadedAt(appResumeUploadedAt)
+                        .build());
+            } else if (profile.getResumeData() == null || profile.getResumeData().length == 0) {
+                profile.setResumeData(appResumeData);
+                profile.setResumeFilename(appResumeFilename);
+                profile.setResumeContentType(appResumeContentType);
+                profile.setResumeSizeBytes(appResumeSizeBytes);
+                profile.setResumeUploadedAt(appResumeUploadedAt);
+                candidateProfileRepository.save(profile);
+            }
+        } else if (profile != null && profile.getResumeData() != null && profile.getResumeData().length > 0) {
+            appResumeData = profile.getResumeData();
+            appResumeFilename = profile.getResumeFilename();
+            appResumeContentType = profile.getResumeContentType();
+            appResumeSizeBytes = profile.getResumeSizeBytes();
+            appResumeUploadedAt = profile.getResumeUploadedAt();
+        }
+
         List<ApplicationFormField> formFields = deserializeFormFields(job.getApplicationFormSchema());
         Map<String, String> submittedResponses = request != null && request.getFormResponses() != null
                 ? request.getFormResponses()
@@ -1351,7 +1472,7 @@ public class HiringService {
         for (ApplicationFormField field : formFields) {
             if (field.isRequired()) {
                 String val = submittedResponses.get(field.getKey());
-                if (val == null || val.isBlank()) {
+                if ((val == null || val.isBlank()) && !(field.getType() != null && field.getType().equalsIgnoreCase("file") && appResumeData != null)) {
                     throw ApiException.badRequest("Required application field is missing: " + field.getLabel());
                 }
             }
@@ -1368,7 +1489,11 @@ public class HiringService {
                 .currentStageKey(firstStage.getKey())
                 .coverLetter(request != null ? request.getCoverLetter() : null)
                 .resumeSnapshotUrl(profile != null ? profile.getResumeUrl() : null)
-                .resumeSnapshotFilename(profile != null ? profile.getResumeFilename() : null)
+                .resumeSnapshotFilename(appResumeFilename != null ? appResumeFilename : (profile != null ? profile.getResumeFilename() : null))
+                .resumeData(appResumeData)
+                .resumeContentType(appResumeContentType)
+                .resumeSizeBytes(appResumeSizeBytes)
+                .resumeUploadedAt(appResumeUploadedAt)
                 .formResponses(serializeFormResponses(submittedResponses))
                 .appliedAt(Instant.now())
                 .build());
@@ -1634,10 +1759,27 @@ public class HiringService {
             List<Interview> interviews,
             OfferLetter offer
     ) {
-        boolean hasFile = profile != null && profile.getResumeData() != null && profile.getResumeData().length > 0;
-        String resumeFilename = profile != null && profile.getResumeFilename() != null
-                ? profile.getResumeFilename()
-                : a.getResumeSnapshotFilename();
+        boolean hasAppFile = a.getResumeData() != null && a.getResumeData().length > 0;
+        boolean hasProfileFile = profile != null && profile.getResumeData() != null && profile.getResumeData().length > 0;
+        CandidateResume central = (!hasAppFile && !hasProfileFile) ? resolveCentralizedResume(a) : null;
+        boolean hasCentralFile = central != null && central.getFileData() != null && central.getFileData().length > 0;
+        boolean hasFile = hasAppFile || hasProfileFile || hasCentralFile;
+        String resumeFilename = hasAppFile && a.getResumeSnapshotFilename() != null
+                ? a.getResumeSnapshotFilename()
+                : (hasProfileFile && profile.getResumeFilename() != null
+                        ? profile.getResumeFilename()
+                        : (hasCentralFile ? central.getFileName() : a.getResumeSnapshotFilename()));
+        String resumeContentType = hasAppFile
+                ? resolveContentType(resumeFilename, a.getResumeContentType())
+                : (hasProfileFile
+                        ? resolveContentType(resumeFilename, profile.getResumeContentType())
+                        : (hasCentralFile ? resolveContentType(resumeFilename, central.getContentType()) : null));
+        Long resumeSizeBytes = hasAppFile
+                ? a.getResumeSizeBytes()
+                : (hasProfileFile ? profile.getResumeSizeBytes() : (hasCentralFile ? central.getFileSizeBytes() : null));
+        Instant resumeUploadedAt = hasAppFile
+                ? a.getResumeUploadedAt()
+                : (hasProfileFile ? profile.getResumeUploadedAt() : (hasCentralFile ? central.getUploadedAt() : null));
         return ApplicationResponse.builder()
                 .id(a.getId())
                 .companyId(a.getCompany().getId())
@@ -1675,7 +1817,9 @@ public class HiringService {
                 .coverLetter(a.getCoverLetter())
                 .resumeSnapshotUrl(a.getResumeSnapshotUrl() != null ? a.getResumeSnapshotUrl() : (profile != null ? profile.getResumeUrl() : null))
                 .resumeFilename(resumeFilename)
-                .resumeSizeBytes(profile != null ? profile.getResumeSizeBytes() : null)
+                .resumeContentType(resumeContentType)
+                .resumeSizeBytes(resumeSizeBytes)
+                .resumeUploadedAt(resumeUploadedAt)
                 .hasUploadedResume(hasFile)
                 .hrNotes(a.getHrNotes())
                 .appliedAt(a.getAppliedAt())

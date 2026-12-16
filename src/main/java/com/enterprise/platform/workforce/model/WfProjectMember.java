@@ -29,6 +29,9 @@ public class WfProjectMember extends BaseEntity {
     @Builder.Default
     private String roleOnProject = "MEMBER";
 
+    @Column(name = "responsibilities", columnDefinition = "TEXT")
+    private String responsibilities;
+
     @Column(name = "active", nullable = false)
     @Builder.Default
     private boolean active = true;

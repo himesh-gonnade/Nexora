@@ -142,10 +142,10 @@ export const AppShell: React.FC<AppShellProps> = ({
   };
 
   return (
-    <div className="min-h-screen flex bg-slate-50">
+    <div className="h-screen overflow-hidden flex bg-slate-50">
       {/* Sidebar Desktop */}
-      <aside className="w-64 bg-slate-900 text-slate-100 hidden md:flex flex-col shrink-0">
-        <div className="p-5 flex items-center gap-3 border-b border-slate-800">
+      <aside className="w-64 h-full bg-slate-900 text-slate-100 hidden md:flex flex-col shrink-0">
+        <div className="p-5 shrink-0 flex items-center gap-3 border-b border-slate-800">
           <div className="h-9 w-9 rounded-lg bg-brand-600 flex items-center justify-center">
             <Building2 className="h-5 w-5 text-white" />
           </div>
@@ -155,9 +155,9 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1 overflow-y-auto">{renderNavItems()}</nav>
+        <nav className="flex-1 min-h-0 p-3 space-y-1 overflow-y-auto no-scrollbar">{renderNavItems()}</nav>
 
-        <div className="p-4 border-t border-slate-800">
+        <div className="p-4 shrink-0 border-t border-slate-800">
           <button
             onClick={() => void handleLogout()}
             className="w-full flex items-center justify-center gap-2 rounded-lg bg-slate-800 hover:bg-slate-700 py-2 text-xs font-medium text-slate-200 transition"
@@ -172,14 +172,14 @@ export const AppShell: React.FC<AppShellProps> = ({
       {mobileOpen && (
         <div className="fixed inset-0 z-40 md:hidden flex">
           <div className="fixed inset-0 bg-slate-900/60" onClick={() => setMobileOpen(false)} />
-          <aside className="relative w-64 bg-slate-900 text-slate-100 flex flex-col z-50">
-            <div className="p-4 flex items-center justify-between border-b border-slate-800">
+          <aside className="relative w-64 h-full bg-slate-900 text-slate-100 flex flex-col z-50">
+            <div className="p-4 shrink-0 flex items-center justify-between border-b border-slate-800">
               <span className="font-bold text-sm">Nexora SaaS</span>
               <button onClick={() => setMobileOpen(false)}>
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
+            <nav className="flex-1 min-h-0 p-3 space-y-1 overflow-y-auto no-scrollbar">
               {renderNavItems(() => setMobileOpen(false))}
             </nav>
           </aside>
@@ -187,8 +187,8 @@ export const AppShell: React.FC<AppShellProps> = ({
       )}
 
       {/* Main Content */}
-      <div className="flex-1 flex flex-col min-w-0">
-        <header className="h-16 bg-white border-b border-slate-200 px-4 md:px-6 flex items-center justify-between">
+      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+        <header className="h-16 shrink-0 bg-white border-b border-slate-200 px-4 md:px-6 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <button
               onClick={() => setMobileOpen(true)}
@@ -217,7 +217,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         </header>
 
         {toast && (
-          <div className="px-6 pt-4">
+          <div className="px-6 pt-4 shrink-0">
             <div
               className={`flex items-center justify-between rounded-xl border px-4 py-3 text-sm ${
                 toast.type === 'success'
@@ -240,7 +240,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
         )}
 
-        <main className="p-4 md:p-6 flex-1">{children}</main>
+        <main className="p-4 md:p-6 flex-1 overflow-y-auto min-h-0">{children}</main>
       </div>
     </div>
   );
