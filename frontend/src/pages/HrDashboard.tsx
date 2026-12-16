@@ -1,28 +1,65 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
   Layers,
 } from 'lucide-react';
 import { AppShell, type NavItem, type ToastMessage } from '../components/AppShell';
-import { HiringAtsPanel } from '../components/HiringAtsPanel';
-import { JobOpeningsList } from '../components/JobOpeningsList';
-import { InterviewsPanel } from '../components/InterviewsPanel';
-import { OfferLettersPanel } from '../components/OfferLettersPanel';
-import { AiCandidateMatchingPanel } from '../components/AiCandidateMatchingPanel';
-import { CandidatesSubmodulePanel } from '../components/CandidatesSubmodulePanel';
-import { EmployeeConversionPanel } from '../components/EmployeeConversionPanel';
-import { ManagerTeamPanel } from '../components/ManagerTeamPanel';
-import { CandidateOnboardingPanel } from '../components/onboarding/CandidateOnboardingPanel';
-import { OnboardingModuleWorkspace } from '../components/onboarding/OnboardingModuleWorkspace';
-import { WorkforceProjectsPanel } from '../components/workforce/WorkforceProjectsPanel';
-import { WorkforceReportsPanel } from '../components/workforce/WorkforceReportsPanel';
-import { WorkforceAttendancePanel } from '../components/workforce/WorkforceAttendancePanel';
-import { WorkforcePayrollPanel } from '../components/workforce/WorkforcePayrollPanel';
-import { WorkforceSelfServicePanel } from '../components/workforce/WorkforceSelfServicePanel';
 import { platformApi } from '../api/platformApi';
 import { useAuth } from '../context/AuthContext';
 import { buildHrNavItems } from '../utils/hrNavigation';
+
+const HiringAtsPanel = lazy(() =>
+  import('../components/HiringAtsPanel').then((m) => ({ default: m.HiringAtsPanel }))
+);
+const JobOpeningsList = lazy(() =>
+  import('../components/JobOpeningsList').then((m) => ({ default: m.JobOpeningsList }))
+);
+const InterviewsPanel = lazy(() =>
+  import('../components/InterviewsPanel').then((m) => ({ default: m.InterviewsPanel }))
+);
+const OfferLettersPanel = lazy(() =>
+  import('../components/OfferLettersPanel').then((m) => ({ default: m.OfferLettersPanel }))
+);
+const AiCandidateMatchingPanel = lazy(() =>
+  import('../components/AiCandidateMatchingPanel').then((m) => ({ default: m.AiCandidateMatchingPanel }))
+);
+const CandidatesSubmodulePanel = lazy(() =>
+  import('../components/CandidatesSubmodulePanel').then((m) => ({ default: m.CandidatesSubmodulePanel }))
+);
+const EmployeeConversionPanel = lazy(() =>
+  import('../components/EmployeeConversionPanel').then((m) => ({ default: m.EmployeeConversionPanel }))
+);
+const ManagerTeamPanel = lazy(() =>
+  import('../components/ManagerTeamPanel').then((m) => ({ default: m.ManagerTeamPanel }))
+);
+const CandidateOnboardingPanel = lazy(() =>
+  import('../components/onboarding/CandidateOnboardingPanel').then((m) => ({ default: m.CandidateOnboardingPanel }))
+);
+const OnboardingModuleWorkspace = lazy(() =>
+  import('../components/onboarding/OnboardingModuleWorkspace').then((m) => ({ default: m.OnboardingModuleWorkspace }))
+);
+const WorkforceProjectsPanel = lazy(() =>
+  import('../components/workforce/WorkforceProjectsPanel').then((m) => ({ default: m.WorkforceProjectsPanel }))
+);
+const WorkforceReportsPanel = lazy(() =>
+  import('../components/workforce/WorkforceReportsPanel').then((m) => ({ default: m.WorkforceReportsPanel }))
+);
+const WorkforceAttendancePanel = lazy(() =>
+  import('../components/workforce/WorkforceAttendancePanel').then((m) => ({ default: m.WorkforceAttendancePanel }))
+);
+const WorkforcePayrollPanel = lazy(() =>
+  import('../components/workforce/WorkforcePayrollPanel').then((m) => ({ default: m.WorkforcePayrollPanel }))
+);
+const WorkforceSelfServicePanel = lazy(() =>
+  import('../components/workforce/WorkforceSelfServicePanel').then((m) => ({ default: m.WorkforceSelfServicePanel }))
+);
+
+const PanelFallback: React.FC = () => (
+  <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">
+    Loading module...
+  </div>
+);
 import type {
   CompanyModule,
   Interview,
@@ -46,6 +83,10 @@ export const HrDashboard: React.FC = () => {
   const [interviews, setInterviews] = useState<Interview[]>([]);
   const [offers, setOffers] = useState<OfferLetter[]>([]);
   const [onboardings, setOnboardings] = useState<OnboardingRecord[]>([]);
+
+  const notify = useCallback((type: 'success' | 'error', text: string) => {
+    setToast({ type, text });
+  }, []);
 
   const setActiveTab = useCallback(
     (tab: string) => {
@@ -238,124 +279,147 @@ export const HrDashboard: React.FC = () => {
           canCreate={hasPerm('hiring.jobs.create')}
           canDelete={hasPerm('hiring.jobs.delete')}
           onRetry={loadData}
-          onNotify={(type, text) => setToast({ type, text })}
+          onNotify={notify}
         />
       )}
 
       {/* 2. Hiring & Recruitment -> Centralized Candidates */}
       {activeTab === 'hiring.candidates' && (
-        <CandidatesSubmodulePanel
-          jobs={jobs}
-          hasPerm={hasPerm}
-          onRefreshHiring={loadData}
-          onNotify={(type, text) => setToast({ type, text })}
-        />
+        <Suspense fallback={<PanelFallback />}>
+          <CandidatesSubmodulePanel
+            jobs={jobs}
+            hasPerm={hasPerm}
+            onRefreshHiring={loadData}
+            onNotify={notify}
+          />
+        </Suspense>
       )}
 
       {/* 2. Hiring & Recruitment -> Application Tracking System (ATS) */}
       {activeTab === 'hiring.applications' && (
-        <HiringAtsPanel
-          jobs={jobs}
-          applications={applications}
-          canManageApplications={hasPerm('hiring.applications.manage')}
-          canManageInterviews={hasPerm('hiring.interviews.manage')}
-          canSendOffers={hasPerm('hiring.offers.send')}
-          onRefresh={loadData}
-          onNotify={(type, text) => setToast({ type, text })}
-          onNavigateToOffer={(appId, jobTitle) => {
-            setOfferAppId(appId);
-            setOfferTitle(jobTitle);
-            setActiveTab('hiring.offers');
-          }}
-        />
+        <Suspense fallback={<PanelFallback />}>
+          <HiringAtsPanel
+            jobs={jobs}
+            applications={applications}
+            canManageApplications={hasPerm('hiring.applications.manage')}
+            canManageInterviews={hasPerm('hiring.interviews.manage')}
+            canSendOffers={hasPerm('hiring.offers.send')}
+            onRefresh={loadData}
+            onNotify={notify}
+            onNavigateToOffer={(appId, jobTitle) => {
+              setOfferAppId(appId);
+              setOfferTitle(jobTitle);
+              setActiveTab('hiring.offers');
+            }}
+          />
+        </Suspense>
       )}
 
       {/* 2. Hiring & Recruitment -> Interviews */}
       {activeTab === 'hiring.interviews' && (
-        <InterviewsPanel
-          interviews={interviews}
-          applications={applications}
-          canManageInterviews={hasPerm('hiring.interviews.manage')}
-          onRefresh={loadData}
-          onNotify={(type, text) => setToast({ type, text })}
-        />
+        <Suspense fallback={<PanelFallback />}>
+          <InterviewsPanel
+            interviews={interviews}
+            applications={applications}
+            canManageInterviews={hasPerm('hiring.interviews.manage')}
+            onRefresh={loadData}
+            onNotify={notify}
+          />
+        </Suspense>
       )}
 
       {/* 2. Hiring & Recruitment -> Offer Letters */}
       {activeTab === 'hiring.offers' && (
-        <OfferLettersPanel
-          applications={applications}
-          jobs={jobs}
-          offers={offers}
-          canSendOffers={hasPerm('hiring.offers.send')}
-          initialApplicationId={offerAppId}
-          initialPositionTitle={offerTitle}
-          onRefresh={loadData}
-          onNotify={(type, text) => setToast({ type, text })}
-        />
+        <Suspense fallback={<PanelFallback />}>
+          <OfferLettersPanel
+            applications={applications}
+            jobs={jobs}
+            offers={offers}
+            canSendOffers={hasPerm('hiring.offers.send')}
+            initialApplicationId={offerAppId}
+            initialPositionTitle={offerTitle}
+            onRefresh={loadData}
+            onNotify={notify}
+          />
+        </Suspense>
       )}
 
       {/* Onboarding -> Employee Conversion */}
       {(activeTab === 'onboarding.conversion' || activeTab === 'hiring.conversion') && (
-        <EmployeeConversionPanel
-          hasPerm={hasPerm}
-          onRefreshHiring={loadData}
-          onNotify={(type, text) => setToast({ type, text })}
-        />
+        <Suspense fallback={<PanelFallback />}>
+          <EmployeeConversionPanel
+            hasPerm={hasPerm}
+            onRefreshHiring={loadData}
+            onNotify={notify}
+          />
+        </Suspense>
       )}
 
       {/* 2. Hiring & Recruitment -> AI Candidate Matching */}
       {activeTab === 'hiring.matching' && (
-        <AiCandidateMatchingPanel
-          hasPerm={hasPerm}
-          onRefreshHiring={loadData}
-          onNavigateTab={setActiveTab}
-          onNotify={(type, text) => setToast({ type, text })}
-        />
+        <Suspense fallback={<PanelFallback />}>
+          <AiCandidateMatchingPanel
+            hasPerm={hasPerm}
+            onRefreshHiring={loadData}
+            onNavigateTab={setActiveTab}
+            onNotify={notify}
+          />
+        </Suspense>
       )}
 
       {/* 2. Employee Self-Service Onboarding */}
       {activeTab === 'onboarding.my' && (
-        <CandidateOnboardingPanel
-          onNotify={(type, text) => setToast({ type, text })}
-        />
+        <Suspense fallback={<PanelFallback />}>
+          <CandidateOnboardingPanel onNotify={notify} />
+        </Suspense>
       )}
 
       {/* 2. Employee Onboarding (10 submodules) */}
       {activeTab.startsWith('onboarding.') && activeTab !== 'onboarding.my' && activeTab !== 'onboarding.conversion' && (
-        <OnboardingModuleWorkspace
-          activeTab={activeTab}
-          onboards={onboardings}
-          hasPerm={hasPerm}
-          onRefresh={loadData}
-          onNavigateTab={setActiveTab}
-          onNotify={(type, text) => setToast({ type, text })}
-        />
+        <Suspense fallback={<PanelFallback />}>
+          <OnboardingModuleWorkspace
+            activeTab={activeTab}
+            onboards={onboardings}
+            hasPerm={hasPerm}
+            onRefresh={loadData}
+            onNavigateTab={setActiveTab}
+            onNotify={notify}
+          />
+        </Suspense>
       )}
 
       {/* Workforce Management Module */}
       {activeTab === 'workforce.me' && (
-        <WorkforceSelfServicePanel onNotify={(type, text) => setToast({ type, text })} />
+        <Suspense fallback={<PanelFallback />}>
+          <WorkforceSelfServicePanel onNotify={notify} />
+        </Suspense>
       )}
       {activeTab === 'workforce.projects' && (
-        <WorkforceProjectsPanel hasPerm={hasPerm} onNotify={(type, text) => setToast({ type, text })} />
+        <Suspense fallback={<PanelFallback />}>
+          <WorkforceProjectsPanel hasPerm={hasPerm} onNotify={notify} />
+        </Suspense>
       )}
       {activeTab === 'workforce.reports' && (
-        <WorkforceReportsPanel hasPerm={hasPerm} onNotify={(type, text) => setToast({ type, text })} />
+        <Suspense fallback={<PanelFallback />}>
+          <WorkforceReportsPanel hasPerm={hasPerm} onNotify={notify} />
+        </Suspense>
       )}
       {activeTab === 'workforce.attendance' && (
-        <WorkforceAttendancePanel hasPerm={hasPerm} onNotify={(type, text) => setToast({ type, text })} />
+        <Suspense fallback={<PanelFallback />}>
+          <WorkforceAttendancePanel hasPerm={hasPerm} onNotify={notify} />
+        </Suspense>
       )}
       {activeTab === 'workforce.payroll' && (
-        <WorkforcePayrollPanel hasPerm={hasPerm} onNotify={(type, text) => setToast({ type, text })} />
+        <Suspense fallback={<PanelFallback />}>
+          <WorkforcePayrollPanel hasPerm={hasPerm} onNotify={notify} />
+        </Suspense>
       )}
 
       {/* 2. Reporting Manager Team & Approvals */}
       {activeTab === 'manager.team' && (
-        <ManagerTeamPanel
-          hasPerm={hasPerm}
-          onNotify={(type, text) => setToast({ type, text })}
-        />
+        <Suspense fallback={<PanelFallback />}>
+          <ManagerTeamPanel hasPerm={hasPerm} onNotify={notify} />
+        </Suspense>
       )}
 
       {/* 2. Finance Management */}

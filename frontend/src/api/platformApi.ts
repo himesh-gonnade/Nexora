@@ -37,6 +37,7 @@ import type {
   OnboardingTask,
   OnboardingTaskStatus,
   OnboardingTemplate,
+  OnboardingWorkspace,
   OrientationSession,
   OrientationSessionStatus,
   OrientationSessionType,
@@ -342,6 +343,8 @@ export const platformApi = {
     (await apiClient.get<ApiResponse<OnboardingRecord[]>>('/api/v1/company/onboarding')).data.data,
   getOnboarding: async (onboardingId: string) =>
     (await apiClient.get<ApiResponse<OnboardingRecord>>(`/api/v1/company/onboarding/${onboardingId}`)).data.data,
+  getOnboardingWorkspace: async (onboardingId: string) =>
+    (await apiClient.get<ApiResponse<OnboardingWorkspace>>(`/api/v1/company/onboarding/${onboardingId}/workspace`)).data.data,
   listAcceptedOffersPendingOnboarding: async () =>
     (await apiClient.get<ApiResponse<Array<{
       offerId: string;
@@ -492,8 +495,10 @@ export const platformApi = {
     (await apiClient.get<Blob>(`/api/v1/company/onboarding/agreements/signatures/${signatureId}/download`, { responseType: 'blob' })).data,
 
   // IT & Asset Allocation
-  listITProvisionings: async () =>
-    (await apiClient.get<ApiResponse<ITProvisioning[]>>('/api/v1/company/onboarding/it')).data.data,
+  listITProvisionings: async (onboardingId?: string) =>
+    (await apiClient.get<ApiResponse<ITProvisioning[]>>('/api/v1/company/onboarding/it', {
+      params: onboardingId ? { onboardingId } : undefined,
+    })).data.data,
   updateITProvisioning: async (onboardingId: string, payload: Partial<ITProvisioning>) =>
     (await apiClient.put<ApiResponse<ITProvisioning>>(`/api/v1/company/onboarding/${onboardingId}/it`, payload)).data.data,
   listAssetAllocations: async (onboardingId?: string) =>
@@ -508,8 +513,10 @@ export const platformApi = {
   ) => (await apiClient.put<ApiResponse<AssetAllocation>>(`/api/v1/company/onboarding/assets/${assetId}`, payload)).data.data,
 
   // Payroll & Bank Setup
-  listPayrollDetails: async () =>
-    (await apiClient.get<ApiResponse<PayrollOnboarding[]>>('/api/v1/company/onboarding/payroll')).data.data,
+  listPayrollDetails: async (onboardingId?: string) =>
+    (await apiClient.get<ApiResponse<PayrollOnboarding[]>>('/api/v1/company/onboarding/payroll', {
+      params: onboardingId ? { onboardingId } : undefined,
+    })).data.data,
   updatePayrollDetails: async (
     onboardingId: string,
     payload: {

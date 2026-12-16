@@ -1,11 +1,11 @@
 spring:
   jpa:
-    show-sql: true
+    show-sql: ${DEV_SHOW_SQL:false}
     properties:
       hibernate:
-        format_sql: true
+        format_sql: ${DEV_FORMAT_SQL:false}
 
 logging:
   level:
-    com.enterprise.platform: DEBUG
+    com.enterprise.platform: ${APP_LOG_LEVEL:INFO}
     org.springframework.security: INFO

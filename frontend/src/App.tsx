@@ -1,22 +1,57 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, resolveDashboardRoute, useAuth } from './context/AuthContext';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import { LoginPage } from './pages/LoginPage';
-import { RegisterCandidatePage } from './pages/RegisterCandidatePage';
-import { CompanySelectPage } from './pages/CompanySelectPage';
-import { SuperAdminDashboard } from './pages/SuperAdminDashboard';
-import { CompanyAdminDashboard } from './pages/CompanyAdminDashboard';
-import { HrDashboard } from './pages/HrDashboard';
-import { JobDetailsPage } from './pages/JobDetailsPage';
-import { CreateJobOpeningPage } from './pages/CreateJobOpeningPage';
-import { CandidateDetailsPage } from './pages/CandidateDetailsPage';
-import { InterviewDetailsPage } from './pages/InterviewDetailsPage';
-import { GenerateOfferLetterPage } from './pages/GenerateOfferLetterPage';
-import { OnboardingEmployeeProfilePage } from './pages/OnboardingEmployeeProfilePage';
-import { EmployeeCompensationProfilePage } from './pages/EmployeeCompensationProfilePage';
-import { CandidateDashboard } from './pages/CandidateDashboard';
-import { ActivateAccountPage } from './pages/ActivateAccountPage';
+
+const RegisterCandidatePage = lazy(() =>
+  import('./pages/RegisterCandidatePage').then((m) => ({ default: m.RegisterCandidatePage }))
+);
+const CompanySelectPage = lazy(() =>
+  import('./pages/CompanySelectPage').then((m) => ({ default: m.CompanySelectPage }))
+);
+const SuperAdminDashboard = lazy(() =>
+  import('./pages/SuperAdminDashboard').then((m) => ({ default: m.SuperAdminDashboard }))
+);
+const CompanyAdminDashboard = lazy(() =>
+  import('./pages/CompanyAdminDashboard').then((m) => ({ default: m.CompanyAdminDashboard }))
+);
+const HrDashboard = lazy(() =>
+  import('./pages/HrDashboard').then((m) => ({ default: m.HrDashboard }))
+);
+const JobDetailsPage = lazy(() =>
+  import('./pages/JobDetailsPage').then((m) => ({ default: m.JobDetailsPage }))
+);
+const CreateJobOpeningPage = lazy(() =>
+  import('./pages/CreateJobOpeningPage').then((m) => ({ default: m.CreateJobOpeningPage }))
+);
+const CandidateDetailsPage = lazy(() =>
+  import('./pages/CandidateDetailsPage').then((m) => ({ default: m.CandidateDetailsPage }))
+);
+const InterviewDetailsPage = lazy(() =>
+  import('./pages/InterviewDetailsPage').then((m) => ({ default: m.InterviewDetailsPage }))
+);
+const GenerateOfferLetterPage = lazy(() =>
+  import('./pages/GenerateOfferLetterPage').then((m) => ({ default: m.GenerateOfferLetterPage }))
+);
+const OnboardingEmployeeProfilePage = lazy(() =>
+  import('./pages/OnboardingEmployeeProfilePage').then((m) => ({ default: m.OnboardingEmployeeProfilePage }))
+);
+const EmployeeCompensationProfilePage = lazy(() =>
+  import('./pages/EmployeeCompensationProfilePage').then((m) => ({ default: m.EmployeeCompensationProfilePage }))
+);
+const CandidateDashboard = lazy(() =>
+  import('./pages/CandidateDashboard').then((m) => ({ default: m.CandidateDashboard }))
+);
+const ActivateAccountPage = lazy(() =>
+  import('./pages/ActivateAccountPage').then((m) => ({ default: m.ActivateAccountPage }))
+);
+
+const RouteFallback: React.FC = () => (
+  <div className="min-h-screen flex items-center justify-center bg-slate-50 text-sm text-slate-500">
+    Loading workspace...
+  </div>
+);
 
 const DashboardRedirect: React.FC = () => {
   const { user, requiresCompanySelection } = useAuth();
@@ -27,7 +62,8 @@ export const App: React.FC = () => {
   return (
     <AuthProvider>
       <BrowserRouter>
-        <Routes>
+        <Suspense fallback={<RouteFallback />}>
+          <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register/candidate" element={<RegisterCandidatePage />} />
           <Route path="/activate-account" element={<ActivateAccountPage />} />
@@ -151,7 +187,8 @@ export const App: React.FC = () => {
           />
 
           <Route path="*" element={<Navigate to="/login" replace />} />
-        </Routes>
+          </Routes>
+        </Suspense>
       </BrowserRouter>
     </AuthProvider>
   );

@@ -63,7 +63,7 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
 
   const canManage = hasPerm('workforce.payroll.manage');
 
-  const loadAll = useCallback(async () => {
+  const loadReferenceData = useCallback(async () => {
     try {
       const [emps, projs, structs, comps, pers, vars] = await Promise.all([
         workforceApi.listEmployees(),
@@ -79,15 +79,17 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
       setCompensations(comps);
       setPeriods(pers);
       setVariables(vars);
-      if (pers.length > 0 && !selectedPeriodId) setSelectedPeriodId(pers[0].id);
+      if (pers.length > 0) {
+        setSelectedPeriodId((prev) => prev || pers[0].id);
+      }
     } catch {
       onNotify('error', 'Failed to load payroll data');
     }
-  }, [onNotify, selectedPeriodId]);
+  }, [onNotify]);
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    void loadReferenceData();
+  }, [loadReferenceData]);
 
   const reloadRecords = useCallback(async () => {
     if (!selectedPeriodId) return;
@@ -134,7 +136,7 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
       await workforceApi.createStructure({ name: fName, compensationModel: fModel, formulaExpression: fExpr });
       setFName('');
       onNotify('success', 'Salary structure & formula saved');
-      await loadAll();
+      workforceApi.listStructures().then(setStructures).catch(() => {});
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
       onNotify('error', msg || 'Invalid formula');
@@ -163,7 +165,7 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
         effectiveFrom: cEffective,
       });
       onNotify('success', 'Employee compensation updated');
-      await loadAll();
+      workforceApi.listCompensations().then(setCompensations).catch(() => {});
     } catch {
       onNotify('error', 'Failed to save compensation');
     }
@@ -174,9 +176,9 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
     try {
       const created = await workforceApi.createPeriod({ name: pName, startDate: pStart, endDate: pEnd, scheduledWorkingDays: Number(pDays) || 25 });
       setPName(''); setPStart(''); setPEnd('');
+      setPeriods((prev) => [created, ...prev]);
       setSelectedPeriodId(created.id);
       onNotify('success', 'Payroll period created');
-      await loadAll();
     } catch {
       onNotify('error', 'Failed to create payroll period');
     }
@@ -187,7 +189,7 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
       await action();
       onNotify('success', successMsg);
       await reloadRecords();
-      await loadAll();
+      workforceApi.listPeriods().then(setPeriods).catch(() => {});
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
       onNotify('error', msg || 'Action failed');

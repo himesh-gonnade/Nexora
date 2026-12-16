@@ -645,4 +645,63 @@ class OnboardingModuleIntegrationTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].reopenReason").value("Need updated address proof"));
     }
+
+    @Test
+    void aggregatedWorkspaceEnforcesSectionRbacAndTenantIsolation() throws Exception {
+        OnboardingRecord rec = onboardingService.triggerOnboardingForAcceptedOffer(
+                companyA, candidateUser, acceptedOfferA.getApplication().getId(),
+                acceptedOfferA.getId(), "Senior Java Engineer", LocalDate.now().plusDays(10));
+
+        // 1. Full HR Admin receives all sections including payroll and IT
+        mockMvc.perform(get("/api/v1/company/onboarding/" + rec.getId() + "/workspace")
+                        .header("Authorization", "Bearer " + tokenHrA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.record.id").value(rec.getId().toString()))
+                .andExpect(jsonPath("$.data.stages").isArray())
+                .andExpect(jsonPath("$.data.documents").isArray())
+                .andExpect(jsonPath("$.data.itProvisioning.onboardingId").value(rec.getId().toString()))
+                .andExpect(jsonPath("$.data.payroll.onboardingId").value(rec.getId().toString()));
+
+        // 2. User with onboarding.hires.view only (no onboarding.payroll.view / it.view) gets null/empty for restricted sections
+        Permission hiresView = permissionRepository.findByCode("onboarding.hires.view").orElseThrow();
+        Role hiresOnlyRole = roleRepository.save(Role.builder()
+                .company(companyA).name("Hires Viewer").code("HIRES_VIEW_" + UUID.randomUUID().toString().substring(0, 4))
+                .scope(RoleScope.COMPANY).system(false).permissions(Set.of(hiresView)).build());
+        User hiresOnlyUser = createUser("hiresonly@alpha.test", UserType.COMPANY_USER);
+        CompanyMembership hiresMembership = membershipRepository.save(CompanyMembership.builder()
+                .user(hiresOnlyUser).company(companyA).status(MembershipStatus.ACTIVE)
+                .defaultCompany(true).joinedAt(Instant.now()).roles(Set.of(hiresOnlyRole)).build());
+        String tokenHiresOnly = jwtTokenProvider.generateAccessToken(
+                hiresOnlyUser.getId(), hiresOnlyUser.getEmail(), hiresOnlyUser.getUserType(),
+                companyA.getId());
+
+        mockMvc.perform(get("/api/v1/company/onboarding/" + rec.getId() + "/workspace")
+                        .header("Authorization", "Bearer " + tokenHiresOnly))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.record.id").value(rec.getId().toString()))
+                .andExpect(jsonPath("$.data.payroll").doesNotExist())
+                .andExpect(jsonPath("$.data.itProvisioning").doesNotExist())
+                .andExpect(jsonPath("$.data.documents").isEmpty())
+                .andExpect(jsonPath("$.data.bankChangeRequests").isEmpty());
+
+        // 3. Cross-tenant access from Company B must fail with 404
+        mockMvc.perform(get("/api/v1/company/onboarding/" + rec.getId() + "/workspace")
+                        .header("Authorization", "Bearer " + tokenHrB))
+                .andExpect(status().isNotFound());
+
+        // 4. Employee-scoped IT & Payroll endpoints return only the requested onboardingId
+        mockMvc.perform(get("/api/v1/company/onboarding/it")
+                        .param("onboardingId", rec.getId().toString())
+                        .header("Authorization", "Bearer " + tokenHrA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].onboardingId").value(rec.getId().toString()));
+
+        mockMvc.perform(get("/api/v1/company/onboarding/payroll")
+                        .param("onboardingId", rec.getId().toString())
+                        .header("Authorization", "Bearer " + tokenHrA))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(1))
+                .andExpect(jsonPath("$.data[0].onboardingId").value(rec.getId().toString()));
+    }
 }

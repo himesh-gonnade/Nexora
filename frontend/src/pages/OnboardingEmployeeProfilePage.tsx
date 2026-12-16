@@ -204,68 +204,37 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
     if (!onboardingId) return;
     setLoading(true);
     try {
-      const [
-        mods,
-        rec,
-        stageList,
-        docs,
-        logs,
-        depts,
-        users,
-        agrs,
-        sigs,
-        itList,
-        assetList,
-        payList,
-        sessList,
-        trList,
-        tplList,
-      ] = await Promise.all([
-        platformApi.listOwnCompanyModules().catch(() => []),
-        platformApi.getOnboarding(onboardingId),
-        platformApi.listOnboardingStages(true).catch(() => []),
-        platformApi.listOnboardingDocuments(onboardingId).catch(() => []),
-        platformApi.getOnboardingHistory(onboardingId).catch(() => []),
-        platformApi.listDepartments().catch(() => []),
-        hasPerm('company.users.view') ? platformApi.listCompanyUsers().catch(() => []) : Promise.resolve([]),
-        hasPerm('onboarding.agreements.view') ? platformApi.listAgreements().catch(() => []) : Promise.resolve([]),
-        hasPerm('onboarding.agreements.view') ? platformApi.listAgreementSignatures(onboardingId).catch(() => []) : Promise.resolve([]),
-        hasPerm('onboarding.it.view') ? platformApi.listITProvisionings().catch(() => []) : Promise.resolve([]),
-        hasPerm('onboarding.it.view') ? platformApi.listAssetAllocations(onboardingId).catch(() => []) : Promise.resolve([]),
-        hasPerm('onboarding.payroll.view') ? platformApi.listPayrollDetails().catch(() => []) : Promise.resolve([]),
-        hasPerm('onboarding.orientation.view') ? platformApi.listOrientationSessions(onboardingId).catch(() => []) : Promise.resolve([]),
-        hasPerm('onboarding.orientation.view') ? platformApi.listTrainings(onboardingId).catch(() => []) : Promise.resolve([]),
-        platformApi.listOnboardingTemplates().catch(() => []),
-      ]);
+      const ws = await platformApi.getOnboardingWorkspace(onboardingId);
 
       const modMap = new Map<string, CompanyModule>();
-      mods.forEach((m: CompanyModule) => modMap.set(m.moduleCode, m));
+      (ws.enabledModules || []).forEach((m: CompanyModule) => modMap.set(m.moduleCode, m));
       setEnabledModules(modMap);
+
+      const rec = ws.record;
+      const stageList = ws.stages || [];
+      const agrs = ws.agreements || [];
 
       setRecord(rec);
       setStages(stageList);
-      setDocuments(docs);
-      setHistory(logs);
-      setDepartments(depts);
-      setCompanyUsers(users);
-      setTemplates(tplList);
+      setDocuments(ws.documents || []);
+      setHistory(ws.history || []);
+      setDepartments(ws.departments || []);
+      setCompanyUsers(ws.companyUsers || []);
+      setTemplates(ws.templates || []);
       setAgreements(agrs);
-      setSignatures(sigs);
-      if (hasPerm('onboarding.payroll.view') || hasPerm('onboarding.payroll.approve')) {
-        platformApi.getBankHistory(onboardingId).then((bh) => {
-          setBankChangeRequests(bh.changeRequests || []);
-          setBankHistory(bh.verificationHistory || []);
-        }).catch(() => {});
-      }
-      if (agrs.length > 0 && !assignAgrId) setAssignAgrId(agrs[0].id);
-      if (stageList.length > 0 && !newTaskStageId) setNewTaskStageId(stageList[0].id);
+      setSignatures(ws.signatures || []);
+      setBankChangeRequests(ws.bankChangeRequests || []);
+      setBankHistory(ws.bankVerificationHistory || []);
+
+      if (agrs.length > 0) setAssignAgrId((prev) => prev || agrs[0].id);
+      if (stageList.length > 0) setNewTaskStageId((prev) => prev || stageList[0].id);
 
       setSelectedMgrId(rec.reportingManagerId || '');
       setEditStartDate(rec.startDate || '');
       setEditDeptId(rec.departmentId || '');
       setEditTemplateId(rec.templateId || '');
 
-      const itMatch = itList.find((x: ITProvisioning) => x.onboardingId === onboardingId) || null;
+      const itMatch = ws.itProvisioning || null;
       setItProv(itMatch);
       setItEmail(itMatch?.corporateEmail || rec.officialEmail || '');
       setItEmailStatus(itMatch?.emailStatus || 'PENDING');
@@ -273,9 +242,9 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
       setItSsoStatus(itMatch?.ssoStatus || 'PENDING');
       setItIdCardStatus(itMatch?.idCardStatus || 'PENDING');
 
-      setAssets(assetList);
+      setAssets(ws.assets || []);
 
-      const payMatch = payList.find((x: PayrollOnboarding) => x.onboardingId === onboardingId) || null;
+      const payMatch = ws.payroll || null;
       setPayroll(payMatch);
       setPayBankName(payMatch?.bankName || '');
       setPayAccHolder(payMatch?.accountHolderName || '');
@@ -284,14 +253,24 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
       setPayPf(payMatch?.pfUanNumber || '');
       setPayTaxRegime(payMatch?.taxRegime || '');
 
-      setSessions(sessList);
-      setTrainings(trList);
+      setSessions(ws.orientationSessions || []);
+      setTrainings(ws.trainings || []);
     } catch {
       notify('error', 'Failed to load employee onboarding profile');
     } finally {
       setLoading(false);
     }
-  }, [onboardingId, hasPerm, notify, assignAgrId, newTaskStageId]);
+  }, [onboardingId, notify]);
+
+  const refreshRecordSummary = useCallback(async () => {
+    if (!onboardingId) return;
+    try {
+      const updated = await platformApi.getOnboarding(onboardingId);
+      setRecord(updated);
+    } catch {
+      // Keep existing state if summary refresh fails
+    }
+  }, [onboardingId]);
 
   useEffect(() => {
     void loadAll();
@@ -306,12 +285,13 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
   const handleSaveManager = async () => {
     if (!record) return;
     try {
-      await platformApi.updateOnboardingHire(record.id, {
+      const updated = await platformApi.updateOnboardingHire(record.id, {
         reportingManagerId: selectedMgrId || undefined,
       });
+      setRecord(updated);
+      setSelectedMgrId(updated.reportingManagerId || '');
       setEditingManager(false);
       notify('success', 'Reporting manager updated');
-      await loadAll();
     } catch {
       notify('error', 'Failed to update reporting manager');
     }
@@ -321,14 +301,17 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
     e.preventDefault();
     if (!record) return;
     try {
-      await platformApi.updateOnboardingHire(record.id, {
+      const updated = await platformApi.updateOnboardingHire(record.id, {
         startDate: editStartDate || undefined,
         departmentId: editDeptId || undefined,
         templateId: editTemplateId || undefined,
       });
+      setRecord(updated);
+      setEditStartDate(updated.startDate || '');
+      setEditDeptId(updated.departmentId || '');
+      setEditTemplateId(updated.templateId || '');
       setShowEditDetails(false);
       notify('success', 'Employee details updated');
-      await loadAll();
     } catch {
       notify('error', 'Failed to update details');
     }
@@ -337,10 +320,10 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
   const handleActivateEmployee = async () => {
     if (!record) return;
     try {
-      await platformApi.activateEmployee(record.id);
+      const updated = await platformApi.activateEmployee(record.id);
+      setRecord(updated);
       setShowMoreMenu(false);
       notify('success', `${record.candidateName} activated in Core HR`);
-      await loadAll();
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
       notify('error', msg || 'Unable to activate employee');
@@ -352,10 +335,10 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
     const reason = window.prompt('Enter reason for putting onboarding on hold:');
     if (!reason || !reason.trim()) return;
     try {
-      await platformApi.updateOnboardingHire(record.id, { status: 'ON_HOLD', reason: reason.trim() });
+      const updated = await platformApi.updateOnboardingHire(record.id, { status: 'ON_HOLD', reason: reason.trim() });
+      setRecord(updated);
       setShowMoreMenu(false);
       notify('success', 'Onboarding put on hold');
-      await loadAll();
     } catch {
       notify('error', 'Failed to update status');
     }
@@ -365,7 +348,7 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
     try {
       await platformApi.updateOnboardingTaskStatus(task.id, status);
       notify('success', `Task marked ${formatStatusLabel(status)}`);
-      await loadAll();
+      await refreshRecordSummary();
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
       notify('error', msg || 'Failed to update task');
@@ -376,7 +359,7 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
     try {
       await platformApi.approveOnboardingTask(taskId);
       notify('success', 'Task approved');
-      await loadAll();
+      await refreshRecordSummary();
     } catch {
       notify('error', 'Failed to approve task');
     }
@@ -399,7 +382,7 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
       setNewTaskDueDate('');
       setShowAddTask(false);
       notify('success', 'Task added');
-      await loadAll();
+      await refreshRecordSummary();
     } catch {
       notify('error', 'Failed to add task');
     }
@@ -410,7 +393,7 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
     try {
       await platformApi.deleteOnboardingTask(taskId);
       notify('success', 'Task deleted');
-      await loadAll();
+      await refreshRecordSummary();
     } catch {
       notify('error', 'Failed to delete task');
     }
@@ -419,9 +402,10 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
   const handleUploadDoc = async (docId: string, file: File) => {
     if (!record) return;
     try {
-      await platformApi.uploadOnboardingDocument(record.id, file, { documentId: docId });
+      const updatedDoc = await platformApi.uploadOnboardingDocument(record.id, file, { documentId: docId });
+      setDocuments((prev) => prev.map((d) => (d.id === updatedDoc.id ? updatedDoc : d)));
       notify('success', 'Document uploaded');
-      await loadAll();
+      await refreshRecordSummary();
     } catch {
       notify('error', 'Failed to upload document');
     }
@@ -429,9 +413,10 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
 
   const handleApproveDoc = async (docId: string) => {
     try {
-      await platformApi.reviewOnboardingDocument(docId, 'APPROVED', 'Verified by HR');
+      const updatedDoc = await platformApi.reviewOnboardingDocument(docId, 'APPROVED', 'Verified by HR');
+      setDocuments((prev) => prev.map((d) => (d.id === updatedDoc.id ? updatedDoc : d)));
       notify('success', 'Document approved');
-      await loadAll();
+      await refreshRecordSummary();
     } catch {
       notify('error', 'Failed to approve document');
     }
@@ -443,11 +428,12 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
       return;
     }
     try {
-      await platformApi.reviewOnboardingDocument(rejectDocId, rejectMode, rejectReason.trim());
+      const updatedDoc = await platformApi.reviewOnboardingDocument(rejectDocId, rejectMode, rejectReason.trim());
+      setDocuments((prev) => prev.map((d) => (d.id === updatedDoc.id ? updatedDoc : d)));
       setRejectDocId(null);
       setRejectReason('');
       notify('success', rejectMode === 'REJECTED' ? 'Document rejected' : 'Re-upload requested');
-      await loadAll();
+      await refreshRecordSummary();
     } catch {
       notify('error', 'Failed to submit document decision');
     }
@@ -456,9 +442,9 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
   const handleAssignAgreement = async () => {
     if (!record || !assignAgrId) return;
     try {
-      await platformApi.assignAgreement(record.id, assignAgrId);
+      const createdSig = await platformApi.assignAgreement(record.id, assignAgrId);
+      setSignatures((prev) => [...prev, createdSig]);
       notify('success', 'Agreement assigned');
-      await loadAll();
     } catch {
       notify('error', 'Failed to assign agreement');
     }
@@ -467,15 +453,15 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
   const handleSaveIT = async () => {
     if (!record) return;
     try {
-      await platformApi.updateITProvisioning(record.id, {
+      const updatedIt = await platformApi.updateITProvisioning(record.id, {
         corporateEmail: itEmail || undefined,
         emailStatus: itEmailStatus,
         ssoAccountId: itSsoId || undefined,
         ssoStatus: itSsoStatus,
         idCardStatus: itIdCardStatus,
       });
+      setItProv(updatedIt);
       notify('success', 'IT setup updated');
-      await loadAll();
     } catch {
       notify('error', 'Failed to update IT setup');
     }
@@ -489,16 +475,16 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
         ? (customAssetType.trim() || 'CUSTOM_ITEM').toUpperCase().replace(/\s+/g, '_')
         : newAssetType;
     try {
-      await platformApi.createAssetAllocation(record.id, {
+      const createdAsset = await platformApi.createAssetAllocation(record.id, {
         assetType: resolvedType,
         assetName: newAssetName.trim(),
         assetTag: newAssetTag.trim() || undefined,
       });
+      setAssets((prev) => [...prev, createdAsset]);
       setNewAssetName('');
       setNewAssetTag('');
       setCustomAssetType('');
       notify('success', 'Asset / kit item allocated');
-      await loadAll();
     } catch {
       notify('error', 'Failed to allocate asset');
     }
@@ -508,15 +494,16 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
     e.preventDefault();
     if (!record || !reqDocName.trim()) return;
     try {
-      await platformApi.requestOnboardingDocument(record.id, {
+      const createdDoc = await platformApi.requestOnboardingDocument(record.id, {
         category: reqDocCategory,
         documentName: reqDocName.trim(),
         stageId: reqDocStageId || stages[0]?.id || undefined,
       });
+      setDocuments((prev) => [...prev, createdDoc]);
       setReqDocName('');
       setShowReqDoc(false);
       notify('success', 'Document requirement added for candidate');
-      await loadAll();
+      await refreshRecordSummary();
     } catch {
       notify('error', 'Failed to request document');
     }
@@ -566,7 +553,7 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
   const handleSavePayroll = async () => {
     if (!record) return;
     try {
-      await platformApi.updatePayrollDetails(record.id, {
+      const updatedPay = await platformApi.updatePayrollDetails(record.id, {
         bankName: payBankName || undefined,
         accountHolderName: payAccHolder || undefined,
         ifscOrRoutingCode: payIfsc || undefined,
@@ -574,9 +561,9 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
         pfUanNumber: payPf || undefined,
         taxRegime: payTaxRegime || undefined,
       });
+      setPayroll(updatedPay);
       setEditingPayroll(false);
       notify('success', 'Payroll details saved');
-      await loadAll();
     } catch {
       notify('error', 'Failed to save payroll details');
     }
@@ -589,11 +576,15 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
       return;
     }
     try {
-      await platformApi.reviewPayrollDetails(record.id, status, reason?.trim());
+      const updatedPay = await platformApi.reviewPayrollDetails(record.id, status, reason?.trim());
+      setPayroll(updatedPay);
       setBankRejectMode(null);
       setBankRejectReason('');
       notify('success', `Bank & payroll marked ${formatStatusLabel(status)}`);
-      await loadAll();
+      platformApi.getBankHistory(record.id).then((bh) => {
+        setBankChangeRequests(bh.changeRequests || []);
+        setBankHistory(bh.verificationHistory || []);
+      }).catch(() => {});
     } catch {
       notify('error', 'Failed to review bank & payroll');
     }
@@ -607,9 +598,12 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
       if (!remarks.trim()) return;
     }
     try {
-      await platformApi.reviewBankChangeRequest(record.id, requestId, status, remarks.trim() || undefined);
+      const updatedReq = await platformApi.reviewBankChangeRequest(record.id, requestId, status, remarks.trim() || undefined);
+      setBankChangeRequests((prev) => prev.map((r) => (r.id === updatedReq.id ? updatedReq : r)));
       notify('success', `Bank change request ${status.toLowerCase()}`);
-      await loadAll();
+      platformApi.listPayrollDetails(record.id).then((list) => {
+        if (list[0]) setPayroll(list[0]);
+      }).catch(() => {});
     } catch {
       notify('error', 'Failed to review bank change request');
     }
@@ -619,7 +613,7 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
     e.preventDefault();
     if (!record || !sessTitle.trim()) return;
     try {
-      await platformApi.createOrientationSession({
+      const createdSession = await platformApi.createOrientationSession({
         onboardingId: record.id,
         sessionType: sessType,
         title: sessTitle.trim(),
@@ -630,10 +624,10 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
         materialsUrl: sessMaterialsUrl.trim() || undefined,
         location: sessLocation.trim() || undefined,
       });
+      setSessions((prev) => [...prev, createdSession]);
       setShowAddSession(false);
       setSessTitle(''); setSessDesc(''); setSessAt(''); setSessMeetingLink(''); setSessMaterialsUrl(''); setSessLocation('');
       notify('success', 'Orientation session scheduled');
-      await loadAll();
     } catch {
       notify('error', 'Failed to schedule orientation session');
     }
@@ -643,17 +637,17 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
     e.preventDefault();
     if (!record || !trTitle.trim()) return;
     try {
-      await platformApi.createTraining({
+      const createdTraining = await platformApi.createTraining({
         onboardingId: record.id,
         title: trTitle.trim(),
         description: trDesc.trim() || undefined,
         materialUrl: trMaterialUrl.trim() || undefined,
         dueDate: trDueDate || undefined,
       });
+      setTrainings((prev) => [...prev, createdTraining]);
       setShowAddTraining(false);
       setTrTitle(''); setTrDesc(''); setTrMaterialUrl(''); setTrDueDate('');
       notify('success', 'Training assignment added');
-      await loadAll();
     } catch {
       notify('error', 'Failed to assign training');
     }

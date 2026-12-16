@@ -108,6 +108,16 @@ public class OnboardingController {
         return ResponseEntity.ok(ApiResponse.ok(onboardingService.getOnboardingRecord(onboardingId)));
     }
 
+    @GetMapping("/{onboardingId}/workspace")
+    @PreAuthorize("hasAnyAuthority('onboarding.hires.view', 'onboarding.tasks.view')")
+    @Operation(summary = "Get aggregated employee onboarding workspace with section-level RBAC")
+    public ResponseEntity<ApiResponse<OnboardingWorkspaceDto>> getOnboardingWorkspace(
+            @PathVariable UUID onboardingId,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(opsService.getOnboardingWorkspace(onboardingId, principal)));
+    }
+
     @GetMapping("/accepted-offers-pending")
     @PreAuthorize("hasAuthority('onboarding.hires.create')")
     @Operation(summary = "List accepted offers that do not yet have an onboarding record")
@@ -397,8 +407,10 @@ public class OnboardingController {
 
     @GetMapping("/it")
     @PreAuthorize("hasAuthority('onboarding.it.view')")
-    public ResponseEntity<ApiResponse<List<ITProvisioningDto>>> listITProvisionings() {
-        return ResponseEntity.ok(ApiResponse.ok(opsService.listITProvisionings()));
+    public ResponseEntity<ApiResponse<List<ITProvisioningDto>>> listITProvisionings(
+            @RequestParam(required = false) UUID onboardingId
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(opsService.listITProvisionings(onboardingId)));
     }
 
     @PutMapping("/{onboardingId}/it")
@@ -444,8 +456,10 @@ public class OnboardingController {
 
     @GetMapping("/payroll")
     @PreAuthorize("hasAuthority('onboarding.payroll.view')")
-    public ResponseEntity<ApiResponse<List<PayrollOnboardingDto>>> listPayrollDetails() {
-        return ResponseEntity.ok(ApiResponse.ok(opsService.listPayrollDetails()));
+    public ResponseEntity<ApiResponse<List<PayrollOnboardingDto>>> listPayrollDetails(
+            @RequestParam(required = false) UUID onboardingId
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(opsService.listPayrollDetails(onboardingId)));
     }
 
     @PutMapping("/{onboardingId}/payroll")

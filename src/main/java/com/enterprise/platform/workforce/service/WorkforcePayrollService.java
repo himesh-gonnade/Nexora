@@ -30,6 +30,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.*;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -131,8 +132,9 @@ public class WorkforcePayrollService {
 
     @Transactional(readOnly = true)
     public List<CompensationDto> listCompensations() {
-        return compensationRepository.findAllByCompanyIdAndActiveTrueOrderByEffectiveFromDesc(TenantContext.requireCompanyId())
-                .stream().map(this::toCompDto).toList();
+        List<WfEmployeeCompensation> comps = compensationRepository
+                .findAllByCompanyIdAndActiveTrueOrderByEffectiveFromDesc(TenantContext.requireCompanyId());
+        return toCompDtos(comps);
     }
 
     @Transactional
@@ -195,17 +197,15 @@ public class WorkforcePayrollService {
         UUID companyId = TenantContext.requireCompanyId();
         CompanyMembership m = membershipRepository.findByIdAndCompanyId(membershipId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Employee not found"));
-        List<CompensationDto> history = compensationRepository
-                .findAllByCompanyIdAndMembershipIdOrderByEffectiveFromDesc(companyId, membershipId)
-                .stream().map(this::toCompDto).toList();
+        List<CompensationDto> history = toCompDtos(compensationRepository
+                .findAllByCompanyIdAndMembershipIdOrderByEffectiveFromDesc(companyId, membershipId));
         CompensationDto current = history.stream().filter(CompensationDto::isActive).findFirst()
                 .orElse(history.isEmpty() ? null : history.get(0));
 
         LocalDate today = LocalDate.now();
         AttendanceSummaryDto att = attendanceService.summarize(today.withDayOfMonth(1), today, membershipId);
-        List<PayrollRecordDto> payrollHistory = recordRepository
-                .findAllByCompanyIdAndMembershipIdOrderByCreatedAtDesc(companyId, membershipId)
-                .stream().map(this::toRecordDto).toList();
+        List<PayrollRecordDto> payrollHistory = toRecordDtos(recordRepository
+                .findAllByCompanyIdAndMembershipIdOrderByCreatedAtDesc(companyId, membershipId));
 
         List<String> assignedProjects = projectMemberRepository
                 .findAllByCompanyIdAndMembershipIdAndActiveTrue(companyId, membershipId)
@@ -231,8 +231,23 @@ public class WorkforcePayrollService {
 
     @Transactional(readOnly = true)
     public List<PayrollPeriodDto> listPeriods() {
-        return periodRepository.findAllByCompanyIdOrderByStartDateDesc(TenantContext.requireCompanyId()).stream()
-                .map(this::toPeriodDto).toList();
+        List<WfPayrollPeriod> periods = periodRepository.findAllByCompanyIdOrderByStartDateDesc(TenantContext.requireCompanyId());
+        if (periods.isEmpty()) {
+            return List.of();
+        }
+        List<UUID> periodIds = periods.stream().map(WfPayrollPeriod::getId).toList();
+        Map<UUID, WfPayrollRecordRepository.PeriodSummaryView> summaries = recordRepository
+                .findPeriodSummariesByPeriodIdIn(periodIds).stream()
+                .collect(Collectors.toMap(WfPayrollRecordRepository.PeriodSummaryView::getPeriodId, s -> s));
+        return periods.stream().map(p -> {
+            WfPayrollRecordRepository.PeriodSummaryView s = summaries.get(p.getId());
+            return PayrollPeriodDto.builder()
+                    .id(p.getId()).name(p.getName()).startDate(p.getStartDate()).endDate(p.getEndDate())
+                    .scheduledWorkingDays(p.getScheduledWorkingDays()).status(p.getStatus())
+                    .employeeCount(s != null ? (int) s.getEmployeeCount() : 0)
+                    .totalNetSalary(s != null && s.getTotalNetSalary() != null ? s.getTotalNetSalary() : BigDecimal.ZERO)
+                    .finalizedAt(p.getFinalizedAt()).build();
+        }).toList();
     }
 
     @Transactional
@@ -384,8 +399,10 @@ public class WorkforcePayrollService {
 
     @Transactional(readOnly = true)
     public List<PayrollRecordDto> listPeriodRecords(UUID periodId) {
-        return recordRepository.findAllByPeriodIdOrderByCreatedAtAsc(periodId).stream()
-                .map(this::toRecordDto).toList();
+        UUID companyId = TenantContext.requireCompanyId();
+        periodRepository.findByIdAndCompanyId(periodId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Payroll period not found"));
+        return toRecordDtos(recordRepository.findAllByPeriodIdOrderByCreatedAtAsc(periodId));
     }
 
     @Transactional
@@ -539,8 +556,7 @@ public class WorkforcePayrollService {
     public List<PayrollRecordDto> listMyPayroll(UserPrincipal actor) {
         UUID companyId = TenantContext.requireCompanyId();
         CompanyMembership me = projectService.requireMembership(companyId, actor.getId());
-        return recordRepository.findAllByCompanyIdAndMembershipIdOrderByCreatedAtDesc(companyId, me.getId()).stream()
-                .map(this::toRecordDto).toList();
+        return toRecordDtos(recordRepository.findAllByCompanyIdAndMembershipIdOrderByCreatedAtDesc(companyId, me.getId()));
     }
 
     @Transactional(readOnly = true)
@@ -636,10 +652,31 @@ public class WorkforcePayrollService {
                 .active(s.isActive()).updatedAt(s.getUpdatedAt()).build();
     }
 
+    private List<CompensationDto> toCompDtos(List<WfEmployeeCompensation> comps) {
+        if (comps.isEmpty()) {
+            return List.of();
+        }
+        Set<UUID> projectIds = comps.stream()
+                .map(WfEmployeeCompensation::getProjectId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        Map<UUID, String> projectNames = projectIds.isEmpty()
+                ? Map.of()
+                : projectRepository.findAllById(projectIds).stream()
+                        .collect(Collectors.toMap(WfProject::getId, WfProject::getName));
+        return comps.stream()
+                .map(c -> toCompDto(c, c.getProjectId() != null ? projectNames.get(c.getProjectId()) : null))
+                .toList();
+    }
+
     private CompensationDto toCompDto(WfEmployeeCompensation c) {
         String projName = c.getProjectId() != null
                 ? projectRepository.findById(c.getProjectId()).map(WfProject::getName).orElse(null)
                 : null;
+        return toCompDto(c, projName);
+    }
+
+    private CompensationDto toCompDto(WfEmployeeCompensation c, String projName) {
         return CompensationDto.builder()
                 .id(c.getId()).membershipId(c.getMembership().getId())
                 .employeeName(c.getMembership().getUser().getFullName())
@@ -666,8 +703,26 @@ public class WorkforcePayrollService {
                 .employeeCount(recs.size()).totalNetSalary(total).finalizedAt(p.getFinalizedAt()).build();
     }
 
+    private List<PayrollRecordDto> toRecordDtos(List<WfPayrollRecord> records) {
+        if (records.isEmpty()) {
+            return List.of();
+        }
+        List<UUID> recordIds = records.stream().map(WfPayrollRecord::getId).toList();
+        Map<UUID, List<WfPayrollAdjustment>> adjustmentsByRecord = adjustmentRepository
+                .findAllByPayrollRecordIdInOrderByCreatedAtDesc(recordIds)
+                .stream()
+                .collect(Collectors.groupingBy(a -> a.getPayrollRecord().getId()));
+        return records.stream()
+                .map(r -> toRecordDto(r, adjustmentsByRecord.getOrDefault(r.getId(), List.of())))
+                .toList();
+    }
+
     private PayrollRecordDto toRecordDto(WfPayrollRecord r) {
-        List<PayrollAdjustmentDto> adjs = adjustmentRepository.findAllByPayrollRecordIdOrderByCreatedAtDesc(r.getId()).stream()
+        return toRecordDto(r, adjustmentRepository.findAllByPayrollRecordIdOrderByCreatedAtDesc(r.getId()));
+    }
+
+    private PayrollRecordDto toRecordDto(WfPayrollRecord r, List<WfPayrollAdjustment> rawAdjustments) {
+        List<PayrollAdjustmentDto> adjs = rawAdjustments.stream()
                 .map(a -> PayrollAdjustmentDto.builder().id(a.getId()).adjustmentType(a.getAdjustmentType())
                         .amount(a.getAmount()).reason(a.getReason())
                         .createdByName(a.getCreatedBy() != null ? a.getCreatedBy().getFullName() : null)

@@ -1,7 +1,11 @@
 package com.enterprise.platform.onboarding.dto;
 
+import com.enterprise.platform.company.dto.CompanyAdminDtos.CompanyUserResponse;
+import com.enterprise.platform.company.dto.CompanyAdminDtos.DepartmentResponse;
 import com.enterprise.platform.hiring.EmploymentType;
+import com.enterprise.platform.modulemanagement.dto.ModuleDtos.CompanyModuleResponse;
 import com.enterprise.platform.onboarding.*;
+import com.enterprise.platform.onboarding.dto.ConfigurableOnboardingDtos.OnboardingStageDto;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import lombok.AllArgsConstructor;
@@ -929,5 +933,29 @@ public class OnboardingDtos {
         private List<OrientationSessionDto> orientationSessions;
         private List<TrainingAssignmentDto> trainings;
         private List<OnboardingNotificationDto> notifications;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class OnboardingWorkspaceDto {
+        private OnboardingRecordResponse record;
+        private List<CompanyModuleResponse> enabledModules;
+        private List<OnboardingStageDto> stages;
+        private List<OnboardingDocumentDto> documents;
+        private List<AgreementDto> agreements;
+        private List<AgreementSignatureDto> signatures;
+        private ITProvisioningDto itProvisioning;
+        private List<AssetAllocationDto> assets;
+        private PayrollOnboardingDto payroll;
+        private List<BankChangeRequestDto> bankChangeRequests;
+        private List<BankVerificationHistoryDto> bankVerificationHistory;
+        private List<OrientationSessionDto> orientationSessions;
+        private List<TrainingAssignmentDto> trainings;
+        private List<ActivityLogDto> history;
+        private List<DepartmentResponse> departments;
+        private List<CompanyUserResponse> companyUsers;
+        private List<OnboardingTemplateDto> templates;
     }
 }

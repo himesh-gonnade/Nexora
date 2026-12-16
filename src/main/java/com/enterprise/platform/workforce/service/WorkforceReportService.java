@@ -19,7 +19,9 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -148,9 +150,7 @@ public class WorkforceReportService {
     public List<WorkReportDto> listMyReports(UserPrincipal actor) {
         UUID companyId = TenantContext.requireCompanyId();
         CompanyMembership me = projectService.requireMembership(companyId, actor.getId());
-        return reportRepository.findAllByCompanyIdAndMembershipIdOrderByWorkDateDesc(companyId, me.getId()).stream()
-                .map(r -> toReportDto(r, entryRepository.findAllByReportIdOrderByCreatedAtAsc(r.getId())))
-                .toList();
+        return toReportDtos(reportRepository.findAllByCompanyIdAndMembershipIdOrderByWorkDateDesc(companyId, me.getId()));
     }
 
     @Transactional(readOnly = true)
@@ -159,8 +159,20 @@ public class WorkforceReportService {
         List<WfDailyWorkReport> reports = (from != null && to != null)
                 ? reportRepository.findAllByCompanyIdAndWorkDateBetweenOrderByWorkDateDesc(companyId, from, to)
                 : reportRepository.findAllByCompanyIdOrderByWorkDateDesc(companyId);
+        return toReportDtos(reports);
+    }
+
+    private List<WorkReportDto> toReportDtos(List<WfDailyWorkReport> reports) {
+        if (reports.isEmpty()) {
+            return List.of();
+        }
+        List<UUID> reportIds = reports.stream().map(WfDailyWorkReport::getId).toList();
+        Map<UUID, List<WfWorkReportEntry>> entriesByReport = entryRepository
+                .findAllByReportIdInOrderByCreatedAtAsc(reportIds)
+                .stream()
+                .collect(Collectors.groupingBy(e -> e.getReport().getId()));
         return reports.stream()
-                .map(r -> toReportDto(r, entryRepository.findAllByReportIdOrderByCreatedAtAsc(r.getId())))
+                .map(r -> toReportDto(r, entriesByReport.getOrDefault(r.getId(), List.of())))
                 .toList();
     }
 

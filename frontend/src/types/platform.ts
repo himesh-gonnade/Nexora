@@ -1371,3 +1371,23 @@ export interface ImportJob {
   createdByName?: string;
   createdAt: string;
 }
+
+export interface OnboardingWorkspace {
+  record: OnboardingRecord;
+  enabledModules: CompanyModule[];
+  stages: OnboardingStageConfig[];
+  documents: OnboardingDocument[];
+  agreements: Agreement[];
+  signatures: AgreementSignature[];
+  itProvisioning?: ITProvisioning | null;
+  assets: AssetAllocation[];
+  payroll?: PayrollOnboarding | null;
+  bankChangeRequests: BankChangeRequest[];
+  bankVerificationHistory: BankVerificationHistoryItem[];
+  orientationSessions: OrientationSession[];
+  trainings: TrainingAssignment[];
+  history: OnboardingActivityLog[];
+  departments: Department[];
+  companyUsers: CompanyUser[];
+  templates: OnboardingTemplate[];
+}

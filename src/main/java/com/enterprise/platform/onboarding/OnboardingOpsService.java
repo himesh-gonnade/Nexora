@@ -5,7 +5,10 @@ import com.enterprise.platform.company.Company;
 import com.enterprise.platform.company.CompanyMembership;
 import com.enterprise.platform.company.CompanyMembershipRepository;
 import com.enterprise.platform.company.CompanyRepository;
+import com.enterprise.platform.company.CompanyUserService;
 import com.enterprise.platform.exception.ApiException;
+import com.enterprise.platform.modulemanagement.ModuleService;
+import com.enterprise.platform.onboarding.dto.ConfigurableOnboardingDtos.OnboardingStageDto;
 import com.enterprise.platform.onboarding.dto.OnboardingDtos.*;
 import com.enterprise.platform.security.UserPrincipal;
 import com.enterprise.platform.tenant.TenantContext;
@@ -22,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -47,6 +51,8 @@ public class OnboardingOpsService {
     private final PayrollOnboardingDetailsRepository payrollRepository;
     private final BankChangeRequestRepository bankChangeRequestRepository;
     private final BankVerificationHistoryRepository bankVerificationHistoryRepository;
+    private final ModuleService moduleService;
+    private final CompanyUserService companyUserService;
     private final OrientationTemplateRepository orientationTemplateRepository;
     private final OrientationSessionRepository orientationSessionRepository;
     private final TrainingAssignmentRepository trainingAssignmentRepository;
@@ -140,13 +146,7 @@ public class OnboardingOpsService {
         OnboardingDocumentConfig cfg = documentConfigRepository.findByIdAndCompanyId(configId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Document configuration not found"));
         // Safely unlink historical uploaded documents so existing onboarding records are never lost
-        List<OnboardingDocument> existingDocs = documentRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
-        for (OnboardingDocument doc : existingDocs) {
-            if (doc.getConfig() != null && doc.getConfig().getId().equals(configId)) {
-                doc.setConfig(null);
-                documentRepository.save(doc);
-            }
-        }
+        documentRepository.unlinkConfigFromDocuments(companyId, configId);
         documentConfigRepository.delete(cfg);
     }
 
@@ -160,9 +160,9 @@ public class OnboardingOpsService {
             onboardingRecordRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId)
                     .forEach(onboardingService::ensureOnboardingInitialized);
         }
-        List<OnboardingDocument> docs = onboardingId != null
-                ? documentRepository.findAllByOnboardingIdAndCompanyIdOrderByCreatedAtAsc(onboardingId, companyId)
-                : documentRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
+        List<OnboardingDocumentRepository.MetadataView> docs = onboardingId != null
+                ? documentRepository.findAllMetadataByOnboardingIdAndCompanyIdOrderByCreatedAtAsc(onboardingId, companyId)
+                : documentRepository.findAllMetadataByCompanyIdOrderByCreatedAtDesc(companyId);
         return docs.stream().map(this::toDocDto).toList();
     }
 
@@ -287,7 +287,7 @@ public class OnboardingOpsService {
     @Transactional(readOnly = true)
     public List<AgreementDto> listAgreements() {
         UUID companyId = TenantContext.requireCompanyId();
-        return agreementRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId).stream()
+        return agreementRepository.findAllMetadataByCompanyIdOrderByCreatedAtDesc(companyId).stream()
                 .map(this::toAgreementDto).toList();
     }
 
@@ -344,9 +344,9 @@ public class OnboardingOpsService {
     @Transactional(readOnly = true)
     public List<AgreementSignatureDto> listAgreementSignatures(UUID onboardingId) {
         UUID companyId = TenantContext.requireCompanyId();
-        List<AgreementSignature> list = onboardingId != null
-                ? agreementSignatureRepository.findAllByOnboardingIdAndCompanyIdOrderByCreatedAtAsc(onboardingId, companyId)
-                : agreementSignatureRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
+        List<AgreementSignatureRepository.MetadataView> list = onboardingId != null
+                ? agreementSignatureRepository.findAllMetadataByOnboardingIdAndCompanyIdOrderByCreatedAtAsc(onboardingId, companyId)
+                : agreementSignatureRepository.findAllMetadataByCompanyIdOrderByCreatedAtDesc(companyId);
         return list.stream().map(this::toSignatureDto).toList();
     }
 
@@ -400,8 +400,115 @@ public class OnboardingOpsService {
     // =========================================================================
 
     @Transactional
-    public List<ITProvisioningDto> listITProvisionings() {
+    public OnboardingWorkspaceDto getOnboardingWorkspace(UUID onboardingId, UserPrincipal principal) {
         UUID companyId = TenantContext.requireCompanyId();
+        OnboardingRecord record = onboardingRecordRepository.findByIdAndCompanyId(onboardingId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Onboarding record not found"));
+
+        onboardingService.ensureOnboardingInitialized(record);
+        configurableOnboardingService.evaluateStageProgression(record);
+
+        List<OnboardingTask> tasks = onboardingTaskRepository.findAllByOnboardingIdAndCompanyIdOrderByCreatedAtAsc(onboardingId, companyId);
+        OnboardingRecordResponse recordDto = onboardingService.toRecordResponse(record, tasks);
+
+        List<OnboardingStageDto> stages = configurableOnboardingService.listStages(true, null);
+
+        List<OnboardingDocumentDto> docs = hasPerm(principal, "onboarding.documents.view")
+                ? documentRepository.findAllMetadataByOnboardingIdAndCompanyIdOrderByCreatedAtAsc(onboardingId, companyId)
+                        .stream().map(this::toDocDto).toList()
+                : List.of();
+
+        boolean canViewAgreements = hasPerm(principal, "onboarding.agreements.view");
+        List<AgreementDto> agreements = canViewAgreements
+                ? agreementRepository.findAllMetadataByCompanyIdOrderByCreatedAtDesc(companyId)
+                        .stream().map(this::toAgreementDto).toList()
+                : List.of();
+        List<AgreementSignatureDto> signatures = canViewAgreements
+                ? agreementSignatureRepository.findAllMetadataByOnboardingIdAndCompanyIdOrderByCreatedAtAsc(onboardingId, companyId)
+                        .stream().map(this::toSignatureDto).toList()
+                : List.of();
+
+        boolean canViewIt = hasPerm(principal, "onboarding.it.view");
+        ITProvisioningDto itDto = canViewIt
+                ? itProvisioningRepository.findByOnboardingIdAndCompanyId(onboardingId, companyId)
+                        .map(this::toITDto).orElse(null)
+                : null;
+        List<AssetAllocationDto> assets = canViewIt
+                ? assetAllocationRepository.findAllByOnboardingIdAndCompanyIdOrderByCreatedAtAsc(onboardingId, companyId)
+                        .stream().map(this::toAssetDto).toList()
+                : List.of();
+
+        boolean canViewPayroll = hasPerm(principal, "onboarding.payroll.view");
+        boolean canViewBankHistory = canViewPayroll
+                || hasPerm(principal, "onboarding.payroll.manage")
+                || hasPerm(principal, "onboarding.payroll.approve");
+        PayrollOnboardingDto payrollDto = canViewPayroll
+                ? payrollRepository.findByOnboardingIdAndCompanyId(onboardingId, companyId)
+                        .map(this::toPayrollDto).orElse(null)
+                : null;
+        List<BankChangeRequestDto> bankChangeRequests = canViewBankHistory
+                ? bankChangeRequestRepository.findAllByOnboardingIdAndCompanyIdOrderByCreatedAtDesc(onboardingId, companyId)
+                        .stream().map(this::toBankChangeDto).toList()
+                : List.of();
+        List<BankVerificationHistoryDto> bankHistory = canViewBankHistory
+                ? bankVerificationHistoryRepository.findAllByOnboardingIdAndCompanyIdOrderByCreatedAtDesc(onboardingId, companyId)
+                        .stream().map(this::toBankHistoryDto).toList()
+                : List.of();
+
+        boolean canViewOrientation = hasPerm(principal, "onboarding.orientation.view");
+        List<OrientationSessionDto> sessions = canViewOrientation
+                ? orientationSessionRepository.findAllByOnboardingIdAndCompanyIdOrderByScheduledAtAsc(onboardingId, companyId)
+                        .stream().map(this::toOrientSessionDto).toList()
+                : List.of();
+        List<TrainingAssignmentDto> trainings = canViewOrientation
+                ? trainingAssignmentRepository.findAllByOnboardingIdAndCompanyIdOrderByCreatedAtAsc(onboardingId, companyId)
+                        .stream().map(this::toTrainingDto).toList()
+                : List.of();
+
+        return OnboardingWorkspaceDto.builder()
+                .record(recordDto)
+                .enabledModules(moduleService.listCompanyModules(companyId))
+                .stages(stages)
+                .documents(docs)
+                .agreements(agreements)
+                .signatures(signatures)
+                .itProvisioning(itDto)
+                .assets(assets)
+                .payroll(payrollDto)
+                .bankChangeRequests(bankChangeRequests)
+                .bankVerificationHistory(bankHistory)
+                .orientationSessions(sessions)
+                .trainings(trainings)
+                .history(onboardingService.getOnboardingHistory(onboardingId))
+                .departments(hasPerm(principal, "company.users.view") || hasPerm(principal, "company.departments.manage")
+                        ? companyUserService.listDepartments() : List.of())
+                .companyUsers(hasPerm(principal, "company.users.view")
+                        ? companyUserService.listCompanyUsers() : List.of())
+                .templates(hasPerm(principal, "onboarding.settings.view") || hasPerm(principal, "onboarding.hires.view")
+                        ? onboardingService.listTemplates() : List.of())
+                .build();
+    }
+
+    private boolean hasPerm(UserPrincipal principal, String permission) {
+        return principal != null && principal.getAuthorities().stream()
+                .anyMatch(a -> permission.equals(a.getAuthority()));
+    }
+
+    @Transactional
+    public List<ITProvisioningDto> listITProvisionings() {
+        return listITProvisionings(null);
+    }
+
+    @Transactional
+    public List<ITProvisioningDto> listITProvisionings(UUID onboardingId) {
+        UUID companyId = TenantContext.requireCompanyId();
+        if (onboardingId != null) {
+            onboardingRecordRepository.findByIdAndCompanyId(onboardingId, companyId)
+                    .ifPresent(onboardingService::ensureOnboardingInitialized);
+            return itProvisioningRepository.findByOnboardingIdAndCompanyId(onboardingId, companyId)
+                    .map(it -> List.of(toITDto(it)))
+                    .orElse(List.of());
+        }
         onboardingRecordRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId)
                 .forEach(onboardingService::ensureOnboardingInitialized);
         return itProvisioningRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId)
@@ -500,11 +607,30 @@ public class OnboardingOpsService {
 
     @Transactional
     public List<PayrollOnboardingDto> listPayrollDetails() {
+        return listPayrollDetails(null);
+    }
+
+    @Transactional
+    public List<PayrollOnboardingDto> listPayrollDetails(UUID onboardingId) {
         UUID companyId = TenantContext.requireCompanyId();
+        if (onboardingId != null) {
+            onboardingRecordRepository.findByIdAndCompanyId(onboardingId, companyId)
+                    .ifPresent(onboardingService::ensureOnboardingInitialized);
+            return payrollRepository.findByOnboardingIdAndCompanyId(onboardingId, companyId)
+                    .map(p -> List.of(toPayrollDto(p)))
+                    .orElse(List.of());
+        }
         onboardingRecordRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId)
                 .forEach(onboardingService::ensureOnboardingInitialized);
-        return payrollRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId)
-                .stream().map(this::toPayrollDto).toList();
+        List<PayrollOnboardingDetails> list = payrollRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
+        if (list.isEmpty()) {
+            return List.of();
+        }
+        Set<UUID> approvedChangeOnboardingIds = bankChangeRequestRepository.findOnboardingIdsByStatusAndOnboardingIdIn(
+                list.stream().map(p -> p.getOnboarding().getId()).collect(Collectors.toSet()),
+                "APPROVED"
+        );
+        return list.stream().map(p -> toPayrollDto(p, approvedChangeOnboardingIds.contains(p.getOnboarding().getId()))).toList();
     }
 
     @Transactional
@@ -814,8 +940,8 @@ public class OnboardingOpsService {
             onboardingService.ensureOnboardingInitialized(r);
             List<OnboardingTask> tasks = onboardingTaskRepository.findAllByOnboardingIdOrderByCreatedAtAsc(r.getId());
             EmployeeOnboardingProfile prof = employeeProfileRepository.findByOnboardingId(r.getId()).orElse(null);
-            List<OnboardingDocument> docs = documentRepository.findAllByOnboardingIdOrderByCreatedAtAsc(r.getId());
-            List<AgreementSignature> sigs = agreementSignatureRepository.findAllByOnboardingIdOrderByCreatedAtAsc(r.getId());
+            List<OnboardingDocumentRepository.MetadataView> docs = documentRepository.findAllMetadataByOnboardingIdOrderByCreatedAtAsc(r.getId());
+            List<AgreementSignatureRepository.MetadataView> sigs = agreementSignatureRepository.findAllMetadataByOnboardingIdOrderByCreatedAtAsc(r.getId());
             ITProvisioning it = itProvisioningRepository.findByOnboardingId(r.getId()).orElse(null);
             List<AssetAllocationReference> assets = assetAllocationRepository.findAllByOnboardingIdOrderByCreatedAtAsc(r.getId());
             PayrollOnboardingDetails payroll = payrollRepository.findByOnboardingId(r.getId()).orElse(null);
@@ -1276,6 +1402,28 @@ public class OnboardingOpsService {
                 .build();
     }
 
+    private OnboardingDocumentDto toDocDto(OnboardingDocumentRepository.MetadataView d) {
+        return OnboardingDocumentDto.builder()
+                .id(d.getId()).onboardingId(d.getOnboardingId())
+                .candidateName(d.getCandidateName())
+                .configId(d.getConfigId())
+                .category(d.getCategory()).documentName(d.getDocumentName())
+                .fileName(d.getFileName()).contentType(d.getContentType()).fileSizeBytes(d.getFileSizeBytes())
+                .hasFile(d.isHasFile())
+                .status(d.getStatus()).rejectionReason(d.getRejectionReason())
+                .uploadedBy(d.getUploadedBy())
+                .uploadedByName(d.getUploadedByName())
+                .uploadedAt(d.getUploadedAt())
+                .verifiedBy(d.getVerifiedBy())
+                .verifiedByName(d.getVerifiedByName())
+                .verifiedAt(d.getVerifiedAt()).versionNumber(d.getVersionNumber())
+                .stageId(d.getStageId())
+                .stageCode(d.getStageCode())
+                .stageName(d.getStageName())
+                .remarks(d.getRemarks())
+                .build();
+    }
+
     private OnboardingDocumentDto toDocDto(OnboardingDocument d) {
         return OnboardingDocumentDto.builder()
                 .id(d.getId()).onboardingId(d.getOnboarding().getId())
@@ -1298,6 +1446,15 @@ public class OnboardingOpsService {
                 .build();
     }
 
+    private AgreementDto toAgreementDto(AgreementRepository.MetadataView a) {
+        return AgreementDto.builder()
+                .id(a.getId()).title(a.getTitle()).agreementType(a.getAgreementType())
+                .version(a.getVersion()).contentText(a.getContentText()).fileName(a.getFileName())
+                .hasFile(a.isHasFile())
+                .mandatory(a.isMandatory()).active(a.isActive()).expiryDays(a.getExpiryDays())
+                .createdAt(a.getCreatedAt()).build();
+    }
+
     private AgreementDto toAgreementDto(Agreement a) {
         return AgreementDto.builder()
                 .id(a.getId()).title(a.getTitle()).agreementType(a.getAgreementType())
@@ -1305,6 +1462,22 @@ public class OnboardingOpsService {
                 .hasFile(a.getFileData() != null && a.getFileData().length > 0)
                 .mandatory(a.isMandatory()).active(a.isActive()).expiryDays(a.getExpiryDays())
                 .createdAt(a.getCreatedAt()).build();
+    }
+
+    private AgreementSignatureDto toSignatureDto(AgreementSignatureRepository.MetadataView s) {
+        return AgreementSignatureDto.builder()
+                .id(s.getId()).onboardingId(s.getOnboardingId())
+                .candidateName(s.getCandidateName())
+                .agreementId(s.getAgreementId()).agreementTitle(s.getAgreementTitle())
+                .agreementType(s.getAgreementType()).agreementVersion(s.getAgreementVersion())
+                .agreementContentText(s.getAgreementContentText())
+                .status(s.getStatus()).providerName(s.getProviderName())
+                .externalEnvelopeId(s.getExternalEnvelopeId()).providerStatus(s.getProviderStatus())
+                .signedByName(s.getSignedByName())
+                .signedAt(s.getSignedAt()).expiresAt(s.getExpiresAt())
+                .signedFileName(s.getSignedFileName())
+                .hasSignedFile(s.isHasSignedFile())
+                .versionNumber(s.getVersionNumber()).build();
     }
 
     private AgreementSignatureDto toSignatureDto(AgreementSignature s) {
@@ -1414,6 +1587,10 @@ public class OnboardingOpsService {
         boolean hasApprovedChange = bankChangeRequestRepository
                 .findTopByOnboardingIdAndStatusOrderByCreatedAtDesc(p.getOnboarding().getId(), "APPROVED")
                 .isPresent();
+        return toPayrollDto(p, hasApprovedChange);
+    }
+
+    private PayrollOnboardingDto toPayrollDto(PayrollOnboardingDetails p, boolean hasApprovedChange) {
         boolean isVerified = p.getStatus() == PayrollSetupStatus.VERIFIED || p.getStatus() == PayrollSetupStatus.APPROVED;
         boolean isPendingReview = p.getStatus() == PayrollSetupStatus.SUBMITTED || p.getStatus() == PayrollSetupStatus.AWAITING_REVERIFICATION;
         boolean lockedForEmployee = isPendingReview || (isVerified && !hasApprovedChange);

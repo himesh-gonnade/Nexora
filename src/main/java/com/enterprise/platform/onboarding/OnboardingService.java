@@ -4,6 +4,7 @@ import com.enterprise.platform.audit.AuditService;
 import com.enterprise.platform.company.*;
 import com.enterprise.platform.exception.ApiException;
 import com.enterprise.platform.hiring.*;
+import com.enterprise.platform.onboarding.dto.ConfigurableOnboardingDtos.StageProgressDto;
 import com.enterprise.platform.onboarding.dto.OnboardingDtos.*;
 import com.enterprise.platform.role.Role;
 import com.enterprise.platform.role.RoleRepository;
@@ -271,11 +272,12 @@ public class OnboardingService {
 
         LocalDate today = LocalDate.now();
         List<OnboardingTask> allTasks = onboardingTaskRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
-        List<OnboardingDocument> allDocs = documentRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
+        List<OnboardingDocumentRepository.StatusSummaryView> allDocs = documentRepository.findAllStatusSummariesByCompanyId(companyId);
 
         Set<UUID> filteredIds = filtered.stream().map(OnboardingRecord::getId).collect(Collectors.toSet());
         List<OnboardingTask> scopedTasks = allTasks.stream().filter(t -> filteredIds.contains(t.getOnboarding().getId())).toList();
-        List<OnboardingDocument> scopedDocs = allDocs.stream().filter(d -> filteredIds.contains(d.getOnboarding().getId())).toList();
+        List<OnboardingDocumentRepository.StatusSummaryView> scopedDocs = allDocs.stream()
+                .filter(d -> filteredIds.contains(d.getOnboardingId())).toList();
 
         long notStarted = filtered.stream().filter(r -> r.getStatus() == OnboardingStatus.NOT_STARTED || r.getStatus() == OnboardingStatus.PENDING).count();
         long inProgress = filtered.stream().filter(r -> r.getStatus() == OnboardingStatus.IN_PROGRESS).count();
@@ -353,8 +355,8 @@ public class OnboardingService {
         Set<UUID> ids = records.stream().map(OnboardingRecord::getId).collect(Collectors.toSet());
         List<OnboardingTask> tasks = onboardingTaskRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId).stream()
                 .filter(t -> ids.contains(t.getOnboarding().getId())).toList();
-        List<OnboardingDocument> docs = documentRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId).stream()
-                .filter(d -> ids.contains(d.getOnboarding().getId())).toList();
+        List<OnboardingDocumentRepository.StatusSummaryView> docs = documentRepository.findAllStatusSummariesByCompanyId(companyId).stream()
+                .filter(d -> ids.contains(d.getOnboardingId())).toList();
         List<ITProvisioning> itList = itProvisioningRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId).stream()
                 .filter(it -> ids.contains(it.getOnboarding().getId())).toList();
 
@@ -383,9 +385,9 @@ public class OnboardingService {
                 .count();
 
         Map<UUID, List<OnboardingTask>> tasksByRecord = tasks.stream().collect(Collectors.groupingBy(t -> t.getOnboarding().getId()));
-        List<OnboardingRecordResponse> employeeReports = records.stream()
-                .map(r -> toRecordResponse(r, tasksByRecord.getOrDefault(r.getId(), List.of())))
-                .toList();
+        Map<UUID, List<OnboardingDocumentRepository.StatusSummaryView>> docsByRecord = docs.stream()
+                .collect(Collectors.groupingBy(OnboardingDocumentRepository.StatusSummaryView::getOnboardingId));
+        List<OnboardingRecordResponse> employeeReports = toRecordResponses(companyId, records, tasksByRecord, docsByRecord);
 
         return OnboardingReportsResponse.builder()
                 .totalOnboardings(records.size())
@@ -410,12 +412,16 @@ public class OnboardingService {
     @Transactional
     public List<OnboardingRecordResponse> listCompanyOnboardings() {
         UUID companyId = TenantContext.requireCompanyId();
-        return onboardingRecordRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId).stream()
-                .map(r -> {
-                    ensureOnboardingInitialized(r);
-                    return toRecordResponse(r, onboardingTaskRepository.findAllByOnboardingIdAndCompanyIdOrderByCreatedAtAsc(r.getId(), companyId));
-                })
-                .toList();
+        List<OnboardingRecord> records = onboardingRecordRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
+        if (records.isEmpty()) {
+            return List.of();
+        }
+        records.forEach(this::ensureOnboardingInitialized);
+        Map<UUID, List<OnboardingTask>> tasksByRecord = onboardingTaskRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId).stream()
+                .collect(Collectors.groupingBy(t -> t.getOnboarding().getId()));
+        Map<UUID, List<OnboardingDocumentRepository.StatusSummaryView>> docsByRecord = documentRepository.findAllStatusSummariesByCompanyId(companyId).stream()
+                .collect(Collectors.groupingBy(OnboardingDocumentRepository.StatusSummaryView::getOnboardingId));
+        return toRecordResponses(companyId, records, tasksByRecord, docsByRecord);
     }
 
     @Transactional
@@ -1531,9 +1537,52 @@ public class OnboardingService {
                 .build());
     }
 
+    private List<OnboardingRecordResponse> toRecordResponses(
+            UUID companyId,
+            List<OnboardingRecord> records,
+            Map<UUID, List<OnboardingTask>> tasksByRecord,
+            Map<UUID, List<OnboardingDocumentRepository.StatusSummaryView>> docsByRecord
+    ) {
+        if (records.isEmpty()) {
+            return List.of();
+        }
+        List<UUID> recordIds = records.stream().map(OnboardingRecord::getId).toList();
+        List<OnboardingStage> allActiveStages = onboardingStageRepository.findAllByCompanyIdAndActiveTrueOrderBySortOrderAscCreatedAtAsc(companyId);
+        List<OnboardingStage> defaultStages = allActiveStages.stream().filter(s -> s.getTemplate() == null).toList();
+        Map<UUID, List<OnboardingStage>> stagesByTemplate = allActiveStages.stream()
+                .filter(s -> s.getTemplate() != null)
+                .collect(Collectors.groupingBy(s -> s.getTemplate().getId()));
+        Map<UUID, Map<UUID, OnboardingStageProgress>> progressByRecord = stageProgressRepository.findAllByOnboardingIdIn(recordIds).stream()
+                .collect(Collectors.groupingBy(
+                        sp -> sp.getOnboarding().getId(),
+                        Collectors.toMap(sp -> sp.getStage().getId(), sp -> sp, (a, b) -> a)
+                ));
+
+        return records.stream().map(r -> {
+            List<OnboardingTask> recTasks = tasksByRecord.getOrDefault(r.getId(), List.of());
+            List<OnboardingDocumentRepository.StatusSummaryView> recDocs = docsByRecord.getOrDefault(r.getId(), List.of());
+            UUID tplId = r.getTemplate() != null ? r.getTemplate().getId() : null;
+            List<OnboardingStage> recStages = tplId != null ? stagesByTemplate.getOrDefault(tplId, defaultStages) : defaultStages;
+            if (recStages.isEmpty()) recStages = defaultStages;
+            Map<UUID, OnboardingStageProgress> recProgress = progressByRecord.getOrDefault(r.getId(), Map.of());
+            List<StageProgressDto> stageProgress = configurableOnboardingService.buildStageProgressDtos(recStages, recTasks, recDocs, recProgress);
+            return buildRecordResponse(r, recTasks, recDocs, stageProgress);
+        }).toList();
+    }
+
     public OnboardingRecordResponse toRecordResponse(OnboardingRecord r, List<OnboardingTask> tasks) {
+        List<OnboardingDocumentRepository.StatusSummaryView> docs = documentRepository.findAllStatusSummariesByOnboardingId(r.getId());
+        List<StageProgressDto> stageProgress = configurableOnboardingService.buildStageProgressDtos(r);
+        return buildRecordResponse(r, tasks, docs, stageProgress);
+    }
+
+    private OnboardingRecordResponse buildRecordResponse(
+            OnboardingRecord r,
+            List<OnboardingTask> tasks,
+            List<OnboardingDocumentRepository.StatusSummaryView> docs,
+            List<StageProgressDto> stageProgress
+    ) {
         long completed = tasks.stream().filter(t -> t.getStatus() == OnboardingTaskStatus.COMPLETED).count();
-        List<OnboardingDocument> docs = documentRepository.findAllByOnboardingIdOrderByCreatedAtAsc(r.getId());
         long approvedDocs = docs.stream().filter(d -> d.getStatus() == OnboardingDocumentStatus.APPROVED).count();
         long totalItems = tasks.size() + docs.size();
         long completedItems = completed + approvedDocs;
@@ -1589,7 +1638,7 @@ public class OnboardingService {
                 .currentStageId(r.getCurrentStage() != null ? r.getCurrentStage().getId() : null)
                 .currentStageCode(r.getCurrentStage() != null ? r.getCurrentStage().getCode() : null)
                 .currentStageName(r.getCurrentStage() != null ? r.getCurrentStage().getName() : null)
-                .stageProgress(configurableOnboardingService.buildStageProgressDtos(r))
+                .stageProgress(stageProgress)
                 .tasks(tasks.stream().map(this::toTaskResponse).toList())
                 .createdAt(r.getCreatedAt())
                 .completedAt(r.getCompletedAt())

@@ -328,7 +328,7 @@ public class CandidateManagementService {
                         .stream().map(this::toProjectDto).toList())
                 .skills(skillRepository.findAllByCandidateIdAndCompanyIdOrderByPrimaryDescSkillNameAsc(candidateId, companyId)
                         .stream().map(this::toSkillDto).toList())
-                .resumes(resumeRepository.findAllByCandidateIdAndCompanyIdOrderByUploadedAtDesc(candidateId, companyId)
+                .resumes(resumeRepository.findAllMetadataByCandidateIdAndCompanyIdOrderByUploadedAtDesc(candidateId, companyId)
                         .stream().map(this::toResumeDto).toList())
                 .notes(noteRepository.findAllByCandidateIdAndCompanyIdOrderByCreatedAtDesc(candidateId, companyId)
                         .stream().map(this::toNoteDto).toList())
@@ -587,7 +587,9 @@ public class CandidateManagementService {
         List<TalentPoolMatchResultDto> results = new ArrayList<>();
 
         for (Candidate c : poolCandidates) {
-            CandidateResume primaryResume = resumeRepository.findFirstByCandidateIdAndCompanyIdAndPrimaryTrue(c.getId(), companyId).orElse(null);
+            CandidateResumeRepository.MetadataView primaryResume = resumeRepository
+                .findPrimaryMetadataByCandidateIdInAndCompanyId(List.of(c.getId()), companyId)
+                .stream().findFirst().orElse(null);
             CandidateProfile syntheticProfile = CandidateProfile.builder()
                     .skills(c.getSkillsSummary())
                     .primarySkills(c.getSkillsSummary())
@@ -1026,7 +1028,9 @@ public class CandidateManagementService {
 
     private CandidateDto toDto(Candidate c) {
         UUID companyId = c.getCompany().getId();
-        CandidateResume primaryResume = resumeRepository.findFirstByCandidateIdAndCompanyIdAndPrimaryTrue(c.getId(), companyId).orElse(null);
+        CandidateResumeRepository.MetadataView primaryResume = resumeRepository
+                .findPrimaryMetadataByCandidateIdInAndCompanyId(List.of(c.getId()), companyId)
+                .stream().findFirst().orElse(null);
         List<String> tags = tagRepository.findAllByCandidateIdAndCompanyIdOrderByTagNameAsc(c.getId(), companyId)
                 .stream().map(CandidateTag::getTagName).toList();
         List<UUID> poolIds = talentPoolCandidateRepository.findAllByCandidateIdAndCompanyId(c.getId(), companyId)
@@ -1155,6 +1159,14 @@ public class CandidateManagementService {
         return CandidateSkillDto.builder()
                 .id(s.getId()).skillName(s.getSkillName()).proficiency(s.getProficiency())
                 .yearsOfExperience(s.getYearsOfExperience()).primary(s.isPrimary()).build();
+    }
+
+    private CandidateResumeDto toResumeDto(CandidateResumeRepository.MetadataView r) {
+        return CandidateResumeDto.builder()
+                .id(r.getId()).fileName(r.getFileName()).contentType(r.getContentType())
+                .fileSizeBytes(r.getFileSizeBytes()).primary(r.isPrimary())
+                .uploadedByName(r.getUploadedByName())
+                .uploadedAt(r.getUploadedAt()).build();
     }
 
     private CandidateResumeDto toResumeDto(CandidateResume r) {

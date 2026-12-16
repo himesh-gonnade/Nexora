@@ -665,17 +665,18 @@ public class ConfigurableOnboardingService {
         List<OnboardingStage> stages = stageRepository.findAllByCompanyIdAndActiveTrueOrderBySortOrderAscCreatedAtAsc(companyId);
         List<OnboardingRecord> allRecords = recordRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
         List<OnboardingTask> allTasks = taskRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
-        List<OnboardingDocument> allDocs = documentRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
+        List<OnboardingDocumentRepository.StatusSummaryView> allDocs = documentRepository.findAllStatusSummariesByCompanyId(companyId);
 
         Map<UUID, List<OnboardingTask>> tasksByOnb = allTasks.stream().collect(Collectors.groupingBy(t -> t.getOnboarding().getId()));
-        Map<UUID, List<OnboardingDocument>> docsByOnb = allDocs.stream().collect(Collectors.groupingBy(d -> d.getOnboarding().getId()));
+        Map<UUID, List<OnboardingDocumentRepository.StatusSummaryView>> docsByOnb = allDocs.stream()
+                .collect(Collectors.groupingBy(OnboardingDocumentRepository.StatusSummaryView::getOnboardingId));
 
         long notStarted = 0, inProgress = 0, pendingEmp = 0, pendingHr = 0, completed = 0;
         List<CentralizedOnboardingRow> rows = new ArrayList<>();
 
         for (OnboardingRecord rec : allRecords) {
             List<OnboardingTask> tasks = tasksByOnb.getOrDefault(rec.getId(), List.of());
-            List<OnboardingDocument> docs = docsByOnb.getOrDefault(rec.getId(), List.of());
+            List<OnboardingDocumentRepository.StatusSummaryView> docs = docsByOnb.getOrDefault(rec.getId(), List.of());
 
             long completedCount = tasks.stream().filter(t -> t.getStatus() == OnboardingTaskStatus.COMPLETED).count();
             long pendingCount = tasks.size() - completedCount;
@@ -1226,6 +1227,12 @@ public class ConfigurableOnboardingService {
         return isFirstStage;
     }
 
+    private boolean docBelongsToStage(OnboardingDocumentRepository.StatusSummaryView d, OnboardingStage stage, boolean isFirstStage) {
+        if (d.getStageId() != null) return d.getStageId().equals(stage.getId());
+        if (d.getStageCode() != null) return d.getStageCode().equalsIgnoreCase(stage.getCode());
+        return isFirstStage;
+    }
+
     private boolean docBelongsToStage(OnboardingDocument d, OnboardingStage stage, boolean isFirstStage) {
         if (d.getStage() != null) return d.getStage().getId().equals(stage.getId());
         if (d.getStageCode() != null) return d.getStageCode().equalsIgnoreCase(stage.getCode());
@@ -1262,17 +1269,20 @@ public class ConfigurableOnboardingService {
             stages = stageRepository.findAllByCompanyIdAndTemplateIsNullAndActiveTrueOrderBySortOrderAscCreatedAtAsc(companyId);
         }
         List<OnboardingTask> tasks = taskRepository.findAllByOnboardingIdOrderByCreatedAtAsc(rec.getId());
-        List<OnboardingDocument> docs = documentRepository.findAllByOnboardingIdOrderByCreatedAtAsc(rec.getId());
-        List<OnboardingDocumentConfig> docConfigs = templateId != null
-                ? documentConfigRepository.findAllByCompanyIdAndTemplateIdAndActiveTrueOrderByCategoryAscDocumentNameAsc(companyId, templateId)
-                : documentConfigRepository.findAllByCompanyIdAndTemplateIsNullAndActiveTrueOrderByCategoryAscDocumentNameAsc(companyId);
-        if (docConfigs.isEmpty() && templateId != null) {
-            docConfigs = documentConfigRepository.findAllByCompanyIdAndTemplateIsNullAndActiveTrueOrderByCategoryAscDocumentNameAsc(companyId);
-        }
+        List<OnboardingDocumentRepository.StatusSummaryView> docs = documentRepository.findAllStatusSummariesByOnboardingId(rec.getId());
         Map<UUID, OnboardingStageProgress> progressByStage = stageProgressRepository
                 .findAllByOnboardingIdOrderByStageSortOrderAsc(rec.getId()).stream()
                 .collect(Collectors.toMap(sp -> sp.getStage().getId(), sp -> sp, (a, b) -> a));
 
+        return buildStageProgressDtos(stages, tasks, docs, progressByStage);
+    }
+
+    public List<StageProgressDto> buildStageProgressDtos(
+            List<OnboardingStage> stages,
+            List<OnboardingTask> tasks,
+            List<OnboardingDocumentRepository.StatusSummaryView> docs,
+            Map<UUID, OnboardingStageProgress> progressByStage
+    ) {
         List<StageProgressDto> out = new ArrayList<>();
         for (int i = 0; i < stages.size(); i++) {
             OnboardingStage stage = stages.get(i);
@@ -1284,7 +1294,7 @@ public class ConfigurableOnboardingService {
             long completedTasks = stageTasks.stream().filter(t -> t.getStatus() == OnboardingTaskStatus.COMPLETED).count();
             long mandatoryPending = stageTasks.stream().filter(t -> t.isMandatory() && !isTaskFullySatisfied(t)).count();
             long pendingDocs = docs.stream()
-                    .filter(d -> docBelongsToStage(d, stage, isFirstStage) && isMandatoryDoc(d))
+                    .filter(d -> docBelongsToStage(d, stage, isFirstStage) && d.isMandatory())
                     .filter(d -> d.getStatus() != OnboardingDocumentStatus.APPROVED)
                     .count();
             out.add(StageProgressDto.builder()
