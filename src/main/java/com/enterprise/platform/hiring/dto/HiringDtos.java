@@ -447,6 +447,14 @@ public class HiringDtos {
         private Instant sentAt;
         private Instant respondedAt;
         private String rejectionReason;
+        private String offerType;
+        private String fileName;
+        private String fileContentType;
+        private Long fileSizeBytes;
+        private Instant uploadedAt;
+        private boolean hasUploadedFile;
+        private Integer versionNumber;
+        private Instant viewedAt;
     }
 
     @Data

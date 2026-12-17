@@ -1363,6 +1363,8 @@ public class HiringService {
                 .salaryFrequency(offerFrequency)
                 .startDate(request.getStartDate())
                 .terms(HtmlSanitizer.sanitize(request.getTerms()))
+                .offerType("GENERATED")
+                .versionNumber(1)
                 .status(OfferStatus.PENDING)
                 .sentAt(Instant.now())
                 .build());
@@ -1376,7 +1378,184 @@ public class HiringService {
         auditService.log(companyId, actor.getId(), actor.getEmail(), "OFFER_SENT",
                 "OFFER_LETTER", offer.getId().toString(), "Sent offer for " + offer.getPositionTitle(), null);
 
+        candidateNotificationService.notifyOfferIssued(offer, false);
+
         return toOfferResponse(offer);
+    }
+
+    private byte[] validatePdfOfferFile(MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw ApiException.badRequest("Please select a PDF offer letter to upload");
+        }
+        if (file.getSize() > MAX_RESUME_SIZE_BYTES) {
+            throw ApiException.badRequest("Offer letter PDF size must not exceed 5 MB");
+        }
+        String originalFilename = file.getOriginalFilename() != null ? file.getOriginalFilename().trim() : "";
+        if (!originalFilename.toLowerCase(Locale.ROOT).endsWith(".pdf")) {
+            throw ApiException.badRequest("Only PDF (.pdf) files are allowed for manual offer letter upload");
+        }
+        String contentType = file.getContentType();
+        if (contentType != null && !contentType.isBlank()) {
+            String normalizedMime = contentType.toLowerCase(Locale.ROOT).split(";")[0].trim();
+            if (!"application/pdf".equals(normalizedMime) && !"application/octet-stream".equals(normalizedMime)) {
+                throw ApiException.badRequest("Invalid MIME type (" + normalizedMime + "). Please upload a valid PDF file.");
+            }
+        }
+        byte[] bytes;
+        try {
+            bytes = file.getBytes();
+        } catch (IOException e) {
+            throw ApiException.badRequest("Failed to read uploaded offer letter PDF");
+        }
+        validateFileSignature(bytes, ".pdf");
+        return bytes;
+    }
+
+    @Transactional
+    public OfferResponse uploadOfferLetter(
+            UUID applicationId,
+            MultipartFile file,
+            String positionTitle,
+            String salaryOffered,
+            LocalDate startDate,
+            String notes,
+            UserPrincipal actor
+    ) {
+        UUID companyId = TenantContext.requireCompanyId();
+        JobApplication app = applicationRepository.findByIdAndCompanyId(applicationId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Application not found"));
+
+        if (app.getStage() != ApplicationStage.SELECTED) {
+            throw ApiException.badRequest("Only candidates in SELECTED stage can receive an offer letter");
+        }
+        if (offerLetterRepository.findByApplicationId(app.getId()).isPresent()) {
+            throw ApiException.conflict("An offer letter has already been issued for this candidate. Use Replace to issue an updated PDF.");
+        }
+
+        byte[] pdfBytes = validatePdfOfferFile(file);
+        String originalFilename = file.getOriginalFilename() != null && !file.getOriginalFilename().isBlank()
+                ? file.getOriginalFilename().trim()
+                : "Offer_Letter.pdf";
+
+        User issuer = userRepository.findById(actor.getId())
+                .orElseThrow(() -> ApiException.notFound("User not found"));
+
+        JobOpening job = app.getJob();
+        String effectiveTitle = (positionTitle != null && !positionTitle.isBlank())
+                ? positionTitle.trim()
+                : job.getTitle();
+        String fallbackSalary = (job.getSalaryMin() != null || job.getSalaryMax() != null || job.getSalaryRange() != null)
+                ? formatSalaryRange(job.getSalaryMin(), job.getSalaryMax(), job.getSalaryCurrency(), job.getSalaryFrequency(), job.getSalaryRange())
+                : "As per Offer Letter";
+        String effectiveSalary = (salaryOffered != null && !salaryOffered.isBlank())
+                ? salaryOffered.trim()
+                : (fallbackSalary != null && !fallbackSalary.isBlank() ? fallbackSalary : "As per Offer Letter");
+        LocalDate effectiveStartDate = startDate != null ? startDate : LocalDate.now().plusDays(14);
+
+        OfferLetter offer = offerLetterRepository.save(OfferLetter.builder()
+                .company(app.getCompany())
+                .application(app)
+                .issuedBy(issuer)
+                .positionTitle(effectiveTitle)
+                .salaryOffered(effectiveSalary)
+                .salaryCurrency(normalizeCurrency(job.getSalaryCurrency()))
+                .salaryFrequency(job.getSalaryFrequency() != null ? job.getSalaryFrequency() : SalaryFrequency.YEARLY)
+                .startDate(effectiveStartDate)
+                .terms(notes != null && !notes.isBlank() ? HtmlSanitizer.sanitize(notes) : null)
+                .offerType("UPLOADED")
+                .fileData(pdfBytes)
+                .fileName(originalFilename)
+                .fileContentType("application/pdf")
+                .fileSizeBytes(file.getSize())
+                .uploadedAt(Instant.now())
+                .versionNumber(1)
+                .status(OfferStatus.PENDING)
+                .sentAt(Instant.now())
+                .build());
+
+        List<PipelineStageConfig> stages = deserializePipelineStages(job.getPipelineStages());
+        int offeredIdx = findFirstStageIndexByMappedStage(stages, ApplicationStage.OFFERED);
+        app.setStage(ApplicationStage.OFFERED);
+        app.setCurrentStageKey(offeredIdx >= 0 ? stages.get(offeredIdx).getKey() : "offered");
+        applicationRepository.save(app);
+
+        auditService.log(companyId, actor.getId(), actor.getEmail(), "OFFER_UPLOADED_AND_SENT",
+                "OFFER_LETTER", offer.getId().toString(),
+                "Uploaded and sent offer letter (" + originalFilename + ") for " + app.getCandidate().getEmail(), null);
+
+        candidateNotificationService.notifyOfferIssued(offer, false);
+        return toOfferResponse(offer);
+    }
+
+    @Transactional
+    public OfferResponse replaceOfferLetter(
+            UUID offerId,
+            MultipartFile file,
+            String reason,
+            UserPrincipal actor
+    ) {
+        UUID companyId = TenantContext.requireCompanyId();
+        OfferLetter offer = offerLetterRepository.findByIdAndCompanyId(offerId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Offer letter not found"));
+
+        if (offer.getStatus() == OfferStatus.ACCEPTED) {
+            throw ApiException.conflict("Cannot replace an already accepted offer letter.");
+        }
+
+        byte[] pdfBytes = validatePdfOfferFile(file);
+        String originalFilename = file.getOriginalFilename() != null && !file.getOriginalFilename().isBlank()
+                ? file.getOriginalFilename().trim()
+                : "Offer_Letter.pdf";
+        int nextVersion = (offer.getVersionNumber() != null ? offer.getVersionNumber() : 1) + 1;
+        String previousFile = offer.getFileName();
+
+        offer.setOfferType("UPLOADED");
+        offer.setFileData(pdfBytes);
+        offer.setFileName(originalFilename);
+        offer.setFileContentType("application/pdf");
+        offer.setFileSizeBytes(file.getSize());
+        offer.setUploadedAt(Instant.now());
+        offer.setVersionNumber(nextVersion);
+        offer.setStatus(OfferStatus.PENDING);
+        offer.setSentAt(Instant.now());
+        offer.setRespondedAt(null);
+        offer.setRejectionReason(null);
+        offer.setViewedAt(null);
+
+        OfferLetter saved = offerLetterRepository.save(offer);
+
+        auditService.log(companyId, actor.getId(), actor.getEmail(), "OFFER_REPLACED",
+                "OFFER_LETTER", saved.getId().toString(),
+                "Replaced offer letter v" + nextVersion + " (" + originalFilename + ", prev: " + previousFile + ")"
+                        + (reason != null && !reason.isBlank() ? " Reason: " + reason.trim() : ""),
+                null);
+
+        candidateNotificationService.notifyOfferIssued(saved, true);
+        return toOfferResponse(saved);
+    }
+
+    @Transactional
+    public OfferResponse resendOfferNotification(UUID offerId, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        OfferLetter offer = offerLetterRepository.findByIdAndCompanyId(offerId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Offer letter not found"));
+        if (offer.getStatus() != OfferStatus.PENDING) {
+            throw ApiException.badRequest("Only pending offer letters can be resent");
+        }
+        offer.setSentAt(Instant.now());
+        OfferLetter saved = offerLetterRepository.save(offer);
+        auditService.log(companyId, actor.getId(), actor.getEmail(), "OFFER_RESENT",
+                "OFFER_LETTER", saved.getId().toString(), "Resent offer letter notification", null);
+        candidateNotificationService.notifyOfferIssued(saved, false);
+        return toOfferResponse(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public ResumeFilePayload downloadCompanyOfferLetter(UUID offerId) {
+        UUID companyId = TenantContext.requireCompanyId();
+        OfferLetter offer = offerLetterRepository.findByIdAndCompanyId(offerId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Offer letter not found"));
+        return buildOfferFilePayload(offer);
     }
 
     // =========================================================================
@@ -1935,13 +2114,34 @@ public class HiringService {
                 .toList();
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public ResumeFilePayload downloadCandidateOfferLetter(UUID offerId, UserPrincipal principal) {
         OfferLetter offer = offerLetterRepository.findById(offerId)
                 .orElseThrow(() -> ApiException.notFound("Offer letter not found"));
 
         if (!offer.getApplication().getCandidate().getId().equals(principal.getId())) {
             throw ApiException.forbidden("You can only download your own offer letters");
+        }
+
+        if (offer.getViewedAt() == null) {
+            offer.setViewedAt(Instant.now());
+            offerLetterRepository.save(offer);
+        }
+
+        return buildOfferFilePayload(offer);
+    }
+
+    private ResumeFilePayload buildOfferFilePayload(OfferLetter offer) {
+        if ("UPLOADED".equalsIgnoreCase(offer.getOfferType())
+                && offer.getFileData() != null
+                && offer.getFileData().length > 0) {
+            String filename = offer.getFileName() != null && !offer.getFileName().isBlank()
+                    ? offer.getFileName()
+                    : "Offer_Letter.pdf";
+            String contentType = offer.getFileContentType() != null && !offer.getFileContentType().isBlank()
+                    ? offer.getFileContentType()
+                    : "application/pdf";
+            return new ResumeFilePayload(offer.getFileData(), filename, contentType);
         }
 
         StringBuilder sb = new StringBuilder();
@@ -2499,6 +2699,14 @@ public class HiringService {
                 .sentAt(o.getSentAt())
                 .respondedAt(o.getRespondedAt())
                 .rejectionReason(o.getRejectionReason())
+                .offerType(o.getOfferType() != null ? o.getOfferType() : "GENERATED")
+                .fileName(o.getFileName())
+                .fileContentType(o.getFileContentType())
+                .fileSizeBytes(o.getFileSizeBytes())
+                .uploadedAt(o.getUploadedAt())
+                .hasUploadedFile(o.getFileData() != null && o.getFileData().length > 0)
+                .versionNumber(o.getVersionNumber() != null ? o.getVersionNumber() : 1)
+                .viewedAt(o.getViewedAt())
                 .build();
     }
 }

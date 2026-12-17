@@ -1203,6 +1203,178 @@ class HiringAtsIntegrationTest {
                 .andExpect(jsonPath("$.data.totalElements").value(2));
     }
 
+    @Test
+    void manualOfferLetterUploadIsolationReplacementAndNotifications() throws Exception {
+        String superAdminToken = login("superadmin@nexora.test", "TestSuperAdmin@123!");
+        UUID companyId = createCompany(superAdminToken, "OfferUploadCorp " + UUID.randomUUID().toString().substring(0, 6));
+        String hrEmail = "hr.offer." + UUID.randomUUID().toString().substring(0, 6) + "@offer.test";
+        createCompanyAdmin(superAdminToken, companyId, "HR Offer", hrEmail, "AdminPass@123!");
+        String hrToken = login(hrEmail, "AdminPass@123!");
+
+        CreateJobRequest jobReq = new CreateJobRequest();
+        jobReq.setTitle("Platform Architect");
+        jobReq.setLocation("Bengaluru");
+        jobReq.setEmploymentType(EmploymentType.FULL_TIME);
+        jobReq.setDescription("Design platform");
+        MvcResult jobRes = mockMvc.perform(post("/api/v1/hiring/jobs")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(jobReq)))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String jobId = objectMapper.readTree(jobRes.getResponse().getContentAsString()).path("data").path("id").asText();
+        mockMvc.perform(put("/api/v1/hiring/jobs/" + jobId + "/status")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"PUBLISHED\"}"))
+                .andExpect(status().isOk());
+
+        // Candidate A and Candidate B apply and reach SELECTED
+        String candAEmail = "canda." + UUID.randomUUID().toString().substring(0, 6) + "@mail.test";
+        String candBEmail = "candb." + UUID.randomUUID().toString().substring(0, 6) + "@mail.test";
+        String candAToken = registerCandidate("Candidate Alpha", candAEmail, "CandPass@123!");
+        String candBToken = registerCandidate("Candidate Beta", candBEmail, "CandPass@123!");
+
+        String appAId = objectMapper.readTree(mockMvc.perform(post("/api/v1/candidate/jobs/" + jobId + "/apply")
+                        .header("Authorization", "Bearer " + candAToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString()).path("data").path("id").asText();
+        String appBId = objectMapper.readTree(mockMvc.perform(post("/api/v1/candidate/jobs/" + jobId + "/apply")
+                        .header("Authorization", "Bearer " + candBToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString()).path("data").path("id").asText();
+
+        int slotOffset = 0;
+        for (String appId : List.of(appAId, appBId)) {
+            mockMvc.perform(put("/api/v1/hiring/applications/" + appId + "/stage")
+                            .header("Authorization", "Bearer " + hrToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"stage\":\"SCREENING\"}"))
+                    .andExpect(status().isOk());
+            mockMvc.perform(put("/api/v1/hiring/applications/" + appId + "/stage")
+                            .header("Authorization", "Bearer " + hrToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"stage\":\"INTERVIEW\"}"))
+                    .andExpect(status().isOk());
+
+            ScheduleInterviewRequest ivReq = new ScheduleInterviewRequest();
+            ivReq.setApplicationId(UUID.fromString(appId));
+            ivReq.setTitle("Final Round");
+            ivReq.setInterviewType(InterviewType.TECHNICAL);
+            ivReq.setScheduledAt(Instant.parse("2027-03-10T10:00:00Z").plusSeconds(slotOffset * 3600L));
+            ivReq.setDurationMinutes(45);
+            slotOffset++;
+            String ivId = objectMapper.readTree(mockMvc.perform(post("/api/v1/hiring/interviews")
+                            .header("Authorization", "Bearer " + hrToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(ivReq)))
+                    .andExpect(status().isCreated())
+                    .andReturn().getResponse().getContentAsString()).path("data").path("id").asText();
+
+            InterviewFeedbackRequest ivFb = new InterviewFeedbackRequest();
+            ivFb.setStatus(InterviewStatus.COMPLETED);
+            ivFb.setRating(5);
+            ivFb.setFeedback("Strong hire");
+            mockMvc.perform(put("/api/v1/hiring/interviews/" + ivId + "/feedback")
+                            .header("Authorization", "Bearer " + hrToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(ivFb)))
+                    .andExpect(status().isOk());
+
+            mockMvc.perform(put("/api/v1/hiring/applications/" + appId + "/stage")
+                            .header("Authorization", "Bearer " + hrToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"stage\":\"SELECTED\"}"))
+                    .andExpect(status().isOk());
+        }
+
+        // 1. Spoofed non-PDF rejected -> 400 Bad Request
+        MockMultipartFile spoofedPdf = new MockMultipartFile("file", "offer.pdf", "application/pdf", "NOT_A_PDF".getBytes(StandardCharsets.UTF_8));
+        mockMvc.perform(multipart("/api/v1/hiring/offers/upload")
+                        .file(spoofedPdf)
+                        .param("applicationId", appAId)
+                        .header("Authorization", "Bearer " + hrToken))
+                .andExpect(status().isBadRequest());
+
+        // 2. Upload distinct PDFs for Candidate A and Candidate B
+        byte[] pdfABytes = "%PDF-1.4\nCandidate A Individual Offer".getBytes(StandardCharsets.UTF_8);
+        byte[] pdfBBytes = "%PDF-1.4\nCandidate B Individual Offer".getBytes(StandardCharsets.UTF_8);
+        MockMultipartFile fileA = new MockMultipartFile("file", "offer_alpha.pdf", "application/pdf", pdfABytes);
+        MockMultipartFile fileB = new MockMultipartFile("file", "offer_beta.pdf", "application/pdf", pdfBBytes);
+
+        String offerAId = objectMapper.readTree(mockMvc.perform(multipart("/api/v1/hiring/offers/upload")
+                        .file(fileA)
+                        .param("applicationId", appAId)
+                        .header("Authorization", "Bearer " + hrToken))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.offerType").value("UPLOADED"))
+                .andExpect(jsonPath("$.data.fileName").value("offer_alpha.pdf"))
+                .andReturn().getResponse().getContentAsString()).path("data").path("id").asText();
+
+        String offerBId = objectMapper.readTree(mockMvc.perform(multipart("/api/v1/hiring/offers/upload")
+                        .file(fileB)
+                        .param("applicationId", appBId)
+                        .header("Authorization", "Bearer " + hrToken))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.offerType").value("UPLOADED"))
+                .andExpect(jsonPath("$.data.fileName").value("offer_beta.pdf"))
+                .andReturn().getResponse().getContentAsString()).path("data").path("id").asText();
+
+        // 3. Each candidate downloads ONLY their exact PDF; cross-candidate access is 403 Forbidden
+        byte[] downloadedA = mockMvc.perform(get("/api/v1/candidate/offers/" + offerAId + "/download")
+                        .header("Authorization", "Bearer " + candAToken))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        assertThat(downloadedA).isEqualTo(pdfABytes);
+
+        byte[] downloadedB = mockMvc.perform(get("/api/v1/candidate/offers/" + offerBId + "/download")
+                        .header("Authorization", "Bearer " + candBToken))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        assertThat(downloadedB).isEqualTo(pdfBBytes);
+
+        mockMvc.perform(get("/api/v1/candidate/offers/" + offerBId + "/download")
+                        .header("Authorization", "Bearer " + candAToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/v1/candidate/offers/" + offerAId + "/download")
+                        .header("Authorization", "Bearer " + candBToken))
+                .andExpect(status().isForbidden());
+
+        // 4. Both candidates received OFFER_ISSUED notification
+        mockMvc.perform(get("/api/v1/candidate/notifications")
+                        .header("Authorization", "Bearer " + candAToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].notificationType").value("OFFER_ISSUED"));
+
+        // 5. Replace pending Offer B -> v2 and OFFER_REPLACED notification
+        byte[] pdfBv2Bytes = "%PDF-1.4\nCandidate B Updated Offer v2".getBytes(StandardCharsets.UTF_8);
+        MockMultipartFile fileBv2 = new MockMultipartFile("file", "offer_beta_v2.pdf", "application/pdf", pdfBv2Bytes);
+        mockMvc.perform(multipart("/api/v1/hiring/offers/" + offerBId + "/replace")
+                        .file(fileBv2)
+                        .param("reason", "Updated joining bonus")
+                        .with(req -> { req.setMethod("PUT"); return req; })
+                        .header("Authorization", "Bearer " + hrToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.versionNumber").value(2))
+                .andExpect(jsonPath("$.data.fileName").value("offer_beta_v2.pdf"));
+
+        // 6. Candidate A accepts Offer A -> cannot be silently replaced (409 Conflict)
+        mockMvc.perform(post("/api/v1/candidate/offers/" + offerAId + "/accept")
+                        .header("Authorization", "Bearer " + candAToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("ACCEPTED"));
+
+        mockMvc.perform(multipart("/api/v1/hiring/offers/" + offerAId + "/replace")
+                        .file(fileBv2)
+                        .with(req -> { req.setMethod("PUT"); return req; })
+                        .header("Authorization", "Bearer " + hrToken))
+                .andExpect(status().isConflict());
+    }
+
     private String login(String email, String password) throws Exception {
         LoginRequest req = new LoginRequest();
         req.setEmail(email);

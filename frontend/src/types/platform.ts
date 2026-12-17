@@ -546,6 +546,14 @@ export interface OfferLetter {
   sentAt: string;
   respondedAt?: string;
   rejectionReason?: string;
+  offerType?: 'GENERATED' | 'UPLOADED' | string;
+  fileName?: string;
+  fileContentType?: string;
+  fileSizeBytes?: number;
+  uploadedAt?: string;
+  hasUploadedFile?: boolean;
+  versionNumber?: number;
+  viewedAt?: string;
 }
 
 export interface OnboardingTask {

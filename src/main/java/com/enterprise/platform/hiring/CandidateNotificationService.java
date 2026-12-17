@@ -60,6 +60,63 @@ public class CandidateNotificationService {
         );
     }
 
+    @Transactional
+    public void notifyOfferIssued(OfferLetter offer, boolean isReplacement) {
+        String dedupKey = "OFFER:" + offer.getId() + ":V"
+                + (offer.getVersionNumber() != null ? offer.getVersionNumber() : 1)
+                + ":" + offer.getSentAt().toEpochMilli();
+        if (notificationRepository.existsByDedupKey(dedupKey)) {
+            return;
+        }
+        JobApplication app = offer.getApplication();
+        String companyName = offer.getCompany().getName();
+        String jobTitle = app.getJob().getTitle();
+        String type = isReplacement ? "OFFER_REPLACED" : "OFFER_ISSUED";
+        String title = isReplacement
+                ? "Updated Offer Letter Available: " + offer.getPositionTitle()
+                : "Offer Letter Received: " + offer.getPositionTitle();
+        String message = isReplacement
+                ? String.format(
+                        "%s has issued an updated offer letter (v%d) for %s (%s). Please log in to your Nexora Candidate Portal to view, download, and respond.",
+                        companyName,
+                        offer.getVersionNumber() != null ? offer.getVersionNumber() : 1,
+                        offer.getPositionTitle(),
+                        jobTitle
+                )
+                : String.format(
+                        "Congratulations! %s has sent you an offer letter for %s (%s). Please log in to your Nexora Candidate Portal to view, download, and respond.",
+                        companyName,
+                        offer.getPositionTitle(),
+                        jobTitle
+                );
+
+        CandidateNotification saved = notificationRepository.save(CandidateNotification.builder()
+                .company(offer.getCompany())
+                .candidate(app.getCandidate())
+                .application(app)
+                .notificationType(type)
+                .title(title)
+                .message(message)
+                .jobTitle(jobTitle)
+                .companyName(companyName)
+                .contactInfo(offer.getIssuedBy() != null ? offer.getIssuedBy().getEmail() : null)
+                .dedupKey(dedupKey)
+                .read(false)
+                .build());
+
+        log.info(
+                "DISPATCH_CANDIDATE_OFFER_EMAIL | brand=Nexora | to={} ({}) | type={} | offerId={} | company={} | position={} | offerType={} | version={} | portalUrl=/dashboard/candidate?tab=offers",
+                saved.getCandidate().getEmail(),
+                saved.getCandidate().getFullName(),
+                type,
+                offer.getId(),
+                companyName,
+                offer.getPositionTitle(),
+                offer.getOfferType(),
+                offer.getVersionNumber()
+        );
+    }
+
     private void createAndDispatch(
             Interview interview,
             String type,

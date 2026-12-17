@@ -350,6 +350,46 @@ export const platformApi = {
     startDate: string;
     terms?: string;
   }) => (await apiClient.post<ApiResponse<OfferLetter>>('/api/v1/hiring/offers', payload)).data.data,
+  uploadOfferLetter: async (payload: {
+    applicationId: string;
+    file: File;
+    positionTitle?: string;
+    salaryOffered?: string;
+    startDate?: string;
+    notes?: string;
+  }) => {
+    const formData = new FormData();
+    formData.append('applicationId', payload.applicationId);
+    formData.append('file', payload.file);
+    if (payload.positionTitle) formData.append('positionTitle', payload.positionTitle);
+    if (payload.salaryOffered) formData.append('salaryOffered', payload.salaryOffered);
+    if (payload.startDate) formData.append('startDate', payload.startDate);
+    if (payload.notes) formData.append('notes', payload.notes);
+    return (
+      await apiClient.post<ApiResponse<OfferLetter>>('/api/v1/hiring/offers/upload', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+    ).data.data;
+  },
+  replaceOfferLetter: async (offerId: string, file: File, reason?: string) => {
+    const formData = new FormData();
+    formData.append('file', file);
+    if (reason) formData.append('reason', reason);
+    return (
+      await apiClient.put<ApiResponse<OfferLetter>>(`/api/v1/hiring/offers/${offerId}/replace`, formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+    ).data.data;
+  },
+  resendOfferNotification: async (offerId: string) =>
+    (await apiClient.post<ApiResponse<OfferLetter>>(`/api/v1/hiring/offers/${offerId}/resend`)).data.data,
+  downloadCompanyOfferLetter: async (offerId: string, inline = false) =>
+    (
+      await apiClient.get<Blob>(`/api/v1/hiring/offers/${offerId}/download`, {
+        params: inline ? { inline: true } : undefined,
+        responseType: 'blob',
+      })
+    ).data,
 
   // Onboarding
   getOnboardingDashboard: async (params?: {
@@ -869,8 +909,13 @@ export const platformApi = {
     (await apiClient.get<ApiResponse<Interview[]>>('/api/v1/candidate/interviews')).data.data,
   listCandidateOffers: async () =>
     (await apiClient.get<ApiResponse<OfferLetter[]>>('/api/v1/candidate/offers')).data.data,
-  downloadOfferLetter: async (offerId: string) =>
-    (await apiClient.get<Blob>(`/api/v1/candidate/offers/${offerId}/download`, { responseType: 'blob' })).data,
+  downloadOfferLetter: async (offerId: string, inline = false) =>
+    (
+      await apiClient.get<Blob>(`/api/v1/candidate/offers/${offerId}/download`, {
+        params: inline ? { inline: true } : undefined,
+        responseType: 'blob',
+      })
+    ).data,
   acceptOffer: async (offerId: string) =>
     (await apiClient.post<ApiResponse<OfferLetter>>(`/api/v1/candidate/offers/${offerId}/accept`)).data.data,
   rejectOffer: async (offerId: string, rejectionReason: string) =>

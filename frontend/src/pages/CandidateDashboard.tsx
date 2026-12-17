@@ -457,18 +457,38 @@ export const CandidateDashboard: React.FC = () => {
 
   const handleDownloadOffer = async (offer: OfferLetter) => {
     try {
-      const blob = await platformApi.downloadOfferLetter(offer.id);
+      const blob = await platformApi.downloadOfferLetter(offer.id, false);
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
       const safeTitle = offer.positionTitle.replace(/[^a-zA-Z0-9_-]+/g, '_');
-      link.download = `Offer_Letter_${safeTitle}.txt`;
+      link.download = offer.hasUploadedFile
+        ? (offer.fileName || `Offer_Letter_${safeTitle}.pdf`)
+        : `Offer_Letter_${safeTitle}.txt`;
       document.body.appendChild(link);
       link.click();
       link.remove();
       URL.revokeObjectURL(url);
     } catch {
       setToast({ type: 'error', text: 'Failed to download offer letter' });
+    }
+  };
+
+  const handleViewOffer = async (offer: OfferLetter) => {
+    if (!offer.hasUploadedFile) {
+      setExpandedOfferId(expandedOfferId === offer.id ? null : offer.id);
+      return;
+    }
+    try {
+      const blob = await platformApi.downloadOfferLetter(offer.id, true);
+      const url = URL.createObjectURL(blob);
+      const filename = offer.fileName || 'Offer_Letter.pdf';
+      setResumePreview((prev) => {
+        if (prev?.url) URL.revokeObjectURL(prev.url);
+        return { url, filename, contentType: offer.fileContentType || 'application/pdf' };
+      });
+    } catch {
+      setToast({ type: 'error', text: 'Failed to preview offer letter PDF' });
     }
   };
 
@@ -1222,13 +1242,19 @@ export const CandidateDashboard: React.FC = () => {
                 <div key={o.id} className="bg-white p-5 rounded-xl border border-slate-200 space-y-4">
                   <div className="flex flex-wrap justify-between items-start gap-3">
                     <div className="space-y-1">
-                      <div className="font-semibold text-base text-slate-900">
-                        {o.positionTitle} at {o.companyName}
+                      <div className="font-semibold text-base text-slate-900 flex flex-wrap items-center gap-2">
+                        <span>{o.positionTitle} at {o.companyName}</span>
+                        {o.hasUploadedFile && (
+                          <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-semibold">
+                            PDF Offer {o.versionNumber && o.versionNumber > 1 ? `(v${o.versionNumber})` : ''}
+                          </span>
+                        )}
                       </div>
                       <div className="text-xs text-slate-500 flex flex-wrap gap-2">
                         <span>Salary: {o.salaryOffered}</span>
                         <span>· Start Date: {o.startDate}</span>
                         <span>· Sent: {new Date(o.sentAt).toLocaleDateString()}</span>
+                        {o.fileName && <span>· File: {o.fileName}</span>}
                         {o.respondedAt && (
                           <span>· Responded: {new Date(o.respondedAt).toLocaleString()}</span>
                         )}
@@ -1238,11 +1264,15 @@ export const CandidateDashboard: React.FC = () => {
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => setExpandedOfferId(isExpanded ? null : o.id)}
+                        onClick={() => void handleViewOffer(o)}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
                       >
                         <Eye className="h-3.5 w-3.5" />
-                        {isExpanded ? 'Hide Offer Letter' : 'View Offer Letter'}
+                        {o.hasUploadedFile
+                          ? 'View Offer PDF'
+                          : isExpanded
+                            ? 'Hide Offer Letter'
+                            : 'View Offer Letter'}
                       </button>
                       <button
                         type="button"

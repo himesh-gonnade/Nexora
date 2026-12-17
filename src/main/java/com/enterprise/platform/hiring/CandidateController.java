@@ -166,14 +166,16 @@ public class CandidateController {
     }
 
     @GetMapping("/offers/{offerId}/download")
-    @Operation(summary = "Download candidate's published offer letter")
+    @Operation(summary = "View or download candidate's published offer letter")
     public ResponseEntity<byte[]> downloadOffer(
             @PathVariable UUID offerId,
+            @RequestParam(defaultValue = "false") boolean inline,
             @AuthenticationPrincipal UserPrincipal principal
     ) {
         HiringService.ResumeFilePayload payload = hiringService.downloadCandidateOfferLetter(offerId, principal);
+        String disposition = inline ? "inline" : "attachment";
         return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + payload.filename().replace("\"", "") + "\"")
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition + "; filename=\"" + payload.filename().replace("\"", "") + "\"")
                 .contentType(MediaType.parseMediaType(payload.contentType()))
                 .body(payload.data());
     }

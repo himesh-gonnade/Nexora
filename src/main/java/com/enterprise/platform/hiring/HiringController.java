@@ -16,6 +16,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -347,5 +348,67 @@ public class HiringController {
     ) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.ok("Offer letter sent", hiringService.sendOffer(request, principal)));
+    }
+
+    @PostMapping(value = "/offers/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAuthority('hiring.offers.send')")
+    @Operation(summary = "Upload a manual PDF offer letter and send it to a selected candidate")
+    public ResponseEntity<ApiResponse<OfferResponse>> uploadOfferLetter(
+            @RequestParam UUID applicationId,
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(required = false) String positionTitle,
+            @RequestParam(required = false) String salaryOffered,
+            @RequestParam(required = false) LocalDate startDate,
+            @RequestParam(required = false) String notes,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok(
+                        "Offer letter uploaded and sent",
+                        hiringService.uploadOfferLetter(applicationId, file, positionTitle, salaryOffered, startDate, notes, principal)
+                ));
+    }
+
+    @PutMapping(value = "/offers/{offerId}/replace", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAuthority('hiring.offers.send')")
+    @Operation(summary = "Replace a pending/rejected offer letter with a new PDF version")
+    public ResponseEntity<ApiResponse<OfferResponse>> replaceOfferLetter(
+            @PathVariable UUID offerId,
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(required = false) String reason,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Offer letter replaced and candidate notified",
+                hiringService.replaceOfferLetter(offerId, file, reason, principal)
+        ));
+    }
+
+    @PostMapping("/offers/{offerId}/resend")
+    @PreAuthorize("hasAuthority('hiring.offers.send')")
+    @Operation(summary = "Resend notification for a pending offer letter")
+    public ResponseEntity<ApiResponse<OfferResponse>> resendOffer(
+            @PathVariable UUID offerId,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Offer letter notification resent",
+                hiringService.resendOfferNotification(offerId, principal)
+        ));
+    }
+
+    @GetMapping("/offers/{offerId}/download")
+    @PreAuthorize("hasAuthority('hiring.offers.send') or hasAuthority('hiring.applications.view')")
+    @Operation(summary = "View or download a company-scoped offer letter")
+    public ResponseEntity<byte[]> downloadCompanyOffer(
+            @PathVariable UUID offerId,
+            @RequestParam(defaultValue = "false") boolean inline
+    ) {
+        HiringService.ResumeFilePayload payload = hiringService.downloadCompanyOfferLetter(offerId);
+        String disposition = inline ? "inline" : "attachment";
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition + "; filename=\"" + payload.filename().replace("\"", "") + "\"")
+                .contentType(MediaType.parseMediaType(payload.contentType()))
+                .body(payload.data());
     }
 }

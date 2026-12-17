@@ -67,4 +67,30 @@ public class OfferLetter extends BaseEntity {
 
     @Column(name = "rejection_reason", columnDefinition = "TEXT")
     private String rejectionReason;
+
+    @Builder.Default
+    @Column(name = "offer_type", nullable = false, length = 20)
+    private String offerType = "GENERATED";
+
+    @Column(name = "file_data")
+    private byte[] fileData;
+
+    @Column(name = "file_name", length = 255)
+    private String fileName;
+
+    @Column(name = "file_content_type", length = 120)
+    private String fileContentType;
+
+    @Column(name = "file_size_bytes")
+    private Long fileSizeBytes;
+
+    @Column(name = "uploaded_at")
+    private Instant uploadedAt;
+
+    @Builder.Default
+    @Column(name = "version_number", nullable = false)
+    private Integer versionNumber = 1;
+
+    @Column(name = "viewed_at")
+    private Instant viewedAt;
 }
