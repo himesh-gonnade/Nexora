@@ -5,7 +5,7 @@ import {
   Search,
   MapPin,
   Briefcase,
-  DollarSign,
+  IndianRupee,
   Eye,
   AlertCircle,
   RefreshCw,
@@ -14,6 +14,7 @@ import {
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { platformApi } from '../api/platformApi';
 import type { JobOpening, JobStatus } from '../types/platform';
+import { formatSalaryRangeDisplay } from '../utils/currency';
 import {
   formatEmploymentType,
   formatJobCode,
@@ -227,12 +228,14 @@ export const JobOpeningsList: React.FC<JobOpeningsListProps> = ({
       {!loading && !error && filteredJobs.length > 0 && (
         <div className="space-y-2.5">
           {/* Desktop Column Header */}
-          <div className="hidden lg:grid lg:grid-cols-12 gap-4 px-5 py-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-            <div className="col-span-2">Job ID</div>
+          <div className="hidden lg:grid lg:grid-cols-12 gap-3 px-5 py-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            <div className="col-span-1">Job ID</div>
             <div className="col-span-3">Job Title</div>
             <div className="col-span-2">Location</div>
-            <div className="col-span-2">Employment Type</div>
-            <div className="col-span-2">Salary / Compensation</div>
+            <div className="col-span-1">Type</div>
+            <div className="col-span-2">Salary</div>
+            <div className="col-span-1 text-center">Total</div>
+            <div className="col-span-1 text-center">New Today</div>
             <div className="col-span-1 text-right">Action</div>
           </div>
 
@@ -241,9 +244,9 @@ export const JobOpeningsList: React.FC<JobOpeningsListProps> = ({
               key={job.id}
               className="bg-white rounded-xl border border-slate-200 hover:border-slate-300 transition px-4 py-3.5 sm:px-5"
             >
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 lg:gap-4 items-center">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-center">
                 {/* Job ID */}
-                <div className="lg:col-span-2 flex items-center gap-2 min-w-0">
+                <div className="lg:col-span-1 flex items-center gap-2 min-w-0">
                   <span
                     title={job.id}
                     className="font-mono text-xs font-semibold text-slate-700 bg-slate-100 px-2 py-1 rounded border border-slate-200/80 truncate"
@@ -281,15 +284,45 @@ export const JobOpeningsList: React.FC<JobOpeningsListProps> = ({
                 </div>
 
                 {/* Employment Type */}
-                <div className="lg:col-span-2 flex items-center gap-1.5 text-xs text-slate-700 min-w-0">
-                  <Briefcase className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                <div className="lg:col-span-1 flex items-center gap-1.5 text-xs text-slate-700 min-w-0">
+                  <Briefcase className="h-3.5 w-3.5 text-slate-400 shrink-0 lg:hidden" />
                   <span className="truncate font-medium">{formatEmploymentType(job.employmentType)}</span>
                 </div>
 
                 {/* Salary / Compensation */}
-                <div className="lg:col-span-2 flex items-center gap-1.5 text-xs text-slate-700 min-w-0">
-                  <DollarSign className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                  <span className="truncate">{job.salaryRange || 'Not specified'}</span>
+                <div className="lg:col-span-2 flex items-center gap-1 text-xs text-slate-700 min-w-0">
+                  <IndianRupee className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                  <span className="truncate font-medium">{formatSalaryRangeDisplay(job)}</span>
+                </div>
+
+                {/* Total Applicants (Clickable -> ATS) */}
+                <div className="lg:col-span-1 flex lg:justify-center items-center gap-1.5">
+                  <span className="text-[11px] text-slate-500 lg:hidden">Total Applicants:</span>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/dashboard/hr?tab=hiring.ats&jobId=${job.id}`)}
+                    title="View all applicants for this job in ATS"
+                    className="inline-flex items-center justify-center min-w-[36px] px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-indigo-50 text-slate-800 hover:text-indigo-700 border border-slate-200 hover:border-indigo-300 text-xs font-bold transition"
+                  >
+                    {job.applicationCount ?? 0}
+                  </button>
+                </div>
+
+                {/* New Applicants Today (Clickable -> ATS + Today) */}
+                <div className="lg:col-span-1 flex lg:justify-center items-center gap-1.5">
+                  <span className="text-[11px] text-slate-500 lg:hidden">New Today:</span>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/dashboard/hr?tab=hiring.ats&jobId=${job.id}&appliedDate=today`)}
+                    title="View today's applicants for this job in ATS"
+                    className={`inline-flex items-center justify-center min-w-[36px] px-2.5 py-1 rounded-lg border text-xs font-bold transition ${
+                      (job.newApplicationsToday ?? 0) > 0
+                        ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
+                        : 'bg-slate-50 hover:bg-slate-100 text-slate-500 border-slate-200'
+                    }`}
+                  >
+                    {job.newApplicationsToday ?? 0}
+                  </button>
                 </div>
 
                 {/* View & Delete Buttons aligned extreme right */}

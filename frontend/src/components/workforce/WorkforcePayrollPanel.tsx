@@ -10,6 +10,7 @@ import type {
   WfPayrollRecord,
   WfProject,
   WfSalaryStructure,
+  WfWorkingDaysPreview,
 } from '../../types/workforce';
 import { formatDurationHM, formatStatusLabel, getStatusBadgeClass } from '../onboarding/onboardingUtils';
 import { PayslipModal } from './PayslipModal';
@@ -97,10 +98,55 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
   }, [cEmp, compensations]);
 
   // New Period
+  const [pMonth, setPMonth] = useState('');
   const [pName, setPName] = useState('');
   const [pStart, setPStart] = useState('');
   const [pEnd, setPEnd] = useState('');
-  const [pDays, setPDays] = useState('25');
+  const [pDays, setPDays] = useState('');
+  const [daysPreview, setDaysPreview] = useState<WfWorkingDaysPreview | null>(null);
+  const [loadingPreview, setLoadingPreview] = useState(false);
+
+  const handleMonthSelect = (ym: string) => {
+    setPMonth(ym);
+    if (!ym) return;
+    const [yStr, mStr] = ym.split('-');
+    const year = Number(yStr);
+    const month = Number(mStr);
+    if (!year || !month) return;
+    const lastDay = new Date(year, month, 0).getDate();
+    const start = `${yStr}-${mStr}-01`;
+    const end = `${yStr}-${mStr}-${String(lastDay).padStart(2, '0')}`;
+    const label = new Date(year, month - 1, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+    setPStart(start);
+    setPEnd(end);
+    setPName(label);
+  };
+
+  useEffect(() => {
+    if (!pStart || !pEnd || pEnd < pStart) {
+      setDaysPreview(null);
+      setPDays('');
+      return;
+    }
+    let active = true;
+    setLoadingPreview(true);
+    workforceApi
+      .previewWorkingDays(pStart, pEnd)
+      .then((res) => {
+        if (!active) return;
+        setDaysPreview(res);
+        setPDays(String(res.scheduledWorkingDays));
+      })
+      .catch(() => {
+        if (active) setDaysPreview(null);
+      })
+      .finally(() => {
+        if (active) setLoadingPreview(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [pStart, pEnd]);
 
   const canManage = hasPerm('workforce.payroll.manage');
 
@@ -223,16 +269,31 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
 
   const handleCreatePeriod = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (pStart && pEnd && pEnd < pStart) {
+      onNotify('error', 'End date cannot be earlier than start date');
+      return;
+    }
     try {
-      const created = await workforceApi.createPeriod({ name: pName, startDate: pStart, endDate: pEnd, scheduledWorkingDays: Number(pDays) || 25 });
-      setPName(''); setPStart(''); setPEnd('');
+      const created = await workforceApi.createPeriod({
+        name: pName,
+        startDate: pStart,
+        endDate: pEnd,
+        scheduledWorkingDays: pDays ? Number(pDays) : undefined,
+      });
+      setPMonth(''); setPName(''); setPStart(''); setPEnd(''); setPDays(''); setDaysPreview(null);
       setPeriods((prev) => [created, ...prev]);
       setSelectedPeriodId(created.id);
-      onNotify('success', 'Payroll period created');
-    } catch {
-      onNotify('error', 'Failed to create payroll period');
+      onNotify('success', 'Payroll period created with policy-calculated working days');
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      onNotify('error', msg || 'Failed to create payroll period');
     }
   };
+
+  const selectedPeriod = useMemo(
+    () => periods.find((p) => p.id === selectedPeriodId) || null,
+    [periods, selectedPeriodId]
+  );
 
   const handleRecordAction = async (action: () => Promise<unknown>, successMsg: string) => {
     try {
@@ -292,14 +353,44 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
           </div>
 
           {canManage && (
-            <form onSubmit={(e) => void handleCreatePeriod(e)} className="bg-white rounded-xl border border-slate-200 p-4 grid grid-cols-1 sm:grid-cols-5 gap-2 text-xs">
-              <input required value={pName} onChange={(e) => setPName(e.target.value)} placeholder="Period name (e.g. Dec 2026)" className="rounded-lg border border-slate-200 px-3 py-1.5" />
-              <input required type="date" value={pStart} onChange={(e) => setPStart(e.target.value)} className="rounded-lg border border-slate-200 px-2.5 py-1.5" />
-              <input required type="date" value={pEnd} onChange={(e) => setPEnd(e.target.value)} className="rounded-lg border border-slate-200 px-2.5 py-1.5" />
-              <input type="number" value={pDays} onChange={(e) => setPDays(e.target.value)} placeholder="Working days" className="rounded-lg border border-slate-200 px-2.5 py-1.5" />
-              <button type="submit" className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-medium hover:bg-indigo-700">
-                <Plus className="h-3.5 w-3.5" /> Create Period
-              </button>
+            <form onSubmit={(e) => void handleCreatePeriod(e)} className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-semibold text-slate-900">Create Payroll Period (Auto Working-Day Calculation)</div>
+                <div className="text-[11px] text-slate-500">Pick a month or custom date range; weekly offs &amp; holidays are excluded automatically.</div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-6 gap-2.5 items-end">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">Select Month (Optional)</label>
+                  <input type="month" value={pMonth} onChange={(e) => handleMonthSelect(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">Period Name *</label>
+                  <input required value={pName} onChange={(e) => setPName(e.target.value)} placeholder="e.g. December 2026" className="w-full rounded-lg border border-slate-200 px-3 py-1.5" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">Start Date *</label>
+                  <input required type="date" value={pStart} onChange={(e) => setPStart(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">End Date *</label>
+                  <input required type="date" min={pStart || undefined} value={pEnd} onChange={(e) => setPEnd(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">Scheduled Working Days</label>
+                  <input type="number" min={1} value={pDays} onChange={(e) => setPDays(e.target.value)} placeholder={loadingPreview ? 'Calculating...' : 'Auto'} className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 bg-slate-50 font-semibold" />
+                </div>
+                <button type="submit" className="inline-flex items-center justify-center gap-1 px-3 py-2 rounded-lg bg-indigo-600 text-white font-medium hover:bg-indigo-700">
+                  <Plus className="h-3.5 w-3.5" /> Create Period
+                </button>
+              </div>
+              {daysPreview && (
+                <div className="rounded-lg border border-indigo-100 bg-indigo-50/50 px-3.5 py-2.5 flex flex-wrap items-center gap-x-5 gap-y-1 text-[11px] text-slate-700">
+                  <span>Calendar Days: <strong className="text-slate-900">{daysPreview.totalCalendarDays}</strong></span>
+                  <span>Weekly Offs ({daysPreview.weeklyOffPolicy}): <strong className="text-slate-900">{daysPreview.weeklyOffDays}</strong></span>
+                  <span>Company Holidays: <strong className="text-slate-900">{daysPreview.companyHolidays}</strong></span>
+                  <span>Scheduled Working Days: <strong className="text-indigo-700 text-xs">{daysPreview.scheduledWorkingDays}</strong></span>
+                </div>
+              )}
             </form>
           )}
 
@@ -312,10 +403,45 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
                 className={`rounded-xl border px-4 py-2.5 text-left text-xs transition ${selectedPeriodId === p.id ? 'border-indigo-500 bg-indigo-50/50' : 'border-slate-200 bg-white'}`}
               >
                 <div className="font-semibold text-slate-900">{p.name}</div>
-                <div className="text-slate-500">{formatStatusLabel(p.status)} · ₹{p.totalNetSalary.toLocaleString()}</div>
+                <div className="text-slate-500">{formatStatusLabel(p.status)} · {p.scheduledWorkingDays} working days · ₹{p.totalNetSalary.toLocaleString()}</div>
               </button>
             ))}
           </div>
+
+          {selectedPeriod && (
+            <div className="bg-white rounded-xl border border-slate-200 p-4 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 text-xs">
+              <div>
+                <div className="text-[11px] text-slate-500">Payroll Period</div>
+                <div className="font-bold text-slate-900 mt-0.5">{selectedPeriod.name}</div>
+              </div>
+              <div>
+                <div className="text-[11px] text-slate-500">Period Start Date</div>
+                <div className="font-semibold text-slate-800 mt-0.5">{selectedPeriod.startDate}</div>
+              </div>
+              <div>
+                <div className="text-[11px] text-slate-500">Period End Date</div>
+                <div className="font-semibold text-slate-800 mt-0.5">{selectedPeriod.endDate}</div>
+              </div>
+              <div>
+                <div className="text-[11px] text-slate-500">Total Calendar Days</div>
+                <div className="font-bold text-slate-900 mt-0.5">{selectedPeriod.totalCalendarDays}</div>
+              </div>
+              <div>
+                <div className="text-[11px] text-slate-500">
+                  Weekly Off Days {selectedPeriod.weeklyOffPolicy ? `(${selectedPeriod.weeklyOffPolicy})` : ''}
+                </div>
+                <div className="font-bold text-amber-700 mt-0.5">{selectedPeriod.weeklyOffDays}</div>
+              </div>
+              <div>
+                <div className="text-[11px] text-slate-500">Company Holidays</div>
+                <div className="font-bold text-sky-700 mt-0.5">{selectedPeriod.companyHolidays}</div>
+              </div>
+              <div>
+                <div className="text-[11px] text-slate-500">Scheduled Working Days</div>
+                <div className="font-bold text-indigo-700 text-sm mt-0.5">{selectedPeriod.scheduledWorkingDays}</div>
+              </div>
+            </div>
+          )}
 
           {selectedPeriodId && (
             <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">

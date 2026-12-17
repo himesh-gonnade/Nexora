@@ -6,6 +6,7 @@ import com.enterprise.platform.user.User;
 import jakarta.persistence.*;
 import lombok.*;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 
@@ -35,6 +36,18 @@ public class OfferLetter extends BaseEntity {
 
     @Column(name = "salary_offered", nullable = false, length = 100)
     private String salaryOffered;
+
+    @Column(name = "salary_amount", precision = 14, scale = 2)
+    private BigDecimal salaryAmount;
+
+    @Column(name = "salary_currency", nullable = false, length = 10)
+    @Builder.Default
+    private String salaryCurrency = "INR";
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "salary_frequency", nullable = false, length = 20)
+    @Builder.Default
+    private SalaryFrequency salaryFrequency = SalaryFrequency.YEARLY;
 
     @Column(name = "start_date", nullable = false)
     private LocalDate startDate;

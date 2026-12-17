@@ -21,6 +21,7 @@ public final class AssetDtos {
     public static class CategoryAvailabilityDto {
         private AssetCategory category;
         private long total;
+        private long reserved;
         private long allocated;
         private long available;
         private long maintenance;
@@ -31,6 +32,7 @@ public final class AssetDtos {
     @Data @Builder @NoArgsConstructor @AllArgsConstructor
     public static class AssetDashboardDto {
         private long totalAssets;
+        private long reservedAssets;
         private long allocatedAssets;
         private long availableAssets;
         private long underMaintenanceAssets;
@@ -59,8 +61,10 @@ public final class AssetDtos {
         private boolean hasInvoice;
         private UUID currentAllocationId;
         private UUID allocatedToMembershipId;
+        private UUID allocatedToOnboardingId;
         private String allocatedToName;
         private String allocatedToEmployeeId;
+        private String allocatedToDepartment;
         private LocalDate allocationDate;
         private Instant createdAt;
     }
@@ -88,9 +92,14 @@ public final class AssetDtos {
         private String assetCode;
         private String assetName;
         private AssetCategory assetCategory;
+        private String assetBrand;
+        private String assetModel;
+        private String serialNumber;
         private UUID membershipId;
+        private UUID onboardingId;
         private String employeeName;
         private String employeeId;
+        private String departmentName;
         private LocalDate allocationDate;
         private LocalDate expectedReturnDate;
         private LocalDate actualReturnDate;
@@ -117,6 +126,7 @@ public final class AssetDtos {
     public static class ReturnAssetRequest {
         private LocalDate returnDate;
         private AssetCondition conditionAtReturn;
+        private Boolean requiresMaintenance;
         private String returnNotes;
     }
 

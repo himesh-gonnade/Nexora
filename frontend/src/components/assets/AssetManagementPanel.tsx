@@ -17,6 +17,7 @@ import {
 import { assetsApi } from '../../api/assetsApi';
 import { workforceApi } from '../../api/workforceApi';
 import { formatStatusLabel, getStatusBadgeClass } from '../onboarding/onboardingUtils';
+import { ASSET_CATEGORIES, CategoryAssetSelector } from './CategoryAssetSelector';
 import type {
   AssetAllocationItem,
   AssetCategory,
@@ -35,20 +36,10 @@ interface Props {
   onNotify: (type: 'success' | 'error', text: string) => void;
 }
 
-const CATEGORIES: AssetCategory[] = [
-  'LAPTOP',
-  'DESKTOP',
-  'MOBILE',
-  'MONITOR',
-  'KEYBOARD',
-  'MOUSE',
-  'PRINTER',
-  'OFFICE_EQUIPMENT',
-  'OTHER_IT',
-];
+const CATEGORIES: AssetCategory[] = ASSET_CATEGORIES;
 
 const CONDITIONS: AssetCondition[] = ['NEW', 'GOOD', 'FAIR', 'DAMAGED'];
-const STATUSES: AssetStatus[] = ['AVAILABLE', 'ALLOCATED', 'UNDER_MAINTENANCE', 'DAMAGED', 'RETIRED'];
+const STATUSES: AssetStatus[] = ['AVAILABLE', 'RESERVED', 'ALLOCATED', 'UNDER_MAINTENANCE', 'DAMAGED', 'RETIRED'];
 
 export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => {
   const canManage = hasPerm('assets.manage');
@@ -89,6 +80,7 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
   const [aInvoice, setAInvoice] = useState<File | null>(null);
 
   // Allocation Form
+  const [allocCategory, setAllocCategory] = useState<AssetCategory | ''>('');
   const [allocAssetId, setAllocAssetId] = useState('');
   const [allocEmpId, setAllocEmpId] = useState('');
   const [allocDate, setAllocDate] = useState(new Date().toISOString().slice(0, 10));
@@ -98,6 +90,7 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
   // Return / Transfer Modals
   const [returningAlloc, setReturningAlloc] = useState<AssetAllocationItem | null>(null);
   const [retCond, setRetCond] = useState<AssetCondition>('GOOD');
+  const [retRequiresMaintenance, setRetRequiresMaintenance] = useState(false);
   const [retNotes, setRetNotes] = useState('');
   const [transferAlloc, setTransferAlloc] = useState<AssetAllocationItem | null>(null);
   const [xferTargetEmpId, setXferTargetEmpId] = useState('');
@@ -226,6 +219,7 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
         expectedReturnDate: allocExpectedReturn || undefined,
         allocationNotes: allocNotes.trim() || undefined,
       });
+      setAllocCategory('');
       setAllocAssetId('');
       setAllocEmpId('');
       setAllocExpectedReturn('');
@@ -244,9 +238,11 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
     try {
       await assetsApi.returnAsset(returningAlloc.id, {
         conditionAtReturn: retCond,
+        requiresMaintenance: retRequiresMaintenance,
         returnNotes: retNotes.trim() || undefined,
       });
       setReturningAlloc(null);
+      setRetRequiresMaintenance(false);
       setRetNotes('');
       onNotify('success', 'Asset returned and availability updated');
       await loadAll();
@@ -298,7 +294,6 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
     }
   };
 
-  const availableAssets = assets.filter((a) => a.status === 'AVAILABLE');
   const employeeAllocations = empFilterId
     ? allocations.filter((al) => al.membershipId === empFilterId)
     : allocations.filter((al) => al.status === 'ACTIVE');
@@ -465,7 +460,12 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
                           {formatStatusLabel(a.status)}
                         </span>
                         {a.allocatedToName && (
-                          <div className="text-[11px] text-slate-600 mt-0.5">To: {a.allocatedToName}</div>
+                          <div className="text-[11px] text-slate-600 mt-0.5">
+                            To: <strong>{a.allocatedToName}</strong>
+                            {a.allocatedToEmployeeId ? ` (${a.allocatedToEmployeeId})` : ''}
+                            {a.allocatedToDepartment ? ` · ${a.allocatedToDepartment}` : ''}
+                            {a.allocationDate ? ` · ${a.allocationDate}` : ''}
+                          </div>
                         )}
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
@@ -528,25 +528,21 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
           {canAllocate && (
             <form onSubmit={(e) => void handleAllocate(e)} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 text-xs">
               <h3 className="text-sm font-bold text-slate-900">Allocate Available Asset to Employee</h3>
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-                <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Select Asset *</label>
-                  <select required value={allocAssetId} onChange={(e) => setAllocAssetId(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white">
-                    <option value="">Select Available Asset ({availableAssets.length})</option>
-                    {availableAssets.map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.assetCode} — {a.name} ({formatStatusLabel(a.category)})
-                      </option>
-                    ))}
-                  </select>
-                </div>
+              <CategoryAssetSelector
+                inventoryAssets={assets}
+                selectedCategory={allocCategory}
+                onCategoryChange={setAllocCategory}
+                selectedAssetId={allocAssetId}
+                onAssetChange={(id) => setAllocAssetId(id)}
+              />
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Select Employee *</label>
                   <select required value={allocEmpId} onChange={(e) => setAllocEmpId(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white">
                     <option value="">Select Employee</option>
                     {employees.map((emp) => (
                       <option key={emp.membershipId} value={emp.membershipId}>
-                        {emp.fullName} {emp.employeeId ? `(${emp.employeeId})` : ''}
+                        {emp.fullName} {emp.employeeId ? `(${emp.employeeId})` : ''} {emp.departmentName ? `· ${emp.departmentName}` : ''}
                       </option>
                     ))}
                   </select>
@@ -570,7 +566,7 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
                     className="w-full rounded-lg border border-slate-300 px-3 py-2"
                   />
                 </div>
-                <button type="submit" className="px-4 py-2 rounded-lg bg-brand-600 text-white font-semibold hover:bg-brand-700 whitespace-nowrap">
+                <button type="submit" disabled={!allocAssetId} className="px-4 py-2 rounded-lg bg-brand-600 text-white font-semibold hover:bg-brand-700 disabled:opacity-50 whitespace-nowrap">
                   Allocate Asset
                 </button>
               </div>
@@ -581,9 +577,11 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 border-b border-slate-200 uppercase text-slate-500">
                 <tr>
-                  <th className="px-4 py-3">Asset</th>
+                  <th className="px-4 py-3">Asset Details</th>
                   <th className="px-4 py-3">Employee</th>
+                  <th className="px-4 py-3">Department</th>
                   <th className="px-4 py-3">Allocated On</th>
+                  <th className="px-4 py-3">Returned On</th>
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
@@ -592,35 +590,50 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
                 {allocations.map((al) => (
                   <tr key={al.id}>
                     <td className="px-4 py-3">
-                      <span className="font-mono font-semibold">{al.assetCode}</span> · {al.assetName}
+                      <div>
+                        <span className="font-mono font-semibold">{al.assetCode}</span> · {al.assetName}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {formatStatusLabel(al.assetCategory)}
+                        {al.assetModel ? ` · ${al.assetModel}` : ''}
+                        {al.serialNumber ? ` · S/N: ${al.serialNumber}` : ''}
+                      </div>
                     </td>
-                    <td className="px-4 py-3 font-medium text-slate-900">{al.employeeName}</td>
+                    <td className="px-4 py-3">
+                      <div className="font-medium text-slate-900">{al.employeeName}</div>
+                      {al.employeeId && <div className="text-[11px] text-slate-500 font-mono">{al.employeeId}</div>}
+                    </td>
+                    <td className="px-4 py-3 text-slate-600">{al.departmentName || '—'}</td>
                     <td className="px-4 py-3">{al.allocationDate}</td>
+                    <td className="px-4 py-3 text-slate-500">{al.actualReturnDate || '—'}</td>
                     <td className="px-4 py-3">
                       <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${getStatusBadgeClass(al.status)}`}>
                         {formatStatusLabel(al.status)}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right space-x-2">
-                      {canAllocate && al.status === 'ACTIVE' && (
+                      {canAllocate && (al.status === 'ACTIVE' || al.status === 'RESERVED') && (
                         <>
                           <button
                             type="button"
                             onClick={() => {
                               setReturningAlloc(al);
                               setRetCond(al.conditionAtAllocation || 'GOOD');
+                              setRetRequiresMaintenance(false);
                             }}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-emerald-200 bg-emerald-50 text-emerald-700 font-semibold"
                           >
                             <RotateCcw className="h-3 w-3" /> Return
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => setTransferAlloc(al)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-indigo-200 bg-indigo-50 text-indigo-700 font-semibold"
-                          >
-                            <ArrowLeftRight className="h-3 w-3" /> Transfer
-                          </button>
+                          {al.status === 'ACTIVE' && al.membershipId && (
+                            <button
+                              type="button"
+                              onClick={() => setTransferAlloc(al)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-indigo-200 bg-indigo-50 text-indigo-700 font-semibold"
+                            >
+                              <ArrowLeftRight className="h-3 w-3" /> Transfer
+                            </button>
+                          )}
                         </>
                       )}
                     </td>
@@ -655,7 +668,10 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
                       <span className="font-mono">{al.assetCode}</span> — {al.assetName} ({formatStatusLabel(al.assetCategory)})
                     </div>
                     <div className="text-slate-500 mt-0.5">
-                      Employee: <strong>{al.employeeName}</strong> · Allocated: {al.allocationDate}
+                      Employee: <strong>{al.employeeName}</strong>
+                      {al.employeeId ? ` (${al.employeeId})` : ''}
+                      {al.departmentName ? ` · Dept: ${al.departmentName}` : ''}
+                      {` · Allocated: ${al.allocationDate}`}
                       {al.actualReturnDate ? ` · Returned: ${al.actualReturnDate}` : ''}
                     </div>
                   </div>
@@ -832,6 +848,15 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
                   {CONDITIONS.map((c) => <option key={c} value={c}>{formatStatusLabel(c)}</option>)}
                 </select>
               </div>
+              <label className="flex items-center gap-2 text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={retRequiresMaintenance}
+                  onChange={(e) => setRetRequiresMaintenance(e.target.checked)}
+                  className="rounded border-slate-300"
+                />
+                <span>Requires Maintenance / Inspection (mark as Under Maintenance instead of Available)</span>
+              </label>
               <textarea rows={2} value={retNotes} onChange={(e) => setRetNotes(e.target.value)} placeholder="Return notes..." className="w-full rounded-lg border border-slate-300 p-2.5" />
               <div className="flex justify-end gap-2">
                 <button type="button" onClick={() => setReturningAlloc(null)} className="px-4 py-2 rounded-lg border border-slate-300 font-semibold">Cancel</button>

@@ -2,10 +2,12 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Briefcase, ListChecks, Plus, X, Send, Save, ChevronDown, ChevronUp, GitBranch } from 'lucide-react';
 import { AppShell, type NavItem, type ToastMessage } from '../components/AppShell';
+import { RichTextEditor } from '../components/common/RichTextEditor';
 import { JobFormBuilder } from '../components/JobFormBuilder';
 import { DEFAULT_PIPELINE_STAGES, PipelineBuilder } from '../components/PipelineBuilder';
 import { platformApi } from '../api/platformApi';
 import { useAuth } from '../context/AuthContext';
+import { formatSalaryRangeDisplay, getCurrencySymbol, isRichTextEmpty, type SalaryFrequency } from '../utils/currency';
 import { buildHrNavItems } from '../utils/hrNavigation';
 import type {
   ApplicationFormField,
@@ -108,6 +110,10 @@ export const CreateJobOpeningPage: React.FC = () => {
   const [employmentType, setEmploymentType] = useState<EmploymentType>('FULL_TIME');
   const [departmentId, setDepartmentId] = useState('');
   const [salaryRange, setSalaryRange] = useState('');
+  const [salaryMin, setSalaryMin] = useState('');
+  const [salaryMax, setSalaryMax] = useState('');
+  const [salaryCurrency, setSalaryCurrency] = useState('INR');
+  const [salaryFrequency, setSalaryFrequency] = useState<SalaryFrequency>('YEARLY');
   const [skills, setSkills] = useState<string[]>([]);
   const [skillInput, setSkillInput] = useState('');
   const [educationalQualifications, setEducationalQualifications] = useState('');
@@ -170,6 +176,10 @@ export const CreateJobOpeningPage: React.FC = () => {
           setEmploymentType(existing.employmentType);
           setDepartmentId(existing.departmentId || '');
           setSalaryRange(existing.salaryRange || '');
+          setSalaryMin(existing.salaryMin != null ? String(existing.salaryMin) : '');
+          setSalaryMax(existing.salaryMax != null ? String(existing.salaryMax) : '');
+          setSalaryCurrency(existing.salaryCurrency || 'INR');
+          setSalaryFrequency(existing.salaryFrequency || 'YEARLY');
           setSkills(
             existing.requiredSkills
               ? existing.requiredSkills.split(',').map((s) => s.trim()).filter(Boolean)
@@ -228,10 +238,19 @@ export const CreateJobOpeningPage: React.FC = () => {
   const validate = (): boolean => {
     const nextErrors: Record<string, string> = {};
     if (!title.trim()) nextErrors.title = 'Job title is required.';
-    if (!description.trim()) nextErrors.description = 'Job description is required.';
+    if (isRichTextEmpty(description)) nextErrors.description = 'Job description is required.';
     if (!location.trim()) nextErrors.location = 'Job location is required.';
     if (vacancies < 1 || Number.isNaN(vacancies)) {
       nextErrors.vacancies = 'Number of vacancies must be at least 1.';
+    }
+    const minNum = salaryMin.trim() ? Number(salaryMin) : undefined;
+    const maxNum = salaryMax.trim() ? Number(salaryMax) : undefined;
+    if (minNum != null && (Number.isNaN(minNum) || minNum < 0)) {
+      nextErrors.salary = 'Minimum salary must be a valid non-negative number.';
+    } else if (maxNum != null && (Number.isNaN(maxNum) || maxNum < 0)) {
+      nextErrors.salary = 'Maximum salary must be a valid non-negative number.';
+    } else if (minNum != null && maxNum != null && minNum > maxNum) {
+      nextErrors.salary = 'Minimum salary cannot exceed maximum salary.';
     }
     setErrors(nextErrors);
     return Object.keys(nextErrors).length === 0;
@@ -253,6 +272,9 @@ export const CreateJobOpeningPage: React.FC = () => {
       }
     }
 
+    const minNum = salaryMin.trim() ? Number(salaryMin) : undefined;
+    const maxNum = salaryMax.trim() ? Number(salaryMax) : undefined;
+
     setSubmitting(true);
     setToast(null);
     try {
@@ -263,6 +285,10 @@ export const CreateJobOpeningPage: React.FC = () => {
         employmentType,
         departmentId: departmentId || undefined,
         salaryRange: salaryRange.trim() || undefined,
+        salaryMin: minNum,
+        salaryMax: maxNum,
+        salaryCurrency,
+        salaryFrequency,
         requiredSkills: finalSkills.length > 0 ? finalSkills.join(', ') : undefined,
         educationalQualifications: educationalQualifications.trim() || undefined,
         experienceRequirements: experienceRequirements.trim() || undefined,
@@ -403,17 +429,85 @@ export const CreateJobOpeningPage: React.FC = () => {
               </select>
             </div>
 
-            <div>
+            <div className="md:col-span-2">
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Salary / Compensation Range
+                Salary / Compensation ({getCurrencySymbol(salaryCurrency)} {salaryCurrency})
               </label>
-              <input
-                type="text"
-                value={salaryRange}
-                onChange={(e) => setSalaryRange(e.target.value)}
-                placeholder="e.g. $120,000 - $150,000 / yr"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500">
+                    {getCurrencySymbol(salaryCurrency)}
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    step="1"
+                    value={salaryMin}
+                    onChange={(e) => {
+                      setSalaryMin(e.target.value);
+                      if (errors.salary) setErrors({ ...errors, salary: '' });
+                    }}
+                    placeholder="Min (e.g. 25000)"
+                    className={`w-full rounded-lg border pl-7 pr-3 py-2 text-sm ${errors.salary ? 'border-red-400' : 'border-slate-300'}`}
+                  />
+                </div>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-500">
+                    {getCurrencySymbol(salaryCurrency)}
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    step="1"
+                    value={salaryMax}
+                    onChange={(e) => {
+                      setSalaryMax(e.target.value);
+                      if (errors.salary) setErrors({ ...errors, salary: '' });
+                    }}
+                    placeholder="Max (e.g. 30000)"
+                    className={`w-full rounded-lg border pl-7 pr-3 py-2 text-sm ${errors.salary ? 'border-red-400' : 'border-slate-300'}`}
+                  />
+                </div>
+                <select
+                  value={salaryFrequency}
+                  onChange={(e) => setSalaryFrequency(e.target.value as SalaryFrequency)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                >
+                  <option value="HOURLY">Hourly</option>
+                  <option value="DAILY">Daily</option>
+                  <option value="MONTHLY">Monthly</option>
+                  <option value="YEARLY">Yearly</option>
+                </select>
+                <select
+                  value={salaryCurrency}
+                  onChange={(e) => setSalaryCurrency(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+                >
+                  <option value="INR">INR (₹)</option>
+                  <option value="USD">USD ($)</option>
+                  <option value="EUR">EUR (€)</option>
+                  <option value="GBP">GBP (£)</option>
+                </select>
+              </div>
+              {(salaryMin || salaryMax) && (
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Display preview:{' '}
+                  <strong className="text-slate-700">
+                    {formatSalaryRangeDisplay({
+                      salaryMin: salaryMin ? Number(salaryMin) : undefined,
+                      salaryMax: salaryMax ? Number(salaryMax) : undefined,
+                      salaryCurrency,
+                      salaryFrequency,
+                    })}
+                  </strong>
+                </p>
+              )}
+              {!salaryMin && !salaryMax && salaryRange && (
+                <p className="text-[11px] text-amber-700 mt-1">
+                  Legacy salary text: <strong>{salaryRange}</strong> (enter numeric Min/Max above to convert to structured {salaryCurrency})
+                </p>
+              )}
+              {errors.salary && <p className="text-xs text-red-600 mt-1">{errors.salary}</p>}
             </div>
 
             <div>
@@ -538,49 +632,42 @@ export const CreateJobOpeningPage: React.FC = () => {
             )}
           </div>
 
-          {/* Textareas: Description, Responsibilities, Additional Requirements */}
+          {/* Rich Text Editors: Description, Responsibilities, Additional Requirements */}
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
               Job Description <span className="text-red-500">*</span>
             </label>
-            <textarea
-              rows={4}
+            <RichTextEditor
               value={description}
-              onChange={(e) => {
-                setDescription(e.target.value);
+              onChange={(html) => {
+                setDescription(html);
                 if (errors.description) setErrors({ ...errors, description: '' });
               }}
               placeholder="Provide a comprehensive overview of the role, team, and mission..."
-              className={`w-full rounded-lg border px-3 py-2 text-sm ${
-                errors.description ? 'border-red-400' : 'border-slate-300'
-              }`}
+              error={Boolean(errors.description)}
             />
             {errors.description && <p className="text-xs text-red-600 mt-1">{errors.description}</p>}
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
               Job Responsibilities
             </label>
-            <textarea
-              rows={3}
+            <RichTextEditor
               value={responsibilities}
-              onChange={(e) => setResponsibilities(e.target.value)}
+              onChange={setResponsibilities}
               placeholder="List the core day-to-day responsibilities and deliverables..."
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">
+            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
               Additional Requirements (optional)
             </label>
-            <textarea
-              rows={2}
+            <RichTextEditor
               value={requirements}
-              onChange={(e) => setRequirements(e.target.value)}
+              onChange={setRequirements}
               placeholder="Any other preferred qualifications, certifications, or work authorization notes..."
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
           </div>
         </section>

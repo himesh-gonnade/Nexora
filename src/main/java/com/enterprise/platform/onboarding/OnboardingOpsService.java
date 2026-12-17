@@ -1,5 +1,9 @@
 package com.enterprise.platform.onboarding;
 
+import com.enterprise.platform.assets.dto.AssetDtos.ReturnAssetRequest;
+import com.enterprise.platform.assets.model.Asset;
+import com.enterprise.platform.assets.model.AssetAllocation;
+import com.enterprise.platform.assets.service.AssetService;
 import com.enterprise.platform.audit.AuditService;
 import com.enterprise.platform.company.Company;
 import com.enterprise.platform.company.CompanyMembership;
@@ -48,6 +52,7 @@ public class OnboardingOpsService {
     private final AgreementSignatureRepository agreementSignatureRepository;
     private final ITProvisioningRepository itProvisioningRepository;
     private final AssetAllocationReferenceRepository assetAllocationRepository;
+    private final AssetService assetService;
     private final PayrollOnboardingDetailsRepository payrollRepository;
     private final BankChangeRequestRepository bankChangeRequestRepository;
     private final BankVerificationHistoryRepository bankVerificationHistoryRepository;
@@ -559,27 +564,46 @@ public class OnboardingOpsService {
         OnboardingRecord record = onboardingRecordRepository.findByIdAndCompanyId(onboardingId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Onboarding record not found"));
 
+        UUID targetAssetId = request.getAssetId() != null ? request.getAssetId() : request.getExternalAssetId();
+        if (targetAssetId == null) {
+            throw ApiException.badRequest("Please select an available asset from Asset Management");
+        }
+
+        boolean reserve = Boolean.TRUE.equals(request.getReserve());
+        AssetAllocation allocation = assetService.allocateAssetForOnboarding(
+                targetAssetId,
+                record,
+                reserve,
+                request.getAllocationDate(),
+                request.getExpectedReturnDate(),
+                request.getNotes(),
+                actor
+        );
+        Asset invAsset = allocation.getAsset();
+
         AssetAllocationReference saved = assetAllocationRepository.save(AssetAllocationReference.builder()
                 .onboarding(record)
                 .company(record.getCompany())
-                .assetType(request.getAssetType().trim().toUpperCase(Locale.ROOT))
-                .assetName(request.getAssetName().trim())
-                .assetTag(request.getAssetTag())
-                .externalAssetId(request.getExternalAssetId())
-                .serialNumber(request.getSerialNumber())
-                .status(AssetAllocationStatus.ALLOCATED)
+                .assetType(invAsset.getCategory().name())
+                .assetName(invAsset.getName())
+                .assetTag(invAsset.getAssetCode())
+                .externalAssetId(invAsset.getId())
+                .assetAllocation(allocation)
+                .serialNumber(invAsset.getSerialNumber())
+                .status(reserve ? AssetAllocationStatus.RESERVED : AssetAllocationStatus.ALLOCATED)
                 .allocatedBy(userRepository.findById(actor.getId()).orElse(null))
                 .allocatedAt(Instant.now())
                 .notes(request.getNotes())
                 .build());
 
         onboardingService.createNotification(record.getCompany(), record, record.getCandidateUser(),
-                "Asset Allocated: " + saved.getAssetName(),
-                saved.getAssetType() + " (" + saved.getAssetName() + ") has been allocated to you. Please acknowledge receipt.",
+                (reserve ? "Asset Reserved: " : "Asset Allocated: ") + saved.getAssetName(),
+                saved.getAssetType() + " (" + invAsset.getAssetCode() + ") has been "
+                        + (reserve ? "reserved" : "allocated") + " for you.",
                 "ASSET_ALLOCATED");
         onboardingService.logActivity(record.getCompany(), record, actor.getId(), actor.getEmail(),
-                "ASSET_ALLOCATED", "ASSET_ALLOCATION", saved.getId().toString(),
-                "Allocated " + saved.getAssetType() + ": " + saved.getAssetName());
+                reserve ? "ASSET_RESERVED" : "ASSET_ALLOCATED", "ASSET_ALLOCATION", saved.getId().toString(),
+                (reserve ? "Reserved " : "Allocated ") + saved.getAssetType() + ": " + saved.getAssetName() + " (" + invAsset.getAssetCode() + ")");
         onboardingService.syncWorkflowTasks(record);
         return toAssetDto(saved);
     }
@@ -589,7 +613,38 @@ public class OnboardingOpsService {
         UUID companyId = TenantContext.requireCompanyId();
         AssetAllocationReference asset = assetAllocationRepository.findByIdAndCompanyId(assetId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Asset allocation not found"));
-        asset.setStatus(request.getStatus());
+
+        if (request.getStatus() == AssetAllocationStatus.RETURNED) {
+            if (asset.getAssetAllocation() != null) {
+                assetService.returnAsset(
+                        asset.getAssetAllocation().getId(),
+                        new ReturnAssetRequest(
+                                request.getReturnDate(),
+                                request.getConditionAtReturn(),
+                                request.getRequiresMaintenance(),
+                                request.getNotes()
+                        ),
+                        actor
+                );
+                AssetAllocationReference refreshed = assetAllocationRepository.findByIdAndCompanyId(assetId, companyId)
+                        .orElse(asset);
+                onboardingService.logActivity(refreshed.getCompany(), refreshed.getOnboarding(), actor.getId(), actor.getEmail(),
+                        "ASSET_RETURNED", "ASSET_ALLOCATION", refreshed.getId().toString(),
+                        "Returned asset " + refreshed.getAssetName() + (refreshed.getAssetTag() != null ? " (" + refreshed.getAssetTag() + ")" : ""));
+                onboardingService.syncWorkflowTasks(refreshed.getOnboarding());
+                return toAssetDto(refreshed);
+            }
+            asset.setStatus(AssetAllocationStatus.RETURNED);
+        } else if (request.getStatus() == AssetAllocationStatus.ALLOCATED
+                && (asset.getStatus() == AssetAllocationStatus.RESERVED || asset.getStatus() == AssetAllocationStatus.REQUESTED)) {
+            if (asset.getAssetAllocation() != null) {
+                assetService.confirmOnboardingAllocation(asset.getAssetAllocation().getId(), actor);
+            }
+            asset.setStatus(AssetAllocationStatus.ALLOCATED);
+        } else {
+            asset.setStatus(request.getStatus());
+        }
+
         if (request.getAssetTag() != null) asset.setAssetTag(request.getAssetTag());
         if (request.getSerialNumber() != null) asset.setSerialNumber(request.getSerialNumber());
         if (request.getNotes() != null) asset.setNotes(request.getNotes());
@@ -1510,14 +1565,28 @@ public class OnboardingOpsService {
     }
 
     private AssetAllocationDto toAssetDto(AssetAllocationReference a) {
+        AssetAllocation alloc = a.getAssetAllocation();
+        Asset invAsset = alloc != null ? alloc.getAsset() : null;
+        OnboardingRecord rec = a.getOnboarding();
         return AssetAllocationDto.builder()
-                .id(a.getId()).onboardingId(a.getOnboarding().getId())
-                .candidateName(a.getOnboarding().getCandidateUser().getFullName())
+                .id(a.getId()).onboardingId(rec.getId())
+                .candidateName(rec.getCandidateUser().getFullName())
+                .employeeIdCode(rec.getEmployeeIdCode())
+                .departmentName(rec.getDepartment() != null ? rec.getDepartment().getName() : null)
                 .assetType(a.getAssetType()).assetTag(a.getAssetTag()).assetName(a.getAssetName())
-                .externalAssetId(a.getExternalAssetId()).serialNumber(a.getSerialNumber())
+                .assetBrand(invAsset != null ? invAsset.getBrand() : null)
+                .assetModel(invAsset != null ? invAsset.getModel() : null)
+                .externalAssetId(a.getExternalAssetId())
+                .assetAllocationId(alloc != null ? alloc.getId() : null)
+                .serialNumber(a.getSerialNumber())
                 .status(a.getStatus())
+                .assetInventoryStatus(invAsset != null ? invAsset.getStatus().name() : null)
                 .allocatedByName(a.getAllocatedBy() != null ? a.getAllocatedBy().getFullName() : null)
-                .allocatedAt(a.getAllocatedAt()).acknowledgedAt(a.getAcknowledgedAt())
+                .allocatedAt(a.getAllocatedAt())
+                .allocationDate(alloc != null ? alloc.getAllocationDate() : null)
+                .expectedReturnDate(alloc != null ? alloc.getExpectedReturnDate() : null)
+                .returnDate(alloc != null ? alloc.getActualReturnDate() : null)
+                .acknowledgedAt(a.getAcknowledgedAt())
                 .notes(a.getNotes()).build();
     }
 

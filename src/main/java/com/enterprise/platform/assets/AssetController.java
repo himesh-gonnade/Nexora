@@ -42,7 +42,7 @@ public class AssetController {
     }
 
     @GetMapping
-    @PreAuthorize("hasAnyAuthority('assets.view','assets.manage')")
+    @PreAuthorize("hasAnyAuthority('assets.view','assets.manage','assets.allocate','onboarding.it.view','onboarding.it.assign','onboarding.it.create')")
     public ResponseEntity<ApiResponse<List<AssetDto>>> listAssets(
             @RequestParam(required = false) String search,
             @RequestParam(required = false) AssetCategory category,
@@ -52,7 +52,7 @@ public class AssetController {
     }
 
     @GetMapping("/{assetId}")
-    @PreAuthorize("hasAnyAuthority('assets.view','assets.manage')")
+    @PreAuthorize("hasAnyAuthority('assets.view','assets.manage','assets.allocate','onboarding.it.view','onboarding.it.assign','onboarding.it.create')")
     public ResponseEntity<ApiResponse<AssetDto>> getAsset(@PathVariable UUID assetId) {
         return ResponseEntity.ok(ApiResponse.ok(assetService.getAsset(assetId)));
     }

@@ -97,14 +97,14 @@ const PRESET_FIELDS: ApplicationFormField[] = [
     label: 'Current CTC',
     type: 'text',
     required: false,
-    placeholder: 'e.g. 12 LPA / $110,000 per annum',
+    placeholder: 'e.g. ₹8,00,000 / year or 8 LPA',
   },
   {
     key: 'expected_ctc',
     label: 'Expected CTC',
     type: 'text',
     required: false,
-    placeholder: 'e.g. 16 LPA / $135,000 per annum',
+    placeholder: 'e.g. ₹12,00,000 / year or 12 LPA',
   },
   {
     key: 'previous_role',

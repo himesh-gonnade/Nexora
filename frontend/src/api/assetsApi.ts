@@ -85,7 +85,7 @@ export const assetsApi = {
 
   returnAsset: async (
     allocationId: string,
-    payload: { returnDate?: string; conditionAtReturn?: AssetCondition; returnNotes?: string }
+    payload: { returnDate?: string; conditionAtReturn?: AssetCondition; requiresMaintenance?: boolean; returnNotes?: string }
   ) =>
     (await apiClient.post<ApiResponse<AssetAllocationItem>>(`/api/v1/assets/allocations/${allocationId}/return`, payload)).data.data,
 

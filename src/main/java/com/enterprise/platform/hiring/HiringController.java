@@ -147,8 +147,17 @@ public class HiringController {
             @RequestParam(required = false) String pipelineStageKey,
             @RequestParam(required = false) LocalDate appliedFrom,
             @RequestParam(required = false) LocalDate appliedTo,
+            @RequestParam(required = false) LocalDate appliedDate,
+            @RequestParam(required = false) Boolean today,
             @RequestParam(required = false) String customFieldsJson
     ) {
+        LocalDate effectiveFrom = appliedFrom != null ? appliedFrom : appliedDate;
+        LocalDate effectiveTo = appliedTo != null ? appliedTo : appliedDate;
+        if (Boolean.TRUE.equals(today) && effectiveFrom == null && effectiveTo == null) {
+            LocalDate companyToday = hiringService.getCompanyTodayDate();
+            effectiveFrom = companyToday;
+            effectiveTo = companyToday;
+        }
         ApplicationFilterCriteria criteria = ApplicationFilterCriteria.builder()
                 .search(search)
                 .designations(designations)
@@ -177,8 +186,8 @@ public class HiringController {
                 .jobTitle(jobTitle)
                 .stages(stages)
                 .pipelineStageKey(pipelineStageKey)
-                .appliedFrom(appliedFrom)
-                .appliedTo(appliedTo)
+                .appliedFrom(effectiveFrom)
+                .appliedTo(effectiveTo)
                 .customFieldsJson(customFieldsJson)
                 .build();
         return ResponseEntity.ok(ApiResponse.ok(hiringService.searchCompanyApplications(criteria, page, size)));

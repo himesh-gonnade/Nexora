@@ -1,5 +1,6 @@
 package com.enterprise.platform.onboarding;
 
+import com.enterprise.platform.assets.service.AssetService;
 import com.enterprise.platform.audit.AuditService;
 import com.enterprise.platform.company.*;
 import com.enterprise.platform.exception.ApiException;
@@ -42,6 +43,7 @@ public class OnboardingService {
     private final EmployeeOnboardingProfileRepository employeeProfileRepository;
     private final ITProvisioningRepository itProvisioningRepository;
     private final AssetAllocationReferenceRepository assetAllocationRepository;
+    private final AssetService assetService;
     private final PayrollOnboardingDetailsRepository payrollRepository;
     private final OrientationSessionRepository orientationSessionRepository;
     private final TrainingAssignmentRepository trainingAssignmentRepository;
@@ -486,6 +488,9 @@ public class OnboardingService {
         }
 
         OnboardingRecord saved = onboardingRecordRepository.save(record);
+        if (request.getStatus() == OnboardingStatus.CANCELLED) {
+            assetService.releaseAllocationsOnOnboardingCancel(saved, actor);
+        }
         logActivity(saved.getCompany(), saved, actor.getId(), actor.getEmail(),
                 "ONBOARDING_UPDATED", "ONBOARDING", saved.getId().toString(),
                 "Updated onboarding record (status=" + saved.getStatus() + ", stage=" + saved.getLifecycleStage() + ")");
@@ -558,6 +563,7 @@ public class OnboardingService {
         }
         OnboardingRecord saved = onboardingRecordRepository.save(record);
         configurableOnboardingService.evaluateStageProgression(saved);
+        assetService.confirmReservedAllocationsForOnboarding(saved, membership, actor);
 
         createNotification(saved.getCompany(), saved, candidateUser,
                 "Employee Profile Activated",
@@ -590,6 +596,7 @@ public class OnboardingService {
                 .ifPresent(itProvisioningRepository::delete);
         payrollRepository.findByOnboardingIdAndCompanyId(onboardingId, companyId)
                 .ifPresent(payrollRepository::delete);
+        assetService.releaseAllocationsOnOnboardingCancel(record, actor);
         assetAllocationRepository.deleteAll(assetAllocationRepository.findAllByOnboardingIdAndCompanyIdOrderByCreatedAtAsc(onboardingId, companyId));
         List<OnboardingDocument> docs = documentRepository.findAllByOnboardingIdAndCompanyIdOrderByCreatedAtAsc(onboardingId, companyId);
         for (OnboardingDocument doc : docs) {

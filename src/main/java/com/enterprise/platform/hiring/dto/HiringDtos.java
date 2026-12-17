@@ -10,6 +10,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -71,6 +72,10 @@ public class HiringDtos {
         @NotNull(message = "Employment type is required")
         private EmploymentType employmentType;
         private String salaryRange;
+        private BigDecimal salaryMin;
+        private BigDecimal salaryMax;
+        private String salaryCurrency;
+        private SalaryFrequency salaryFrequency;
         private UUID departmentId;
         private JobStatus status;
         private List<ApplicationFormField> applicationFormFields;
@@ -105,10 +110,15 @@ public class HiringDtos {
         private String location;
         private EmploymentType employmentType;
         private String salaryRange;
+        private BigDecimal salaryMin;
+        private BigDecimal salaryMax;
+        private String salaryCurrency;
+        private SalaryFrequency salaryFrequency;
         private JobStatus status;
         private Instant publishedAt;
         private Instant createdAt;
         private long applicationCount;
+        private long newApplicationsToday;
         private Map<ApplicationStage, Long> stageCounts;
         private List<ApplicationFormField> applicationFormFields;
         private List<PipelineStageConfig> pipelineStages;
@@ -339,6 +349,9 @@ public class HiringDtos {
         private String positionTitle;
         @NotBlank(message = "Salary offered is required")
         private String salaryOffered;
+        private BigDecimal salaryAmount;
+        private String salaryCurrency;
+        private SalaryFrequency salaryFrequency;
         @NotNull(message = "Start date is required")
         private LocalDate startDate;
         private String terms;
@@ -402,6 +415,9 @@ public class HiringDtos {
         private String candidateEmail;
         private String positionTitle;
         private String salaryOffered;
+        private BigDecimal salaryAmount;
+        private String salaryCurrency;
+        private SalaryFrequency salaryFrequency;
         private LocalDate startDate;
         private String terms;
         private OfferStatus status;

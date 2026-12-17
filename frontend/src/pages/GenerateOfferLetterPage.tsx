@@ -6,7 +6,7 @@ import {
   Briefcase,
   Building2,
   Calendar,
-  DollarSign,
+  IndianRupee,
   Eye,
   MapPin,
   Pencil,
@@ -381,13 +381,13 @@ export const GenerateOfferLetterPage: React.FC = () => {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1 flex items-center gap-1">
-                  <DollarSign className="h-3.5 w-3.5 text-slate-400" /> Salary / Compensation Offered *
+                  <IndianRupee className="h-3.5 w-3.5 text-slate-400" /> Salary / Compensation Offered (INR) *
                 </label>
                 <input
                   required
                   value={salaryOffered}
                   onChange={(e) => setSalaryOffered(e.target.value)}
-                  placeholder="e.g. $145,000/yr or 18 LPA"
+                  placeholder="e.g. ₹12,00,000 / year or ₹85,000 / month"
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>

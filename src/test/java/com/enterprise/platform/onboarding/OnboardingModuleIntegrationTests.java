@@ -1,5 +1,8 @@
 package com.enterprise.platform.onboarding;
 
+import com.enterprise.platform.assets.model.Asset;
+import com.enterprise.platform.assets.model.AssetEnums;
+import com.enterprise.platform.assets.repo.AssetRepository;
 import com.enterprise.platform.company.*;
 import com.enterprise.platform.hiring.*;
 import com.enterprise.platform.modulemanagement.CompanyModule;
@@ -58,6 +61,7 @@ class OnboardingModuleIntegrationTests {
     @Autowired private OfferLetterRepository offerLetterRepository;
     @Autowired private OnboardingService onboardingService;
     @Autowired private OnboardingRecordRepository onboardingRecordRepository;
+    @Autowired private AssetRepository assetRepository;
     @Autowired private OnboardingTemplateRepository onboardingTemplateRepository;
     @Autowired private OnboardingTaskRepository onboardingTaskRepository;
     @Autowired private OnboardingDocumentRepository documentRepository;
@@ -311,14 +315,29 @@ class OnboardingModuleIntegrationTests {
                         .content("{\"corporateEmail\":\"newhire@alpha.com\",\"emailStatus\":\"PROVISIONED\",\"ssoAccountId\":\"newhire.sso\",\"ssoStatus\":\"PROVISIONED\"}"))
                 .andExpect(status().isOk());
 
-        // 3. HR allocates laptop & candidate acknowledges receipt -> Hardware task becomes COMPLETED
+        // 3. HR allocates laptop from Asset Management & candidate acknowledges receipt -> Hardware task becomes COMPLETED
+        Asset inventoryAsset = assetRepository.save(Asset.builder()
+                .company(companyA)
+                .assetCode("AST-9001")
+                .name("MacBook Pro 14")
+                .category(AssetEnums.AssetCategory.LAPTOP)
+                .brand("Apple")
+                .model("M3 Pro")
+                .serialNumber("SN-MBP-9001")
+                .condition(AssetEnums.AssetCondition.NEW)
+                .status(AssetEnums.AssetStatus.AVAILABLE)
+                .build());
+
         String assetRes = mockMvc.perform(post("/api/v1/company/onboarding/" + rec.getId() + "/assets")
                         .header("Authorization", "Bearer " + tokenHrA)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"assetType\":\"LAPTOP\",\"assetName\":\"MacBook Pro 14\",\"assetTag\":\"MBP-001\"}"))
+                        .content("{\"assetId\":\"" + inventoryAsset.getId() + "\"}"))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
         String assetId = new com.fasterxml.jackson.databind.ObjectMapper().readTree(assetRes).path("data").path("id").asText();
+
+        assertThat(assetRepository.findById(inventoryAsset.getId()).orElseThrow().getStatus())
+                .isEqualTo(AssetEnums.AssetStatus.ALLOCATED);
 
         mockMvc.perform(post("/api/v1/candidate/onboarding/assets/" + assetId + "/acknowledge")
                         .header("Authorization", "Bearer " + tokenCandidate))
@@ -703,5 +722,79 @@ class OnboardingModuleIntegrationTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(1))
                 .andExpect(jsonPath("$.data[0].onboardingId").value(rec.getId().toString()));
+    }
+
+    @Test
+    void assetReservationCancellationAndReturnSyncWorksEndToEnd() throws Exception {
+        OnboardingRecord rec = onboardingService.triggerOnboardingForAcceptedOffer(
+                companyA, candidateUser, acceptedOfferA.getApplication().getId(),
+                acceptedOfferA.getId(), "Platform Engineer", LocalDate.now().plusDays(10));
+
+        Asset laptop = assetRepository.save(Asset.builder()
+                .company(companyA)
+                .assetCode("AST-9101")
+                .name("ThinkPad X1 Carbon")
+                .category(AssetEnums.AssetCategory.LAPTOP)
+                .brand("Lenovo")
+                .model("Gen 11")
+                .serialNumber("SN-X1-9101")
+                .condition(AssetEnums.AssetCondition.NEW)
+                .status(AssetEnums.AssetStatus.AVAILABLE)
+                .build());
+
+        // 1. Reserve asset for pending onboarding -> inventory status becomes RESERVED
+        String reserveRes = mockMvc.perform(post("/api/v1/company/onboarding/" + rec.getId() + "/assets")
+                        .header("Authorization", "Bearer " + tokenHrA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"assetId\":\"" + laptop.getId() + "\",\"reserve\":true}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.status").value("RESERVED"))
+                .andReturn().getResponse().getContentAsString();
+        String refId = new com.fasterxml.jackson.databind.ObjectMapper().readTree(reserveRes).path("data").path("id").asText();
+
+        assertThat(assetRepository.findById(laptop.getId()).orElseThrow().getStatus())
+                .isEqualTo(AssetEnums.AssetStatus.RESERVED);
+
+        // 2. Duplicate allocation of the same RESERVED asset must be rejected
+        mockMvc.perform(post("/api/v1/company/onboarding/" + rec.getId() + "/assets")
+                        .header("Authorization", "Bearer " + tokenHrA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"assetId\":\"" + laptop.getId() + "\"}"))
+                .andExpect(status().isBadRequest());
+
+        // 3. Cancelling onboarding releases the reserved asset back to AVAILABLE
+        mockMvc.perform(put("/api/v1/company/onboarding/" + rec.getId())
+                        .header("Authorization", "Bearer " + tokenHrA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"CANCELLED\",\"reason\":\"Candidate withdrew\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("CANCELLED"));
+
+        assertThat(assetRepository.findById(laptop.getId()).orElseThrow().getStatus())
+                .isEqualTo(AssetEnums.AssetStatus.AVAILABLE);
+
+        // 4. Re-allocate the now-available asset, then return with requiresMaintenance=true -> UNDER_MAINTENANCE
+        String allocRes = mockMvc.perform(post("/api/v1/company/onboarding/" + rec.getId() + "/assets")
+                        .header("Authorization", "Bearer " + tokenHrA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"assetId\":\"" + laptop.getId() + "\",\"reserve\":false}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.status").value("ALLOCATED"))
+                .andReturn().getResponse().getContentAsString();
+        String allocRefId = new com.fasterxml.jackson.databind.ObjectMapper().readTree(allocRes).path("data").path("id").asText();
+
+        assertThat(assetRepository.findById(laptop.getId()).orElseThrow().getStatus())
+                .isEqualTo(AssetEnums.AssetStatus.ALLOCATED);
+
+        mockMvc.perform(put("/api/v1/company/onboarding/assets/" + allocRefId)
+                        .header("Authorization", "Bearer " + tokenHrA)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"RETURNED\",\"conditionAtReturn\":\"FAIR\",\"requiresMaintenance\":true,\"notes\":\"Screen flicker\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("RETURNED"));
+
+        assertThat(assetRepository.findById(laptop.getId()).orElseThrow().getStatus())
+                .isEqualTo(AssetEnums.AssetStatus.UNDER_MAINTENANCE);
+        assertThat(refId).isNotBlank();
     }
 }

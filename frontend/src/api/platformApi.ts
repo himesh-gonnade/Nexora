@@ -187,6 +187,10 @@ export const platformApi = {
     location?: string;
     employmentType: EmploymentType;
     salaryRange?: string;
+    salaryMin?: number;
+    salaryMax?: number;
+    salaryCurrency?: string;
+    salaryFrequency?: 'HOURLY' | 'DAILY' | 'MONTHLY' | 'YEARLY';
     departmentId?: string;
     status?: JobStatus;
     applicationFormFields?: ApplicationFormField[];
@@ -207,6 +211,10 @@ export const platformApi = {
       location?: string;
       employmentType: EmploymentType;
       salaryRange?: string;
+      salaryMin?: number;
+      salaryMax?: number;
+      salaryCurrency?: string;
+      salaryFrequency?: 'HOURLY' | 'DAILY' | 'MONTHLY' | 'YEARLY';
       departmentId?: string;
       applicationFormFields?: ApplicationFormField[];
       pipelineStages?: PipelineStageConfig[];
@@ -323,6 +331,9 @@ export const platformApi = {
     applicationId: string;
     positionTitle: string;
     salaryOffered: string;
+    salaryAmount?: number;
+    salaryCurrency?: string;
+    salaryFrequency?: 'HOURLY' | 'DAILY' | 'MONTHLY' | 'YEARLY';
     startDate: string;
     terms?: string;
   }) => (await apiClient.post<ApiResponse<OfferLetter>>('/api/v1/hiring/offers', payload)).data.data,
@@ -505,11 +516,25 @@ export const platformApi = {
     (await apiClient.get<ApiResponse<AssetAllocation[]>>('/api/v1/company/onboarding/assets', { params: { onboardingId } })).data.data,
   createAssetAllocation: async (
     onboardingId: string,
-    payload: { assetType: string; assetName: string; assetTag?: string; serialNumber?: string; notes?: string }
+    payload: {
+      assetId: string;
+      reserve?: boolean;
+      allocationDate?: string;
+      expectedReturnDate?: string;
+      notes?: string;
+    }
   ) => (await apiClient.post<ApiResponse<AssetAllocation>>(`/api/v1/company/onboarding/${onboardingId}/assets`, payload)).data.data,
   updateAssetStatus: async (
     assetId: string,
-    payload: { status: AssetAllocationStatus; assetTag?: string; serialNumber?: string; notes?: string }
+    payload: {
+      status: AssetAllocationStatus;
+      assetTag?: string;
+      serialNumber?: string;
+      conditionAtReturn?: 'NEW' | 'GOOD' | 'FAIR' | 'DAMAGED';
+      requiresMaintenance?: boolean;
+      returnDate?: string;
+      notes?: string;
+    }
   ) => (await apiClient.put<ApiResponse<AssetAllocation>>(`/api/v1/company/onboarding/assets/${assetId}`, payload)).data.data,
 
   // Payroll & Bank Setup

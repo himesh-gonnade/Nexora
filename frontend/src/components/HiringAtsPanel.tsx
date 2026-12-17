@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Briefcase,
   Mail,
@@ -63,14 +63,43 @@ export const HiringAtsPanel: React.FC<HiringAtsPanelProps> = ({
   onNotify,
 }) => {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const roleScrollRef = useRef<HTMLDivElement | null>(null);
-  const [selectedJobId, setSelectedJobId] = useState<string>('ALL');
+  const [selectedJobId, setSelectedJobId] = useState<string>(() => searchParams.get('jobId') || 'ALL');
   const [stageFilter, setStageFilter] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [filterOpen, setFilterOpen] = useState(false);
-  const [draftFilters, setDraftFilters] = useState<ApplicationFilterParams>({});
-  const [appliedFilters, setAppliedFilters] = useState<ApplicationFilterParams>({});
+  const [draftFilters, setDraftFilters] = useState<ApplicationFilterParams>(() => {
+    const ad = searchParams.get('appliedDate');
+    if (ad === 'today') return { today: true };
+    if (ad) return { appliedDate: ad };
+    return {};
+  });
+  const [appliedFilters, setAppliedFilters] = useState<ApplicationFilterParams>(() => {
+    const ad = searchParams.get('appliedDate');
+    if (ad === 'today') return { today: true };
+    if (ad) return { appliedDate: ad };
+    return {};
+  });
+
+  useEffect(() => {
+    const paramJobId = searchParams.get('jobId');
+    const paramAppliedDate = searchParams.get('appliedDate');
+    if (paramJobId) {
+      setSelectedJobId(paramJobId);
+      setPage(0);
+    }
+    if (paramAppliedDate === 'today') {
+      setAppliedFilters((prev) => ({ ...prev, today: true, appliedDate: undefined, appliedFrom: undefined, appliedTo: undefined }));
+      setDraftFilters((prev) => ({ ...prev, today: true, appliedDate: undefined, appliedFrom: undefined, appliedTo: undefined }));
+      setPage(0);
+    } else if (paramAppliedDate) {
+      setAppliedFilters((prev) => ({ ...prev, appliedDate: paramAppliedDate, today: undefined }));
+      setDraftFilters((prev) => ({ ...prev, appliedDate: paramAppliedDate, today: undefined }));
+      setPage(0);
+    }
+  }, [searchParams]);
   const [page, setPage] = useState(0);
   const pageSize = 15;
   const [pagedApps, setPagedApps] = useState<JobApplication[]>(applications);
@@ -366,6 +395,43 @@ export const HiringAtsPanel: React.FC<HiringAtsPanelProps> = ({
         onRemove: () => updateApplied({ pipelineStageKey: undefined }),
       });
     }
+    if (selectedJobId !== 'ALL' && selectedJob) {
+      chips.push({
+        key: 'selectedJob',
+        label: `Job: ${formatJobCode(selectedJob.id)} · ${selectedJob.title}`,
+        onRemove: () => {
+          setSelectedJobId('ALL');
+          setPage(0);
+          const nextParams = new URLSearchParams(searchParams);
+          nextParams.delete('jobId');
+          setSearchParams(nextParams, { replace: true });
+        },
+      });
+    }
+    if (appliedFilters.today) {
+      chips.push({
+        key: 'today',
+        label: 'Submitted: Today',
+        onRemove: () => {
+          updateApplied({ today: undefined });
+          const nextParams = new URLSearchParams(searchParams);
+          nextParams.delete('appliedDate');
+          setSearchParams(nextParams, { replace: true });
+        },
+      });
+    }
+    if (appliedFilters.appliedDate) {
+      chips.push({
+        key: 'appliedDate',
+        label: `Submitted: ${appliedFilters.appliedDate}`,
+        onRemove: () => {
+          updateApplied({ appliedDate: undefined });
+          const nextParams = new URLSearchParams(searchParams);
+          nextParams.delete('appliedDate');
+          setSearchParams(nextParams, { replace: true });
+        },
+      });
+    }
     if (appliedFilters.appliedFrom || appliedFilters.appliedTo) {
       chips.push({
         key: 'dateRange',
@@ -388,7 +454,7 @@ export const HiringAtsPanel: React.FC<HiringAtsPanelProps> = ({
       });
     }
     return chips;
-  }, [appliedFilters]);
+  }, [appliedFilters, selectedJobId, selectedJob, searchParams, setSearchParams]);
 
   const handleClearAllFilters = () => {
     setDraftFilters({});
@@ -398,6 +464,10 @@ export const HiringAtsPanel: React.FC<HiringAtsPanelProps> = ({
     setSelectedJobId('ALL');
     setStageFilter('ALL');
     setPage(0);
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('jobId');
+    nextParams.delete('appliedDate');
+    setSearchParams(nextParams, { replace: true });
   };
 
   const filteredApplications = pagedApps;

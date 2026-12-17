@@ -271,12 +271,27 @@ export interface WfCompensation {
   active: boolean;
 }
 
+export interface WfWorkingDaysPreview {
+  startDate: string;
+  endDate: string;
+  totalCalendarDays: number;
+  weeklyOffDays: number;
+  companyHolidays: number;
+  scheduledWorkingDays: number;
+  weeklyOffPolicy: string;
+  holidays: WfHoliday[];
+}
+
 export interface WfPayrollPeriod {
   id: string;
   name: string;
   startDate: string;
   endDate: string;
+  totalCalendarDays: number;
+  weeklyOffDays: number;
+  companyHolidays: number;
   scheduledWorkingDays: number;
+  weeklyOffPolicy?: string;
   status: string;
   employeeCount: number;
   totalNetSalary: number;

@@ -437,6 +437,14 @@ public class WorkforceController {
         return ResponseEntity.ok(ApiResponse.ok(payrollService.getEmployeeCompensationProfile(membershipId)));
     }
 
+    @GetMapping("/payroll/working-days-preview")
+    @PreAuthorize("hasAnyAuthority('workforce.payroll.view','workforce.payroll.manage')")
+    public ResponseEntity<ApiResponse<WorkingDaysPreviewDto>> previewWorkingDays(
+            @RequestParam LocalDate startDate,
+            @RequestParam LocalDate endDate) {
+        return ResponseEntity.ok(ApiResponse.ok(payrollService.previewWorkingDays(startDate, endDate)));
+    }
+
     @GetMapping("/payroll/periods")
     @PreAuthorize("hasAnyAuthority('workforce.payroll.view','workforce.payroll.manage')")
     public ResponseEntity<ApiResponse<List<PayrollPeriodDto>>> listPeriods() {

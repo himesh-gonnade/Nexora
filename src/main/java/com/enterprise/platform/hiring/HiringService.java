@@ -19,6 +19,8 @@ import com.enterprise.platform.security.UserPrincipal;
 import com.enterprise.platform.tenant.TenantContext;
 import com.enterprise.platform.user.User;
 import com.enterprise.platform.user.UserRepository;
+import com.enterprise.platform.workforce.model.WfAttendancePolicy;
+import com.enterprise.platform.workforce.repo.WfAttendancePolicyRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -31,8 +33,11 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.math.BigDecimal;
+import java.text.NumberFormat;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -53,6 +58,7 @@ public class HiringService {
     private final ResumeParserService resumeParserService;
     private final CandidateRepository candidateRepository;
     private final CandidateResumeRepository candidateResumeRepository;
+    private final WfAttendancePolicyRepository attendancePolicyRepository;
     private final AuditService auditService;
     private final EntityManager entityManager;
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -97,16 +103,57 @@ public class HiringService {
         }
     }
 
+    public LocalDate getCompanyTodayDate() {
+        UUID companyId = TenantContext.requireCompanyId();
+        return LocalDate.now(resolveCompanyZoneId(companyId));
+    }
+
+    private ZoneId resolveCompanyZoneId(UUID companyId) {
+        return attendancePolicyRepository.findByCompanyId(companyId)
+                .map(WfAttendancePolicy::getTimezone)
+                .filter(tz -> tz != null && !tz.isBlank())
+                .map(tz -> {
+                    try {
+                        return ZoneId.of(tz.trim());
+                    } catch (Exception ignored) {
+                        return ZoneOffset.UTC;
+                    }
+                })
+                .orElse(ZoneOffset.UTC);
+    }
+
     @Transactional
     public List<JobResponse> listCompanyJobs() {
         UUID companyId = TenantContext.requireCompanyId();
         List<JobOpening> jobs = jobOpeningRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
         jobs.forEach(this::closeIfExpired);
-        List<JobApplication> apps = applicationRepository.findAllByCompanyIdOrderByAppliedAtDesc(companyId);
-        Map<UUID, List<JobApplication>> appsByJob = apps.stream()
-                .collect(Collectors.groupingBy(a -> a.getJob().getId()));
+
+        ZoneId zone = resolveCompanyZoneId(companyId);
+        LocalDate today = LocalDate.now(zone);
+        Instant startOfDay = today.atStartOfDay(zone).toInstant();
+        Instant endOfDay = today.plusDays(1).atStartOfDay(zone).toInstant();
+
+        Map<UUID, Map<ApplicationStage, Long>> stageCountsByJob = new HashMap<>();
+        Map<UUID, Long> totalCountsByJob = new HashMap<>();
+        for (JobApplicationRepository.JobStageCountView row : applicationRepository.findStageCountsByCompanyId(companyId)) {
+            stageCountsByJob
+                    .computeIfAbsent(row.getJobId(), k -> new EnumMap<>(ApplicationStage.class))
+                    .put(row.getStage(), row.getCnt());
+            totalCountsByJob.merge(row.getJobId(), row.getCnt(), Long::sum);
+        }
+
+        Map<UUID, Long> todayCountsByJob = new HashMap<>();
+        for (JobApplicationRepository.JobTodayCountView row : applicationRepository.findTodayCountsByCompanyId(companyId, startOfDay, endOfDay)) {
+            todayCountsByJob.put(row.getJobId(), row.getCnt());
+        }
+
         return jobs.stream()
-                .map(j -> toJobResponse(j, appsByJob.getOrDefault(j.getId(), List.of())))
+                .map(j -> toJobResponse(
+                        j,
+                        totalCountsByJob.getOrDefault(j.getId(), 0L),
+                        todayCountsByJob.getOrDefault(j.getId(), 0L),
+                        stageCountsByJob.getOrDefault(j.getId(), Map.of())
+                ))
                 .toList();
     }
 
@@ -116,10 +163,22 @@ public class HiringService {
         JobOpening job = jobOpeningRepository.findByIdAndCompanyId(jobId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Job opening not found"));
         closeIfExpired(job);
-        List<JobApplication> apps = applicationRepository.findAllByCompanyIdOrderByAppliedAtDesc(companyId).stream()
-                .filter(a -> a.getJob().getId().equals(jobId))
-                .toList();
-        return toJobResponse(job, apps);
+
+        ZoneId zone = resolveCompanyZoneId(companyId);
+        LocalDate today = LocalDate.now(zone);
+        Instant startOfDay = today.atStartOfDay(zone).toInstant();
+        Instant endOfDay = today.plusDays(1).atStartOfDay(zone).toInstant();
+
+        Map<ApplicationStage, Long> stageCounts = new EnumMap<>(ApplicationStage.class);
+        long totalCount = 0L;
+        for (JobApplicationRepository.StageCountView row : applicationRepository.findStageCountsByCompanyIdAndJobId(companyId, jobId)) {
+            stageCounts.put(row.getStage(), row.getCnt());
+            totalCount += row.getCnt();
+        }
+        long todayCount = applicationRepository.countByCompanyIdAndJobIdAndAppliedAtGreaterThanEqualAndAppliedAtLessThan(
+                companyId, jobId, startOfDay, endOfDay);
+
+        return toJobResponse(job, totalCount, todayCount, stageCounts);
     }
 
     @Transactional
@@ -144,14 +203,28 @@ public class HiringService {
         if (request.getPipelineStages() != null && !request.getPipelineStages().isEmpty()) {
             validatePipelineStages(request.getPipelineStages());
         }
+        if (request.getSalaryMin() != null && request.getSalaryMax() != null
+                && request.getSalaryMin().compareTo(request.getSalaryMax()) > 0) {
+            throw ApiException.badRequest("Minimum salary cannot exceed maximum salary");
+        }
+        String currency = normalizeCurrency(request.getSalaryCurrency());
+        SalaryFrequency frequency = request.getSalaryFrequency() != null ? request.getSalaryFrequency() : SalaryFrequency.YEARLY;
+        String computedSalaryRange = formatSalaryRange(
+                request.getSalaryMin(), request.getSalaryMax(), currency, frequency, request.getSalaryRange());
+
+        String cleanDescription = HtmlSanitizer.sanitize(request.getDescription());
+        if (cleanDescription == null || cleanDescription.isBlank()) {
+            throw ApiException.badRequest("Job description is required");
+        }
+
         JobOpening job = jobOpeningRepository.save(JobOpening.builder()
                 .company(company)
                 .department(dept)
                 .createdBy(creator)
                 .title(request.getTitle().trim())
-                .description(request.getDescription().trim())
-                .requirements(request.getRequirements())
-                .responsibilities(request.getResponsibilities())
+                .description(cleanDescription)
+                .requirements(HtmlSanitizer.sanitize(request.getRequirements()))
+                .responsibilities(HtmlSanitizer.sanitize(request.getResponsibilities()))
                 .requiredSkills(request.getRequiredSkills())
                 .educationalQualifications(request.getEducationalQualifications())
                 .experienceRequirements(request.getExperienceRequirements())
@@ -159,7 +232,11 @@ public class HiringService {
                 .vacancies(request.getVacancies() != null && request.getVacancies() > 0 ? request.getVacancies() : 1)
                 .location(request.getLocation())
                 .employmentType(request.getEmploymentType())
-                .salaryRange(request.getSalaryRange())
+                .salaryRange(computedSalaryRange)
+                .salaryMin(request.getSalaryMin())
+                .salaryMax(request.getSalaryMax())
+                .salaryCurrency(currency)
+                .salaryFrequency(frequency)
                 .status(initialStatus)
                 .publishedAt(initialStatus == JobStatus.PUBLISHED ? Instant.now() : null)
                 .applicationFormSchema(serializeFormFields(request.getApplicationFormFields()))
@@ -187,11 +264,27 @@ public class HiringService {
         if (job.getStatus() == JobStatus.PUBLISHED && isDeadlineExpired(request.getApplicationDeadline())) {
             throw ApiException.badRequest("Application deadline cannot be in the past for an active published job. Please choose a future deadline or close the job.");
         }
+        if (request.getSalaryMin() != null && request.getSalaryMax() != null
+                && request.getSalaryMin().compareTo(request.getSalaryMax()) > 0) {
+            throw ApiException.badRequest("Minimum salary cannot exceed maximum salary");
+        }
+        String currency = normalizeCurrency(request.getSalaryCurrency());
+        SalaryFrequency frequency = request.getSalaryFrequency() != null
+                ? request.getSalaryFrequency()
+                : (job.getSalaryFrequency() != null ? job.getSalaryFrequency() : SalaryFrequency.YEARLY);
+        String computedSalaryRange = formatSalaryRange(
+                request.getSalaryMin(), request.getSalaryMax(), currency, frequency, request.getSalaryRange());
+
+        String cleanDescription = HtmlSanitizer.sanitize(request.getDescription());
+        if (cleanDescription == null || cleanDescription.isBlank()) {
+            throw ApiException.badRequest("Job description is required");
+        }
+
         job.setDepartment(dept);
         job.setTitle(request.getTitle().trim());
-        job.setDescription(request.getDescription().trim());
-        job.setRequirements(request.getRequirements());
-        job.setResponsibilities(request.getResponsibilities());
+        job.setDescription(cleanDescription);
+        job.setRequirements(HtmlSanitizer.sanitize(request.getRequirements()));
+        job.setResponsibilities(HtmlSanitizer.sanitize(request.getResponsibilities()));
         job.setRequiredSkills(request.getRequiredSkills());
         job.setEducationalQualifications(request.getEducationalQualifications());
         job.setExperienceRequirements(request.getExperienceRequirements());
@@ -201,7 +294,11 @@ public class HiringService {
         }
         job.setLocation(request.getLocation());
         job.setEmploymentType(request.getEmploymentType());
-        job.setSalaryRange(request.getSalaryRange());
+        job.setSalaryRange(computedSalaryRange);
+        job.setSalaryMin(request.getSalaryMin());
+        job.setSalaryMax(request.getSalaryMax());
+        job.setSalaryCurrency(currency);
+        job.setSalaryFrequency(frequency);
         job.setApplicationFormSchema(serializeFormFields(request.getApplicationFormFields()));
         if (request.getPipelineStages() != null) {
             validatePipelineStages(request.getPipelineStages());
@@ -424,11 +521,12 @@ public class HiringService {
         if (c.getPipelineStageKey() != null && !c.getPipelineStageKey().isBlank()) {
             predicates.add(cb.equal(app.get("currentStageKey"), c.getPipelineStageKey().trim()));
         }
+        ZoneId companyZone = resolveCompanyZoneId(companyId);
         if (c.getAppliedFrom() != null) {
-            predicates.add(cb.greaterThanOrEqualTo(app.get("appliedAt"), c.getAppliedFrom().atStartOfDay(ZoneOffset.UTC).toInstant()));
+            predicates.add(cb.greaterThanOrEqualTo(app.get("appliedAt"), c.getAppliedFrom().atStartOfDay(companyZone).toInstant()));
         }
         if (c.getAppliedTo() != null) {
-            predicates.add(cb.lessThan(app.get("appliedAt"), c.getAppliedTo().plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant()));
+            predicates.add(cb.lessThan(app.get("appliedAt"), c.getAppliedTo().plusDays(1).atStartOfDay(companyZone).toInstant()));
         }
         if (c.getNoticePeriods() != null && !c.getNoticePeriods().isEmpty()) {
             List<Predicate> npOr = new ArrayList<>();
@@ -1072,14 +1170,23 @@ public class HiringService {
         User issuer = userRepository.findById(actor.getId())
                 .orElseThrow(() -> ApiException.notFound("User not found"));
 
+        String offerCurrency = normalizeCurrency(request.getSalaryCurrency());
+        SalaryFrequency offerFrequency = request.getSalaryFrequency() != null ? request.getSalaryFrequency() : SalaryFrequency.YEARLY;
+        String formattedOfferSalary = request.getSalaryAmount() != null
+                ? formatSalaryRange(request.getSalaryAmount(), null, offerCurrency, offerFrequency, request.getSalaryOffered())
+                : request.getSalaryOffered().trim();
+
         OfferLetter offer = offerLetterRepository.save(OfferLetter.builder()
                 .company(app.getCompany())
                 .application(app)
                 .issuedBy(issuer)
                 .positionTitle(request.getPositionTitle().trim())
-                .salaryOffered(request.getSalaryOffered().trim())
+                .salaryOffered(formattedOfferSalary)
+                .salaryAmount(request.getSalaryAmount())
+                .salaryCurrency(offerCurrency)
+                .salaryFrequency(offerFrequency)
                 .startDate(request.getStartDate())
-                .terms(request.getTerms())
+                .terms(HtmlSanitizer.sanitize(request.getTerms()))
                 .status(OfferStatus.PENDING)
                 .sentAt(Instant.now())
                 .build());
@@ -1574,7 +1681,7 @@ public class HiringService {
         }
         sb.append("------------------------------------------------------------\n\n");
         if (offer.getTerms() != null && !offer.getTerms().isBlank()) {
-            sb.append(offer.getTerms()).append("\n");
+            sb.append(HtmlSanitizer.toPlainText(offer.getTerms())).append("\n");
         }
 
         String safeTitle = offer.getPositionTitle().replaceAll("[^a-zA-Z0-9_-]+", "_");
@@ -1693,13 +1800,62 @@ public class HiringService {
     // Mappers
     // =========================================================================
 
-    private JobResponse toJobResponse(JobOpening j) {
-        return toJobResponse(j, List.of());
+    private String normalizeCurrency(String currency) {
+        if (currency == null || currency.isBlank()) {
+            return "INR";
+        }
+        return currency.trim().toUpperCase(Locale.ROOT);
     }
 
-    private JobResponse toJobResponse(JobOpening j, List<JobApplication> applications) {
-        Map<ApplicationStage, Long> stageCounts = applications.stream()
-                .collect(Collectors.groupingBy(JobApplication::getStage, Collectors.counting()));
+    private String formatSalaryRange(
+            BigDecimal min,
+            BigDecimal max,
+            String currency,
+            SalaryFrequency frequency,
+            String fallbackRange) {
+        if (min == null && max == null) {
+            return fallbackRange != null && !fallbackRange.isBlank() ? fallbackRange.trim() : null;
+        }
+        String code = normalizeCurrency(currency);
+        String symbol = switch (code) {
+            case "USD" -> "$";
+            case "EUR" -> "€";
+            case "GBP" -> "£";
+            default -> "₹";
+        };
+        Locale locale = "INR".equals(code) ? Locale.forLanguageTag("en-IN") : Locale.US;
+        NumberFormat nf = NumberFormat.getNumberInstance(locale);
+        nf.setMaximumFractionDigits(0);
+
+        String rangePart;
+        if (min != null && max != null && min.compareTo(max) != 0) {
+            rangePart = symbol + nf.format(min) + " – " + symbol + nf.format(max);
+        } else {
+            BigDecimal single = min != null ? min : max;
+            rangePart = symbol + nf.format(single);
+        }
+
+        String freqSuffix = switch (frequency != null ? frequency : SalaryFrequency.YEARLY) {
+            case HOURLY -> " / hour";
+            case DAILY -> " / day";
+            case MONTHLY -> " / month";
+            case YEARLY -> " / year";
+        };
+        return rangePart + freqSuffix;
+    }
+
+    private JobResponse toJobResponse(JobOpening j) {
+        return toJobResponse(j, 0L, 0L, Map.of());
+    }
+
+    private JobResponse toJobResponse(
+            JobOpening j,
+            long applicationCount,
+            long newApplicationsToday,
+            Map<ApplicationStage, Long> stageCounts) {
+        String effectiveSalaryRange = (j.getSalaryMin() != null || j.getSalaryMax() != null)
+                ? formatSalaryRange(j.getSalaryMin(), j.getSalaryMax(), j.getSalaryCurrency(), j.getSalaryFrequency(), j.getSalaryRange())
+                : j.getSalaryRange();
         return JobResponse.builder()
                 .id(j.getId())
                 .companyId(j.getCompany().getId())
@@ -1717,11 +1873,16 @@ public class HiringService {
                 .vacancies(j.getVacancies())
                 .location(j.getLocation())
                 .employmentType(j.getEmploymentType())
-                .salaryRange(j.getSalaryRange())
+                .salaryRange(effectiveSalaryRange)
+                .salaryMin(j.getSalaryMin())
+                .salaryMax(j.getSalaryMax())
+                .salaryCurrency(normalizeCurrency(j.getSalaryCurrency()))
+                .salaryFrequency(j.getSalaryFrequency() != null ? j.getSalaryFrequency() : SalaryFrequency.YEARLY)
                 .status(j.getStatus())
                 .publishedAt(j.getPublishedAt())
                 .createdAt(j.getCreatedAt())
-                .applicationCount(applications.size())
+                .applicationCount(applicationCount)
+                .newApplicationsToday(newApplicationsToday)
                 .stageCounts(stageCounts)
                 .applicationFormFields(deserializeFormFields(j.getApplicationFormSchema()))
                 .pipelineStages(deserializePipelineStages(j.getPipelineStages()))
@@ -1969,6 +2130,9 @@ public class HiringService {
                 .candidateEmail(o.getApplication().getCandidate().getEmail())
                 .positionTitle(o.getPositionTitle())
                 .salaryOffered(o.getSalaryOffered())
+                .salaryAmount(o.getSalaryAmount())
+                .salaryCurrency(normalizeCurrency(o.getSalaryCurrency()))
+                .salaryFrequency(o.getSalaryFrequency() != null ? o.getSalaryFrequency() : SalaryFrequency.YEARLY)
                 .startDate(o.getStartDate())
                 .terms(o.getTerms())
                 .status(o.getStatus())

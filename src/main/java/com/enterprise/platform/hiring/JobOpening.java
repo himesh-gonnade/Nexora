@@ -7,6 +7,7 @@ import com.enterprise.platform.user.User;
 import jakarta.persistence.*;
 import lombok.*;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 
@@ -67,6 +68,21 @@ public class JobOpening extends BaseEntity {
 
     @Column(name = "salary_range", length = 100)
     private String salaryRange;
+
+    @Column(name = "salary_min", precision = 14, scale = 2)
+    private BigDecimal salaryMin;
+
+    @Column(name = "salary_max", precision = 14, scale = 2)
+    private BigDecimal salaryMax;
+
+    @Column(name = "salary_currency", nullable = false, length = 10)
+    @Builder.Default
+    private String salaryCurrency = "INR";
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "salary_frequency", nullable = false, length = 20)
+    @Builder.Default
+    private SalaryFrequency salaryFrequency = SalaryFrequency.YEARLY;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 50)

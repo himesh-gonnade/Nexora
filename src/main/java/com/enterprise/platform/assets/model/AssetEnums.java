@@ -4,7 +4,7 @@ public final class AssetEnums {
     private AssetEnums() {}
 
     public enum AssetCategory {
-        LAPTOP, DESKTOP, MOBILE, MONITOR, KEYBOARD, MOUSE, PRINTER, OFFICE_EQUIPMENT, OTHER_IT
+        LAPTOP, DESKTOP, MOBILE, MONITOR, KEYBOARD, MOUSE, ACCESSORY, PRINTER, OFFICE_EQUIPMENT, OTHER_IT
     }
 
     public enum AssetCondition {
@@ -12,11 +12,11 @@ public final class AssetEnums {
     }
 
     public enum AssetStatus {
-        AVAILABLE, ALLOCATED, UNDER_MAINTENANCE, DAMAGED, RETIRED
+        AVAILABLE, RESERVED, ALLOCATED, UNDER_MAINTENANCE, DAMAGED, RETIRED
     }
 
     public enum AllocationStatus {
-        ACTIVE, RETURNED, TRANSFERRED
+        RESERVED, ACTIVE, RETURNED, TRANSFERRED, CANCELLED
     }
 
     public enum MaintenanceType {

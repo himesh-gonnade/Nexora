@@ -25,6 +25,7 @@ import type {
   WfProjectDocument,
   WfProjectTask,
   WfSalaryStructure,
+  WfWorkingDaysPreview,
   WfWorkReport,
   WorkEntryStatus,
   WorkPriority,
@@ -223,6 +224,12 @@ export const workforceApi = {
   }) => (await apiClient.post<ApiResponse<WfCompensation>>('/api/v1/workforce/payroll/compensations', payload)).data.data,
   getEmployeeCompensationProfile: async (membershipId: string) =>
     (await apiClient.get<ApiResponse<WfEmployeeCompensationProfile>>(`/api/v1/workforce/payroll/compensations/${membershipId}/profile`)).data.data,
+  previewWorkingDays: async (startDate: string, endDate: string) =>
+    (
+      await apiClient.get<ApiResponse<WfWorkingDaysPreview>>('/api/v1/workforce/payroll/working-days-preview', {
+        params: { startDate, endDate },
+      })
+    ).data.data,
   listPeriods: async () =>
     (await apiClient.get<ApiResponse<WfPayrollPeriod[]>>('/api/v1/workforce/payroll/periods')).data.data,
   createPeriod: async (payload: { name: string; startDate: string; endDate: string; scheduledWorkingDays?: number }) =>

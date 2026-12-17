@@ -11,6 +11,9 @@ import com.enterprise.platform.company.CompanyMembershipRepository;
 import com.enterprise.platform.company.CompanyRepository;
 import com.enterprise.platform.exception.ApiException;
 import com.enterprise.platform.hiring.HiringService;
+import com.enterprise.platform.onboarding.AssetAllocationReferenceRepository;
+import com.enterprise.platform.onboarding.AssetAllocationStatus;
+import com.enterprise.platform.onboarding.OnboardingRecord;
 import com.enterprise.platform.security.UserPrincipal;
 import com.enterprise.platform.tenant.TenantContext;
 import com.enterprise.platform.user.User;
@@ -33,6 +36,7 @@ public class AssetService {
     private final AssetAllocationRepository allocationRepository;
     private final AssetMaintenanceRepository maintenanceRepository;
     private final AssetHistoryRepository historyRepository;
+    private final AssetAllocationReferenceRepository onboardingAssetReferenceRepository;
     private final CompanyRepository companyRepository;
     private final CompanyMembershipRepository membershipRepository;
     private final UserRepository userRepository;
@@ -44,6 +48,7 @@ public class AssetService {
         List<Asset> assets = assetRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
 
         long total = assets.size();
+        long reserved = assets.stream().filter(a -> a.getStatus() == AssetStatus.RESERVED).count();
         long allocated = assets.stream().filter(a -> a.getStatus() == AssetStatus.ALLOCATED).count();
         long available = assets.stream().filter(a -> a.getStatus() == AssetStatus.AVAILABLE).count();
         long maintenance = assets.stream().filter(a -> a.getStatus() == AssetStatus.UNDER_MAINTENANCE).count();
@@ -61,6 +66,7 @@ public class AssetService {
                     return CategoryAvailabilityDto.builder()
                             .category(e.getKey())
                             .total(list.size())
+                            .reserved(list.stream().filter(a -> a.getStatus() == AssetStatus.RESERVED).count())
                             .allocated(list.stream().filter(a -> a.getStatus() == AssetStatus.ALLOCATED).count())
                             .available(list.stream().filter(a -> a.getStatus() == AssetStatus.AVAILABLE).count())
                             .maintenance(list.stream().filter(a -> a.getStatus() == AssetStatus.UNDER_MAINTENANCE).count())
@@ -73,6 +79,7 @@ public class AssetService {
 
         return AssetDashboardDto.builder()
                 .totalAssets(total)
+                .reservedAssets(reserved)
                 .allocatedAssets(allocated)
                 .availableAssets(available)
                 .underMaintenanceAssets(maintenance)
@@ -188,8 +195,9 @@ public class AssetService {
         asset.setVendor(req.getVendor());
         if (req.getCondition() != null) asset.setCondition(req.getCondition());
         if (req.getStatus() != null) {
-            if (req.getStatus() != AssetStatus.ALLOCATED && allocationRepository.existsByAssetIdAndStatus(assetId, AllocationStatus.ACTIVE)) {
-                throw ApiException.badRequest("Return or transfer the active allocation before changing asset status from ALLOCATED");
+            if (req.getStatus() != AssetStatus.ALLOCATED && req.getStatus() != AssetStatus.RESERVED
+                    && allocationRepository.existsByAssetIdAndStatusIn(assetId, List.of(AllocationStatus.ACTIVE, AllocationStatus.RESERVED))) {
+                throw ApiException.badRequest("Return or transfer the active allocation before changing asset status");
             }
             asset.setStatus(req.getStatus());
         }
@@ -217,8 +225,8 @@ public class AssetService {
         UUID companyId = TenantContext.requireCompanyId();
         Asset asset = assetRepository.findByIdAndCompanyIdForUpdate(assetId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Asset not found"));
-        if (allocationRepository.existsByAssetIdAndStatus(assetId, AllocationStatus.ACTIVE)) {
-            throw ApiException.badRequest("Cannot retire an asset that is currently allocated to an employee. Return it first.");
+        if (allocationRepository.existsByAssetIdAndStatusIn(assetId, List.of(AllocationStatus.ACTIVE, AllocationStatus.RESERVED))) {
+            throw ApiException.badRequest("Cannot retire an asset that is currently allocated or reserved. Return it first.");
         }
         asset.setStatus(AssetStatus.RETIRED);
         Asset saved = assetRepository.save(asset);
@@ -255,8 +263,8 @@ public class AssetService {
         if (asset.getStatus() != AssetStatus.AVAILABLE) {
             throw ApiException.badRequest("Asset " + asset.getAssetCode() + " is not available for allocation (current status: " + asset.getStatus() + ")");
         }
-        if (allocationRepository.existsByAssetIdAndStatus(asset.getId(), AllocationStatus.ACTIVE)) {
-            throw ApiException.conflict("Asset " + asset.getAssetCode() + " is already actively allocated to another employee");
+        if (allocationRepository.existsByAssetIdAndStatusIn(asset.getId(), List.of(AllocationStatus.ACTIVE, AllocationStatus.RESERVED))) {
+            throw ApiException.conflict("Asset " + asset.getAssetCode() + " is already actively allocated or reserved for another employee");
         }
 
         CompanyMembership member = membershipRepository.findByIdAndCompanyId(req.getMembershipId(), companyId)
@@ -288,11 +296,147 @@ public class AssetService {
     }
 
     @Transactional
+    public AssetAllocation allocateAssetForOnboarding(
+            UUID assetId,
+            OnboardingRecord onboarding,
+            boolean reserve,
+            LocalDate allocationDate,
+            LocalDate expectedReturnDate,
+            String notes,
+            UserPrincipal actor) {
+        UUID companyId = onboarding.getCompany().getId();
+        Asset asset = assetRepository.findByIdAndCompanyIdForUpdate(assetId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Asset not found in Asset Management"));
+
+        if (asset.getStatus() != AssetStatus.AVAILABLE) {
+            throw ApiException.badRequest("Asset " + asset.getAssetCode() + " is not available for allocation (current status: " + asset.getStatus() + ")");
+        }
+        if (allocationRepository.existsByAssetIdAndStatusIn(asset.getId(), List.of(AllocationStatus.ACTIVE, AllocationStatus.RESERVED))) {
+            throw ApiException.conflict("Asset " + asset.getAssetCode() + " is already allocated or reserved for another employee");
+        }
+
+        User actorUser = userRepository.findById(actor.getId()).orElse(null);
+        CompanyMembership member = onboarding.getActivatedMembership();
+        AllocationStatus allocStatus = reserve ? AllocationStatus.RESERVED : AllocationStatus.ACTIVE;
+        AssetStatus targetAssetStatus = reserve ? AssetStatus.RESERVED : AssetStatus.ALLOCATED;
+
+        AssetAllocation saved = allocationRepository.save(AssetAllocation.builder()
+                .company(asset.getCompany())
+                .asset(asset)
+                .membership(member)
+                .onboarding(onboarding)
+                .allocationDate(allocationDate != null ? allocationDate : LocalDate.now())
+                .expectedReturnDate(expectedReturnDate)
+                .status(allocStatus)
+                .conditionAtAllocation(asset.getCondition())
+                .allocationNotes(notes)
+                .allocatedBy(actorUser)
+                .build());
+
+        asset.setStatus(targetAssetStatus);
+        assetRepository.save(asset);
+
+        String recipientName = resolveEmployeeName(member, onboarding);
+        String action = reserve ? "ASSET_RESERVED" : "ASSET_ALLOCATED";
+        recordHistory(asset, member, actorUser, action,
+                (reserve ? "Reserved " : "Allocated ") + asset.getAssetCode() + " for " + recipientName + " via Onboarding");
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                action, "ASSET_ALLOCATION", saved.getId().toString(),
+                (reserve ? "Reserved " : "Allocated ") + asset.getAssetCode() + " for " + recipientName, null);
+        return saved;
+    }
+
+    @Transactional
+    public void confirmOnboardingAllocation(UUID allocationId, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        AssetAllocation alloc = allocationRepository.findByIdAndCompanyId(allocationId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Asset allocation not found"));
+        if (alloc.getStatus() != AllocationStatus.RESERVED) {
+            return;
+        }
+        Asset asset = assetRepository.findByIdAndCompanyIdForUpdate(alloc.getAsset().getId(), companyId)
+                .orElseThrow(() -> ApiException.notFound("Asset not found"));
+        User actorUser = actor != null ? userRepository.findById(actor.getId()).orElse(null) : null;
+
+        alloc.setStatus(AllocationStatus.ACTIVE);
+        allocationRepository.save(alloc);
+        asset.setStatus(AssetStatus.ALLOCATED);
+        assetRepository.save(asset);
+
+        String recipientName = resolveEmployeeName(alloc.getMembership(), alloc.getOnboarding());
+        recordHistory(asset, alloc.getMembership(), actorUser, "RESERVATION_CONFIRMED",
+                "Confirmed allocation of " + asset.getAssetCode() + " for " + recipientName);
+    }
+
+    @Transactional
+    public void confirmReservedAllocationsForOnboarding(OnboardingRecord onboarding, CompanyMembership membership, UserPrincipal actor) {
+        List<AssetAllocation> allocations = allocationRepository.findAllByOnboardingIdAndStatusIn(
+                onboarding.getId(), List.of(AllocationStatus.RESERVED, AllocationStatus.ACTIVE));
+        if (allocations.isEmpty()) return;
+
+        User actorUser = actor != null ? userRepository.findById(actor.getId()).orElse(null) : null;
+        for (AssetAllocation alloc : allocations) {
+            if (alloc.getMembership() == null && membership != null) {
+                alloc.setMembership(membership);
+            }
+            if (alloc.getStatus() == AllocationStatus.RESERVED) {
+                Asset asset = assetRepository.findByIdAndCompanyIdForUpdate(alloc.getAsset().getId(), onboarding.getCompany().getId())
+                        .orElse(null);
+                alloc.setStatus(AllocationStatus.ACTIVE);
+                if (asset != null) {
+                    asset.setStatus(AssetStatus.ALLOCATED);
+                    assetRepository.save(asset);
+                    recordHistory(asset, membership, actorUser, "RESERVATION_CONFIRMED",
+                            "Confirmed reserved asset " + asset.getAssetCode() + " upon employee activation for " + resolveEmployeeName(membership, onboarding));
+                }
+            }
+            allocationRepository.save(alloc);
+
+            onboardingAssetReferenceRepository.findByAssetAllocationId(alloc.getId()).ifPresent(ref -> {
+                if (ref.getStatus() == AssetAllocationStatus.RESERVED || ref.getStatus() == AssetAllocationStatus.REQUESTED) {
+                    ref.setStatus(AssetAllocationStatus.ALLOCATED);
+                    onboardingAssetReferenceRepository.save(ref);
+                }
+            });
+        }
+    }
+
+    @Transactional
+    public void releaseAllocationsOnOnboardingCancel(OnboardingRecord onboarding, UserPrincipal actor) {
+        List<AssetAllocation> allocations = allocationRepository.findAllByOnboardingIdAndStatusIn(
+                onboarding.getId(), List.of(AllocationStatus.RESERVED, AllocationStatus.ACTIVE));
+        if (allocations.isEmpty()) return;
+
+        User actorUser = actor != null ? userRepository.findById(actor.getId()).orElse(null) : null;
+        for (AssetAllocation alloc : allocations) {
+            Asset asset = assetRepository.findByIdAndCompanyIdForUpdate(alloc.getAsset().getId(), onboarding.getCompany().getId())
+                    .orElse(null);
+            alloc.setStatus(AllocationStatus.CANCELLED);
+            alloc.setActualReturnDate(LocalDate.now());
+            alloc.setReturnNotes("Released automatically due to onboarding cancellation");
+            alloc.setReturnedBy(actorUser);
+            allocationRepository.save(alloc);
+
+            if (asset != null) {
+                asset.setStatus(AssetStatus.AVAILABLE);
+                assetRepository.save(asset);
+                recordHistory(asset, alloc.getMembership(), actorUser, "ONBOARDING_CANCELLED_RELEASE",
+                        "Released " + asset.getAssetCode() + " after onboarding cancellation for " + resolveEmployeeName(alloc.getMembership(), onboarding));
+            }
+
+            onboardingAssetReferenceRepository.findByAssetAllocationId(alloc.getId()).ifPresent(ref -> {
+                ref.setStatus(AssetAllocationStatus.RETURNED);
+                onboardingAssetReferenceRepository.save(ref);
+            });
+        }
+    }
+
+    @Transactional
     public AssetAllocationDto returnAsset(UUID allocationId, ReturnAssetRequest req, UserPrincipal actor) {
         UUID companyId = TenantContext.requireCompanyId();
         AssetAllocation alloc = allocationRepository.findByIdAndCompanyId(allocationId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Allocation not found"));
-        if (alloc.getStatus() != AllocationStatus.ACTIVE) {
+        if (alloc.getStatus() != AllocationStatus.ACTIVE && alloc.getStatus() != AllocationStatus.RESERVED) {
             throw ApiException.badRequest("This allocation is already closed");
         }
         Asset asset = assetRepository.findByIdAndCompanyIdForUpdate(alloc.getAsset().getId(), companyId)
@@ -301,20 +445,47 @@ public class AssetService {
 
         AssetCondition returnCond = req != null && req.getConditionAtReturn() != null
                 ? req.getConditionAtReturn() : asset.getCondition();
+        boolean needsMaintenance = req != null && Boolean.TRUE.equals(req.getRequiresMaintenance());
+        LocalDate returnDate = req != null && req.getReturnDate() != null ? req.getReturnDate() : LocalDate.now();
+        String returnNotes = req != null ? req.getReturnNotes() : null;
 
         alloc.setStatus(AllocationStatus.RETURNED);
-        alloc.setActualReturnDate(req != null && req.getReturnDate() != null ? req.getReturnDate() : LocalDate.now());
+        alloc.setActualReturnDate(returnDate);
         alloc.setConditionAtReturn(returnCond);
-        alloc.setReturnNotes(req != null ? req.getReturnNotes() : null);
+        alloc.setReturnNotes(returnNotes);
         alloc.setReturnedBy(actorUser);
         AssetAllocation saved = allocationRepository.save(alloc);
 
         asset.setCondition(returnCond);
-        asset.setStatus(returnCond == AssetCondition.DAMAGED ? AssetStatus.DAMAGED : AssetStatus.AVAILABLE);
+        if (needsMaintenance) {
+            asset.setStatus(AssetStatus.UNDER_MAINTENANCE);
+            maintenanceRepository.save(AssetMaintenance.builder()
+                    .company(asset.getCompany())
+                    .asset(asset)
+                    .issueDescription(returnNotes != null && !returnNotes.isBlank()
+                            ? "Flagged during return inspection: " + returnNotes
+                            : "Flagged for maintenance during return inspection")
+                    .maintenanceType(returnCond == AssetCondition.DAMAGED ? MaintenanceType.DAMAGE : MaintenanceType.REPAIR)
+                    .reportedDate(returnDate)
+                    .status(MaintenanceStatus.OPEN)
+                    .reportedBy(actorUser)
+                    .build());
+        } else {
+            asset.setStatus(returnCond == AssetCondition.DAMAGED ? AssetStatus.DAMAGED : AssetStatus.AVAILABLE);
+        }
         assetRepository.save(asset);
 
+        onboardingAssetReferenceRepository.findByAssetAllocationId(saved.getId()).ifPresent(ref -> {
+            ref.setStatus(AssetAllocationStatus.RETURNED);
+            if (returnNotes != null && !returnNotes.isBlank()) {
+                ref.setNotes(returnNotes);
+            }
+            onboardingAssetReferenceRepository.save(ref);
+        });
+
         recordHistory(asset, alloc.getMembership(), actorUser, "ASSET_RETURNED",
-                "Returned " + asset.getAssetCode() + " from " + alloc.getMembership().getUser().getFullName() + " (condition: " + returnCond + ")");
+                "Returned " + asset.getAssetCode() + " from " + resolveEmployeeName(alloc.getMembership(), alloc.getOnboarding())
+                        + " (condition: " + returnCond + ", nextStatus: " + asset.getStatus() + ")");
         return toAllocationDto(saved);
     }
 
@@ -339,6 +510,12 @@ public class AssetService {
         oldAlloc.setReturnedBy(actorUser);
         allocationRepository.save(oldAlloc);
 
+        onboardingAssetReferenceRepository.findByAssetAllocationId(oldAlloc.getId()).ifPresent(ref -> {
+            ref.setStatus(AssetAllocationStatus.RETURNED);
+            onboardingAssetReferenceRepository.save(ref);
+        });
+
+        String prevOwner = resolveEmployeeName(oldAlloc.getMembership(), oldAlloc.getOnboarding());
         AssetCondition cond = req.getConditionAtTransfer() != null ? req.getConditionAtTransfer() : asset.getCondition();
         AssetAllocation newAlloc = allocationRepository.save(AssetAllocation.builder()
                 .company(asset.getCompany())
@@ -348,7 +525,7 @@ public class AssetService {
                 .expectedReturnDate(req.getExpectedReturnDate())
                 .status(AllocationStatus.ACTIVE)
                 .conditionAtAllocation(cond)
-                .allocationNotes(req.getNotes() != null ? req.getNotes() : "Transferred from " + oldAlloc.getMembership().getUser().getFullName())
+                .allocationNotes(req.getNotes() != null ? req.getNotes() : "Transferred from " + prevOwner)
                 .allocatedBy(actorUser)
                 .build());
 
@@ -357,7 +534,7 @@ public class AssetService {
         assetRepository.save(asset);
 
         recordHistory(asset, target, actorUser, "ASSET_TRANSFERRED",
-                "Transferred " + asset.getAssetCode() + " from " + oldAlloc.getMembership().getUser().getFullName() + " to " + target.getUser().getFullName());
+                "Transferred " + asset.getAssetCode() + " from " + prevOwner + " to " + target.getUser().getFullName());
         return toAllocationDto(newAlloc);
     }
 
@@ -390,7 +567,7 @@ public class AssetService {
         UUID companyId = TenantContext.requireCompanyId();
         Asset asset = assetRepository.findByIdAndCompanyIdForUpdate(req.getAssetId(), companyId)
                 .orElseThrow(() -> ApiException.notFound("Asset not found"));
-        if (allocationRepository.existsByAssetIdAndStatus(asset.getId(), AllocationStatus.ACTIVE)) {
+        if (allocationRepository.existsByAssetIdAndStatusIn(asset.getId(), List.of(AllocationStatus.ACTIVE, AllocationStatus.RESERVED))) {
             throw ApiException.badRequest("Return the asset from its current employee before placing it under maintenance.");
         }
         User actorUser = userRepository.findById(actor.getId()).orElse(null);
@@ -463,8 +640,39 @@ public class AssetService {
                 .build());
     }
 
+    private String resolveEmployeeName(CompanyMembership member, OnboardingRecord onboarding) {
+        if (member != null && member.getUser() != null) {
+            return member.getUser().getFullName();
+        }
+        if (onboarding != null && onboarding.getCandidateUser() != null) {
+            return onboarding.getCandidateUser().getFullName();
+        }
+        return "Unassigned";
+    }
+
+    private String resolveEmployeeId(CompanyMembership member, OnboardingRecord onboarding) {
+        if (member != null && member.getEmployeeId() != null) {
+            return member.getEmployeeId();
+        }
+        if (onboarding != null) {
+            return onboarding.getEmployeeIdCode();
+        }
+        return null;
+    }
+
+    private String resolveDepartmentName(CompanyMembership member, OnboardingRecord onboarding) {
+        if (member != null && member.getDepartment() != null) {
+            return member.getDepartment().getName();
+        }
+        if (onboarding != null && onboarding.getDepartment() != null) {
+            return onboarding.getDepartment().getName();
+        }
+        return null;
+    }
+
     private AssetDto toAssetDto(Asset a) {
-        Optional<AssetAllocation> active = allocationRepository.findByAssetIdAndStatus(a.getId(), AllocationStatus.ACTIVE);
+        Optional<AssetAllocation> active = allocationRepository.findByAssetIdAndStatusIn(
+                a.getId(), List.of(AllocationStatus.ACTIVE, AllocationStatus.RESERVED));
         return AssetDto.builder()
                 .id(a.getId())
                 .assetCode(a.getAssetCode())
@@ -483,9 +691,11 @@ public class AssetService {
                 .invoiceFilename(a.getInvoiceFilename())
                 .hasInvoice(a.getInvoiceData() != null && a.getInvoiceData().length > 0)
                 .currentAllocationId(active.map(AssetAllocation::getId).orElse(null))
-                .allocatedToMembershipId(active.map(al -> al.getMembership().getId()).orElse(null))
-                .allocatedToName(active.map(al -> al.getMembership().getUser().getFullName()).orElse(null))
-                .allocatedToEmployeeId(active.map(al -> al.getMembership().getEmployeeId()).orElse(null))
+                .allocatedToMembershipId(active.map(al -> al.getMembership() != null ? al.getMembership().getId() : null).orElse(null))
+                .allocatedToOnboardingId(active.map(al -> al.getOnboarding() != null ? al.getOnboarding().getId() : null).orElse(null))
+                .allocatedToName(active.map(al -> resolveEmployeeName(al.getMembership(), al.getOnboarding())).orElse(null))
+                .allocatedToEmployeeId(active.map(al -> resolveEmployeeId(al.getMembership(), al.getOnboarding())).orElse(null))
+                .allocatedToDepartment(active.map(al -> resolveDepartmentName(al.getMembership(), al.getOnboarding())).orElse(null))
                 .allocationDate(active.map(AssetAllocation::getAllocationDate).orElse(null))
                 .createdAt(a.getCreatedAt())
                 .build();
@@ -498,9 +708,14 @@ public class AssetService {
                 .assetCode(al.getAsset().getAssetCode())
                 .assetName(al.getAsset().getName())
                 .assetCategory(al.getAsset().getCategory())
-                .membershipId(al.getMembership().getId())
-                .employeeName(al.getMembership().getUser().getFullName())
-                .employeeId(al.getMembership().getEmployeeId())
+                .assetBrand(al.getAsset().getBrand())
+                .assetModel(al.getAsset().getModel())
+                .serialNumber(al.getAsset().getSerialNumber())
+                .membershipId(al.getMembership() != null ? al.getMembership().getId() : null)
+                .onboardingId(al.getOnboarding() != null ? al.getOnboarding().getId() : null)
+                .employeeName(resolveEmployeeName(al.getMembership(), al.getOnboarding()))
+                .employeeId(resolveEmployeeId(al.getMembership(), al.getOnboarding()))
+                .departmentName(resolveDepartmentName(al.getMembership(), al.getOnboarding()))
                 .allocationDate(al.getAllocationDate())
                 .expectedReturnDate(al.getExpectedReturnDate())
                 .actualReturnDate(al.getActualReturnDate())

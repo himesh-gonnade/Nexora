@@ -5,19 +5,21 @@ export type AssetCategory =
   | 'MONITOR'
   | 'KEYBOARD'
   | 'MOUSE'
+  | 'ACCESSORY'
   | 'PRINTER'
   | 'OFFICE_EQUIPMENT'
   | 'OTHER_IT';
 
 export type AssetCondition = 'NEW' | 'GOOD' | 'FAIR' | 'DAMAGED';
-export type AssetStatus = 'AVAILABLE' | 'ALLOCATED' | 'UNDER_MAINTENANCE' | 'DAMAGED' | 'RETIRED';
-export type AllocationStatus = 'ACTIVE' | 'RETURNED' | 'TRANSFERRED';
+export type AssetStatus = 'AVAILABLE' | 'RESERVED' | 'ALLOCATED' | 'UNDER_MAINTENANCE' | 'DAMAGED' | 'RETIRED';
+export type AllocationStatus = 'RESERVED' | 'ACTIVE' | 'RETURNED' | 'TRANSFERRED' | 'CANCELLED';
 export type MaintenanceType = 'REPAIR' | 'PREVENTIVE' | 'DAMAGE' | 'UPGRADE';
 export type MaintenanceStatus = 'OPEN' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
 
 export interface CategoryAvailability {
   category: AssetCategory;
   total: number;
+  reserved: number;
   allocated: number;
   available: number;
   maintenance: number;
@@ -27,6 +29,7 @@ export interface CategoryAvailability {
 
 export interface AssetDashboard {
   totalAssets: number;
+  reservedAssets: number;
   allocatedAssets: number;
   availableAssets: number;
   underMaintenanceAssets: number;
@@ -54,8 +57,10 @@ export interface AssetItem {
   hasInvoice: boolean;
   currentAllocationId?: string;
   allocatedToMembershipId?: string;
+  allocatedToOnboardingId?: string;
   allocatedToName?: string;
   allocatedToEmployeeId?: string;
+  allocatedToDepartment?: string;
   allocationDate?: string;
   createdAt: string;
 }
@@ -66,9 +71,14 @@ export interface AssetAllocationItem {
   assetCode: string;
   assetName: string;
   assetCategory: AssetCategory;
-  membershipId: string;
+  assetBrand?: string;
+  assetModel?: string;
+  serialNumber?: string;
+  membershipId?: string;
+  onboardingId?: string;
   employeeName: string;
   employeeId?: string;
+  departmentName?: string;
   allocationDate: string;
   expectedReturnDate?: string;
   actualReturnDate?: string;

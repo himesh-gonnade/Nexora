@@ -19,8 +19,10 @@ import {
   XCircle,
 } from 'lucide-react';
 import { AppShell, type ToastMessage } from '../components/AppShell';
+import { RichTextContent } from '../components/common/RichTextContent';
 import { DEFAULT_PIPELINE_STAGES } from '../components/PipelineBuilder';
 import { platformApi } from '../api/platformApi';
+import { formatSalaryRangeDisplay } from '../utils/currency';
 import type {
   CandidateProfile,
   EmploymentType,
@@ -479,9 +481,13 @@ export const CandidateDashboard: React.FC = () => {
                             <MapPin className="h-3 w-3" /> {j.location}
                           </span>
                         )}
-                        {j.salaryRange && <span>· {j.salaryRange}</span>}
+                        {(j.salaryMin != null || j.salaryMax != null || j.salaryRange) && (
+                          <span>· {formatSalaryRangeDisplay(j)}</span>
+                        )}
                       </div>
-                      <p className="text-sm text-slate-600 line-clamp-3">{j.description}</p>
+                      <p className="text-sm text-slate-600 line-clamp-3">
+                        {j.description.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()}
+                      </p>
                       {j.applicationFormFields && j.applicationFormFields.length > 0 && (
                         <div className="flex flex-wrap gap-1 pt-1">
                           {j.applicationFormFields.map((f) => (
@@ -1258,7 +1264,9 @@ export const CandidateDashboard: React.FC = () => {
                 <h3 className="text-lg font-bold text-slate-900">Apply for {applyingJob.title}</h3>
                 <div className="text-xs text-slate-500">
                   {applyingJob.location} · {applyingJob.employmentType}
-                  {applyingJob.salaryRange ? ` · ${applyingJob.salaryRange}` : ''}
+                  {(applyingJob.salaryMin != null || applyingJob.salaryMax != null || applyingJob.salaryRange)
+                    ? ` · ${formatSalaryRangeDisplay(applyingJob)}`
+                    : ''}
                 </div>
               </div>
               <button
@@ -1270,10 +1278,24 @@ export const CandidateDashboard: React.FC = () => {
               </button>
             </div>
 
+            {applyingJob.description && (
+              <div className="text-xs text-slate-600 bg-slate-50 p-3.5 rounded-lg border border-slate-100 space-y-1">
+                <div className="font-semibold text-slate-700">Job Description</div>
+                <RichTextContent content={applyingJob.description} className="text-xs" />
+              </div>
+            )}
+
+            {applyingJob.responsibilities && (
+              <div className="text-xs text-slate-600 bg-slate-50 p-3.5 rounded-lg border border-slate-100 space-y-1">
+                <div className="font-semibold text-slate-700">Responsibilities</div>
+                <RichTextContent content={applyingJob.responsibilities} className="text-xs" />
+              </div>
+            )}
+
             {applyingJob.requirements && (
-              <div className="text-xs text-slate-600 bg-slate-50 p-3 rounded-lg border border-slate-100">
-                <span className="font-semibold text-slate-700">Requirements: </span>
-                {applyingJob.requirements}
+              <div className="text-xs text-slate-600 bg-slate-50 p-3.5 rounded-lg border border-slate-100 space-y-1">
+                <div className="font-semibold text-slate-700">Requirements</div>
+                <RichTextContent content={applyingJob.requirements} className="text-xs" />
               </div>
             )}
 

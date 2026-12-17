@@ -31,6 +31,21 @@ public class WfPayrollPeriod extends BaseEntity {
     @Column(name = "scheduled_working_days", nullable = false)
     private int scheduledWorkingDays;
 
+    @Column(name = "total_calendar_days", nullable = false)
+    @Builder.Default
+    private int totalCalendarDays = 0;
+
+    @Column(name = "weekly_off_days", nullable = false)
+    @Builder.Default
+    private int weeklyOffDays = 0;
+
+    @Column(name = "company_holidays", nullable = false)
+    @Builder.Default
+    private int companyHolidays = 0;
+
+    @Column(name = "weekly_off_policy_snapshot", length = 60)
+    private String weeklyOffPolicySnapshot;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 30)
     @Builder.Default

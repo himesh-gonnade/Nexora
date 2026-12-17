@@ -5,6 +5,7 @@ import com.enterprise.platform.assets.model.AssetEnums.AssetCondition;
 import com.enterprise.platform.common.BaseEntity;
 import com.enterprise.platform.company.Company;
 import com.enterprise.platform.company.CompanyMembership;
+import com.enterprise.platform.onboarding.OnboardingRecord;
 import com.enterprise.platform.user.User;
 import jakarta.persistence.*;
 import lombok.*;
@@ -23,9 +24,13 @@ public class AssetAllocation extends BaseEntity {
     @JoinColumn(name = "asset_id", nullable = false)
     private Asset asset;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "membership_id", nullable = false)
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "membership_id")
     private CompanyMembership membership;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "onboarding_id")
+    private OnboardingRecord onboarding;
 
     @Column(name = "allocation_date", nullable = false)
     private LocalDate allocationDate;

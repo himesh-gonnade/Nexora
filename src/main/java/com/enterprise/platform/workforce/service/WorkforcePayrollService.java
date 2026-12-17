@@ -52,6 +52,8 @@ public class WorkforcePayrollService {
     private final WfDailyWorkReportRepository reportRepository;
     private final OnboardingRecordRepository onboardingRecordRepository;
     private final PayrollOnboardingDetailsRepository payrollOnboardingRepository;
+    private final WfAttendancePolicyRepository attendancePolicyRepository;
+    private final WfHolidayRepository holidayRepository;
     private final WorkforceAttendanceService attendanceService;
     private final WorkforceProjectService projectService;
     private final AuditService auditService;
@@ -277,8 +279,79 @@ public class WorkforcePayrollService {
     }
 
     @Transactional(readOnly = true)
+    public WorkingDaysPreviewDto previewWorkingDays(LocalDate startDate, LocalDate endDate) {
+        UUID companyId = TenantContext.requireCompanyId();
+        return calculateWorkingDays(companyId, startDate, endDate);
+    }
+
+    public WorkingDaysPreviewDto calculateWorkingDays(UUID companyId, LocalDate startDate, LocalDate endDate) {
+        if (startDate == null || endDate == null) {
+            throw ApiException.badRequest("Start date and end date are required");
+        }
+        if (endDate.isBefore(startDate)) {
+            throw ApiException.badRequest("End date cannot be earlier than start date");
+        }
+
+        String policyCsv = attendancePolicyRepository.findByCompanyId(companyId)
+                .map(WfAttendancePolicy::getWeeklyOffDays)
+                .filter(s -> s != null && !s.isBlank())
+                .orElse("SATURDAY,SUNDAY");
+
+        Set<String> weeklyOffSet = Arrays.stream(policyCsv.split(","))
+                .map(String::trim)
+                .filter(s -> !s.isEmpty())
+                .map(s -> s.toUpperCase(Locale.ROOT))
+                .collect(Collectors.toSet());
+
+        List<WfHoliday> holidays = holidayRepository
+                .findAllByCompanyIdAndHolidayDateBetweenOrderByHolidayDateAsc(companyId, startDate, endDate);
+        Set<LocalDate> holidayDates = holidays.stream()
+                .map(WfHoliday::getHolidayDate)
+                .collect(Collectors.toSet());
+
+        int totalCalendarDays = 0;
+        int weeklyOffDays = 0;
+        int companyHolidays = 0;
+        int scheduledWorkingDays = 0;
+
+        for (LocalDate d = startDate; !d.isAfter(endDate); d = d.plusDays(1)) {
+            totalCalendarDays++;
+            boolean isWeeklyOff = weeklyOffSet.contains(d.getDayOfWeek().name());
+            boolean isHoliday = holidayDates.contains(d);
+            if (isWeeklyOff) {
+                weeklyOffDays++;
+            } else if (isHoliday) {
+                companyHolidays++;
+            } else {
+                scheduledWorkingDays++;
+            }
+        }
+
+        List<HolidayDto> holidayDtos = holidays.stream()
+                .map(h -> HolidayDto.builder()
+                        .id(h.getId())
+                        .holidayDate(h.getHolidayDate())
+                        .name(h.getName())
+                        .optional(h.isOptional())
+                        .build())
+                .toList();
+
+        return WorkingDaysPreviewDto.builder()
+                .startDate(startDate)
+                .endDate(endDate)
+                .totalCalendarDays(totalCalendarDays)
+                .weeklyOffDays(weeklyOffDays)
+                .companyHolidays(companyHolidays)
+                .scheduledWorkingDays(scheduledWorkingDays)
+                .weeklyOffPolicy(policyCsv.toUpperCase(Locale.ROOT))
+                .holidays(holidayDtos)
+                .build();
+    }
+
+    @Transactional(readOnly = true)
     public List<PayrollPeriodDto> listPeriods() {
-        List<WfPayrollPeriod> periods = periodRepository.findAllByCompanyIdOrderByStartDateDesc(TenantContext.requireCompanyId());
+        UUID companyId = TenantContext.requireCompanyId();
+        List<WfPayrollPeriod> periods = periodRepository.findAllByCompanyIdOrderByStartDateDesc(companyId);
         if (periods.isEmpty()) {
             return List.of();
         }
@@ -288,9 +361,17 @@ public class WorkforcePayrollService {
                 .collect(Collectors.toMap(WfPayrollRecordRepository.PeriodSummaryView::getPeriodId, s -> s));
         return periods.stream().map(p -> {
             WfPayrollRecordRepository.PeriodSummaryView s = summaries.get(p.getId());
+            int totalCal = p.getTotalCalendarDays() > 0
+                    ? p.getTotalCalendarDays()
+                    : (int) p.getStartDate().datesUntil(p.getEndDate().plusDays(1)).count();
             return PayrollPeriodDto.builder()
                     .id(p.getId()).name(p.getName()).startDate(p.getStartDate()).endDate(p.getEndDate())
-                    .scheduledWorkingDays(p.getScheduledWorkingDays()).status(p.getStatus())
+                    .totalCalendarDays(totalCal)
+                    .weeklyOffDays(p.getWeeklyOffDays())
+                    .companyHolidays(p.getCompanyHolidays())
+                    .scheduledWorkingDays(p.getScheduledWorkingDays())
+                    .weeklyOffPolicy(p.getWeeklyOffPolicySnapshot())
+                    .status(p.getStatus())
                     .employeeCount(s != null ? (int) s.getEmployeeCount() : 0)
                     .totalNetSalary(s != null && s.getTotalNetSalary() != null ? s.getTotalNetSalary() : BigDecimal.ZERO)
                     .finalizedAt(p.getFinalizedAt()).build();
@@ -301,18 +382,26 @@ public class WorkforcePayrollService {
     public PayrollPeriodDto createPeriod(CreatePayrollPeriodRequest req, UserPrincipal actor) {
         UUID companyId = TenantContext.requireCompanyId();
         Company company = companyRepository.findById(companyId).orElseThrow(() -> ApiException.notFound("Company not found"));
+        if (req.getEndDate().isBefore(req.getStartDate())) {
+            throw ApiException.badRequest("End date cannot be earlier than start date");
+        }
         if (periodRepository.findByCompanyIdAndStartDateAndEndDate(companyId, req.getStartDate(), req.getEndDate()).isPresent()) {
             throw ApiException.badRequest("Payroll period for these dates already exists");
         }
-        int scheduled = req.getScheduledWorkingDays() != null ? req.getScheduledWorkingDays()
-                : (int) req.getStartDate().datesUntil(req.getEndDate().plusDays(1))
-                    .filter(d -> d.getDayOfWeek().getValue() <= 5).count();
+        WorkingDaysPreviewDto calc = calculateWorkingDays(companyId, req.getStartDate(), req.getEndDate());
+        int scheduled = req.getScheduledWorkingDays() != null
+                ? req.getScheduledWorkingDays()
+                : Math.max(1, calc.getScheduledWorkingDays());
         WfPayrollPeriod saved = periodRepository.save(WfPayrollPeriod.builder()
                 .company(company)
                 .name(req.getName().trim())
                 .startDate(req.getStartDate())
                 .endDate(req.getEndDate())
-                .scheduledWorkingDays(Math.max(1, scheduled))
+                .totalCalendarDays(calc.getTotalCalendarDays())
+                .weeklyOffDays(calc.getWeeklyOffDays())
+                .companyHolidays(calc.getCompanyHolidays())
+                .weeklyOffPolicySnapshot(calc.getWeeklyOffPolicy())
+                .scheduledWorkingDays(scheduled)
                 .status(PayrollPeriodStatus.DRAFT)
                 .createdBy(userRepository.findById(actor.getId()).orElse(null))
                 .build());
@@ -327,6 +416,17 @@ public class WorkforcePayrollService {
         if (period.getStatus() == PayrollPeriodStatus.FINALIZED) {
             throw ApiException.badRequest("Finalized payroll period is locked and cannot be recalculated");
         }
+
+        // Sync non-finalized period with current attendance weekly-off policy & holiday calendar
+        WorkingDaysPreviewDto calc = calculateWorkingDays(companyId, period.getStartDate(), period.getEndDate());
+        period.setTotalCalendarDays(calc.getTotalCalendarDays());
+        period.setWeeklyOffDays(calc.getWeeklyOffDays());
+        period.setCompanyHolidays(calc.getCompanyHolidays());
+        period.setWeeklyOffPolicySnapshot(calc.getWeeklyOffPolicy());
+        if (calc.getScheduledWorkingDays() > 0) {
+            period.setScheduledWorkingDays(calc.getScheduledWorkingDays());
+        }
+        periodRepository.save(period);
 
         List<WfEmployeeCompensation> comps = compensationRepository.findAllByCompanyIdAndActiveTrueOrderByEffectiveFromDesc(companyId);
         Map<UUID, WfEmployeeCompensation> byMember = new LinkedHashMap<>();
@@ -765,9 +865,17 @@ public class WorkforcePayrollService {
     private PayrollPeriodDto toPeriodDto(WfPayrollPeriod p) {
         List<WfPayrollRecord> recs = recordRepository.findAllByPeriodIdOrderByCreatedAtAsc(p.getId());
         BigDecimal total = recs.stream().map(WfPayrollRecord::getNetSalary).reduce(BigDecimal.ZERO, BigDecimal::add);
+        int totalCal = p.getTotalCalendarDays() > 0
+                ? p.getTotalCalendarDays()
+                : (int) p.getStartDate().datesUntil(p.getEndDate().plusDays(1)).count();
         return PayrollPeriodDto.builder()
                 .id(p.getId()).name(p.getName()).startDate(p.getStartDate()).endDate(p.getEndDate())
-                .scheduledWorkingDays(p.getScheduledWorkingDays()).status(p.getStatus())
+                .totalCalendarDays(totalCal)
+                .weeklyOffDays(p.getWeeklyOffDays())
+                .companyHolidays(p.getCompanyHolidays())
+                .scheduledWorkingDays(p.getScheduledWorkingDays())
+                .weeklyOffPolicy(p.getWeeklyOffPolicySnapshot())
+                .status(p.getStatus())
                 .employeeCount(recs.size()).totalNetSalary(total).finalizedAt(p.getFinalizedAt()).build();
     }
 

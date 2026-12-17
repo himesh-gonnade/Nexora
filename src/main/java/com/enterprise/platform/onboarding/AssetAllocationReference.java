@@ -1,5 +1,6 @@
 package com.enterprise.platform.onboarding;
 
+import com.enterprise.platform.assets.model.AssetAllocation;
 import com.enterprise.platform.common.BaseEntity;
 import com.enterprise.platform.company.Company;
 import com.enterprise.platform.user.User;
@@ -37,6 +38,10 @@ public class AssetAllocationReference extends BaseEntity {
 
     @Column(name = "external_asset_id")
     private UUID externalAssetId;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "asset_allocation_id")
+    private AssetAllocation assetAllocation;
 
     @Column(name = "serial_number", length = 150)
     private String serialNumber;

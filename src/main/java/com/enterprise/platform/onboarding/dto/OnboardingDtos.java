@@ -617,27 +617,38 @@ public class OnboardingDtos {
         private UUID id;
         private UUID onboardingId;
         private String candidateName;
+        private String employeeIdCode;
+        private String departmentName;
         private String assetType;
         private String assetTag;
         private String assetName;
+        private String assetBrand;
+        private String assetModel;
         private UUID externalAssetId;
+        private UUID assetAllocationId;
         private String serialNumber;
         private AssetAllocationStatus status;
+        private String assetInventoryStatus;
         private String allocatedByName;
         private Instant allocatedAt;
+        private LocalDate allocationDate;
+        private LocalDate expectedReturnDate;
+        private LocalDate returnDate;
         private Instant acknowledgedAt;
         private String notes;
     }
 
     @Data
     public static class CreateAssetAllocationRequest {
-        @NotBlank(message = "Asset type is required")
+        private UUID assetId;
         private String assetType;
-        @NotBlank(message = "Asset name is required")
         private String assetName;
         private String assetTag;
         private UUID externalAssetId;
         private String serialNumber;
+        private Boolean reserve;
+        private LocalDate allocationDate;
+        private LocalDate expectedReturnDate;
         private String notes;
     }
 
@@ -647,6 +658,9 @@ public class OnboardingDtos {
         private AssetAllocationStatus status;
         private String assetTag;
         private String serialNumber;
+        private com.enterprise.platform.assets.model.AssetEnums.AssetCondition conditionAtReturn;
+        private Boolean requiresMaintenance;
+        private LocalDate returnDate;
         private String notes;
     }
 

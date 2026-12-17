@@ -37,7 +37,7 @@ export type AgreementType =
   | 'COMPANY_POLICY'
   | 'CUSTOM';
 export type AgreementSignatureStatus = 'PENDING' | 'SENT_FOR_SIGNATURE' | 'VIEWED' | 'SIGNED' | 'DECLINED' | 'EXPIRED';
-export type AssetAllocationStatus = 'REQUESTED' | 'ALLOCATED' | 'ACKNOWLEDGED' | 'RETURNED';
+export type AssetAllocationStatus = 'REQUESTED' | 'RESERVED' | 'ALLOCATED' | 'ACKNOWLEDGED' | 'RETURNED';
 export type PayrollSetupStatus =
   | 'PENDING'
   | 'SUBMITTED'
@@ -305,10 +305,15 @@ export interface JobOpening {
   location?: string;
   employmentType: EmploymentType;
   salaryRange?: string;
+  salaryMin?: number;
+  salaryMax?: number;
+  salaryCurrency?: string;
+  salaryFrequency?: 'HOURLY' | 'DAILY' | 'MONTHLY' | 'YEARLY';
   status: JobStatus;
   publishedAt?: string;
   createdAt: string;
   applicationCount?: number;
+  newApplicationsToday?: number;
   stageCounts?: Partial<Record<ApplicationStage, number>>;
   applicationFormFields?: ApplicationFormField[];
   pipelineStages?: PipelineStageConfig[];
@@ -355,6 +360,8 @@ export interface ApplicationFilterParams {
   pipelineStageKey?: string;
   appliedFrom?: string;
   appliedTo?: string;
+  appliedDate?: string;
+  today?: boolean;
   customFields?: Record<string, string>;
 }
 
@@ -482,6 +489,9 @@ export interface OfferLetter {
   candidateEmail: string;
   positionTitle: string;
   salaryOffered: string;
+  salaryAmount?: number;
+  salaryCurrency?: string;
+  salaryFrequency?: 'HOURLY' | 'DAILY' | 'MONTHLY' | 'YEARLY';
   startDate: string;
   terms?: string;
   status: OfferStatus;
@@ -865,14 +875,23 @@ export interface AssetAllocation {
   id: string;
   onboardingId: string;
   candidateName?: string;
+  employeeIdCode?: string;
+  departmentName?: string;
   assetType: string;
   assetTag?: string;
   assetName: string;
+  assetBrand?: string;
+  assetModel?: string;
   externalAssetId?: string;
+  assetAllocationId?: string;
   serialNumber?: string;
   status: AssetAllocationStatus;
+  assetInventoryStatus?: string;
   allocatedByName?: string;
   allocatedAt?: string;
+  allocationDate?: string;
+  expectedReturnDate?: string;
+  returnDate?: string;
   acknowledgedAt?: string;
   notes?: string;
 }

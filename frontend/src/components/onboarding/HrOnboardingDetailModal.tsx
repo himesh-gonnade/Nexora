@@ -18,6 +18,8 @@ import {
   ListChecks,
 } from 'lucide-react';
 import { platformApi } from '../../api/platformApi';
+import { CategoryAssetSelector } from '../assets/CategoryAssetSelector';
+import type { AssetCategory } from '../../types/assets';
 import type {
   Agreement,
   AgreementSignature,
@@ -34,7 +36,7 @@ import type {
   PayrollOnboarding,
   TrainingAssignment,
 } from '../../types/platform';
-import { getStatusBadgeClass, triggerBlobDownload } from './onboardingUtils';
+import { formatStatusLabel, getStatusBadgeClass, triggerBlobDownload } from './onboardingUtils';
 
 interface Props {
   onboardingId: string;
@@ -78,9 +80,10 @@ export const HrOnboardingDetailModal: React.FC<Props> = ({
   const [itSsoId, setItSsoId] = useState('');
   const [itSsoStatus, setItSsoStatus] = useState('PENDING');
   const [itIdCardStatus, setItIdCardStatus] = useState('PENDING');
-  const [newAssetType, setNewAssetType] = useState('LAPTOP');
-  const [newAssetName, setNewAssetName] = useState('');
-  const [newAssetTag, setNewAssetTag] = useState('');
+  const [newAssetCategory, setNewAssetCategory] = useState<AssetCategory | ''>('');
+  const [newAssetId, setNewAssetId] = useState('');
+  const [reserveNewAsset, setReserveNewAsset] = useState(false);
+  const [assetSelectorKey, setAssetSelectorKey] = useState(0);
   const [payBankName, setPayBankName] = useState('');
   const [payAccHolder, setPayAccHolder] = useState('');
   const [payIfsc, setPayIfsc] = useState('');
@@ -336,19 +339,21 @@ export const HrOnboardingDetailModal: React.FC<Props> = ({
 
   const handleAllocateAsset = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newAssetName.trim()) return;
+    if (!newAssetId) return;
     try {
       await platformApi.createAssetAllocation(onboardingId, {
-        assetType: newAssetType,
-        assetName: newAssetName.trim(),
-        assetTag: newAssetTag.trim() || undefined,
+        assetId: newAssetId,
+        reserve: reserveNewAsset,
       });
-      setNewAssetName('');
-      setNewAssetTag('');
-      onNotify('success', 'Asset allocated');
+      setNewAssetCategory('');
+      setNewAssetId('');
+      setReserveNewAsset(false);
+      setAssetSelectorKey((k) => k + 1);
+      onNotify('success', reserveNewAsset ? 'Asset reserved in Asset Management' : 'Asset allocated and marked Assigned');
       await Promise.all([loadDetail(), onRefresh()]);
-    } catch {
-      onNotify('error', 'Failed to allocate asset');
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      onNotify('error', msg || 'Failed to allocate asset');
     }
   };
 
@@ -1035,25 +1040,59 @@ export const HrOnboardingDetailModal: React.FC<Props> = ({
                         <option value="ISSUED">ID Card: Issued</option>
                       </select>
                     </div>
-                    {hasPerm('onboarding.it.create') && (
-                      <form onSubmit={(e) => void handleAllocateAsset(e)} className="flex flex-wrap gap-2 pt-2 border-t border-slate-100">
-                        <select value={newAssetType} onChange={(e) => setNewAssetType(e.target.value)} className="rounded-lg border border-slate-300 px-2 py-1.5 bg-white">
-                          <option value="LAPTOP">Laptop</option>
-                          <option value="MONITOR">Monitor</option>
-                          <option value="ACCESS_CARD">Access Card</option>
-                          <option value="MOBILE">Mobile</option>
-                        </select>
-                        <input required value={newAssetName} onChange={(e) => setNewAssetName(e.target.value)} placeholder="Asset Name (e.g. MacBook Pro 14)" className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5" />
-                        <input value={newAssetTag} onChange={(e) => setNewAssetTag(e.target.value)} placeholder="Asset Tag" className="w-32 rounded-lg border border-slate-300 px-2.5 py-1.5" />
-                        <button type="submit" className="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-semibold">Allocate Asset</button>
+                    {(hasPerm('onboarding.it.create') || hasPerm('onboarding.it.assign')) && (
+                      <form onSubmit={(e) => void handleAllocateAsset(e)} className="space-y-3 pt-2 border-t border-slate-100">
+                        <CategoryAssetSelector
+                          key={assetSelectorKey}
+                          selectedCategory={newAssetCategory}
+                          onCategoryChange={setNewAssetCategory}
+                          selectedAssetId={newAssetId}
+                          onAssetChange={(id) => setNewAssetId(id)}
+                        />
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={reserveNewAsset}
+                              onChange={(e) => setReserveNewAsset(e.target.checked)}
+                              className="rounded border-slate-300"
+                            />
+                            <span>Reserve as Pending Joining</span>
+                          </label>
+                          <button type="submit" disabled={!newAssetId} className="px-3 py-1.5 rounded-lg bg-slate-900 text-white font-semibold disabled:opacity-50">
+                            {reserveNewAsset ? 'Reserve Asset' : 'Allocate Asset'}
+                          </button>
+                        </div>
                       </form>
                     )}
                     {assets.length > 0 && (
                       <div className="divide-y divide-slate-100">
                         {assets.map((a) => (
-                          <div key={a.id} className="py-1.5 flex items-center justify-between">
-                            <span><strong>{a.assetType}</strong> · {a.assetName} {a.assetTag ? `(${a.assetTag})` : ''}</span>
-                            <span className={`px-2 py-0.5 rounded text-[10px] font-semibold ${getStatusBadgeClass(a.status)}`}>{a.status}</span>
+                          <div key={a.id} className="py-1.5 flex items-center justify-between gap-2">
+                            <span>
+                              <strong>{formatStatusLabel(a.assetType)}</strong> · {a.assetName}
+                              {a.assetTag ? ` (${a.assetTag})` : ''}
+                              {a.serialNumber ? ` · S/N: ${a.serialNumber}` : ''}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <span className={`px-2 py-0.5 rounded text-[10px] font-semibold ${getStatusBadgeClass(a.status)}`}>{formatStatusLabel(a.status)}</span>
+                              {hasPerm('onboarding.it.edit') && a.status !== 'RETURNED' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void platformApi
+                                      .updateAssetStatus(a.id, { status: 'RETURNED', conditionAtReturn: 'GOOD' })
+                                      .then(async () => {
+                                        onNotify('success', 'Asset returned to inventory');
+                                        await Promise.all([loadDetail(), onRefresh()]);
+                                      })
+                                  }
+                                  className="px-2 py-0.5 rounded border border-emerald-200 bg-emerald-50 text-emerald-700 text-[10px] font-semibold"
+                                >
+                                  Return
+                                </button>
+                              )}
+                            </div>
                           </div>
                         ))}
                       </div>

@@ -466,6 +466,18 @@ public final class WorkforceDtos {
         private boolean active;
     }
 
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class WorkingDaysPreviewDto {
+        private LocalDate startDate;
+        private LocalDate endDate;
+        private int totalCalendarDays;
+        private int weeklyOffDays;
+        private int companyHolidays;
+        private int scheduledWorkingDays;
+        private String weeklyOffPolicy;
+        private List<HolidayDto> holidays;
+    }
+
     @Data @NoArgsConstructor @AllArgsConstructor
     public static class CreatePayrollPeriodRequest {
         @NotBlank private String name;
@@ -480,7 +492,11 @@ public final class WorkforceDtos {
         private String name;
         private LocalDate startDate;
         private LocalDate endDate;
+        private int totalCalendarDays;
+        private int weeklyOffDays;
+        private int companyHolidays;
         private int scheduledWorkingDays;
+        private String weeklyOffPolicy;
         private PayrollPeriodStatus status;
         private int employeeCount;
         private BigDecimal totalNetSalary;

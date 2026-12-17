@@ -4,7 +4,7 @@ import {
   ArrowLeft,
   Briefcase,
   MapPin,
-  DollarSign,
+  IndianRupee,
   Calendar,
   Clock,
   Users,
@@ -19,9 +19,11 @@ import {
   Trash2,
 } from 'lucide-react';
 import { AppShell, type NavItem, type ToastMessage } from '../components/AppShell';
+import { RichTextContent } from '../components/common/RichTextContent';
 import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal';
 import { platformApi } from '../api/platformApi';
 import { useAuth } from '../context/AuthContext';
+import { formatSalaryRangeDisplay } from '../utils/currency';
 import { buildHrNavItems } from '../utils/hrNavigation';
 import {
   formatDisplayDate,
@@ -267,13 +269,31 @@ export const JobDetailsPage: React.FC = () => {
                   </p>
                 </div>
 
-                <div className="bg-brand-50/70 border border-brand-100 rounded-xl px-4 py-3 text-right shrink-0">
-                  <div className="text-[11px] font-semibold uppercase tracking-wide text-brand-700">
-                    Applications Received
-                  </div>
-                  <div className="text-2xl font-bold text-brand-900 mt-0.5">
-                    {job.applicationCount ?? 0}
-                  </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/dashboard/hr?tab=hiring.ats&jobId=${job.id}`)}
+                    className="group text-left bg-brand-50/70 hover:bg-brand-100/80 border border-brand-200 rounded-xl px-4 py-3 transition cursor-pointer"
+                  >
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-brand-700 group-hover:underline">
+                      Total Applicants →
+                    </div>
+                    <div className="text-2xl font-bold text-brand-900 mt-0.5">
+                      {job.applicationCount ?? 0}
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigate(`/dashboard/hr?tab=hiring.ats&jobId=${job.id}&appliedDate=today`)}
+                    className="group text-left bg-emerald-50/70 hover:bg-emerald-100/80 border border-emerald-200 rounded-xl px-4 py-3 transition cursor-pointer"
+                  >
+                    <div className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700 group-hover:underline">
+                      New Applications Today →
+                    </div>
+                    <div className="text-2xl font-bold text-emerald-900 mt-0.5">
+                      {job.newApplicationsToday ?? 0}
+                    </div>
+                  </button>
                 </div>
               </div>
 
@@ -296,10 +316,10 @@ export const JobDetailsPage: React.FC = () => {
                 </div>
 
                 <div className="flex items-start gap-2.5 p-3 rounded-lg bg-slate-50 border border-slate-100">
-                  <DollarSign className="h-4 w-4 text-slate-400 mt-0.5 shrink-0" />
+                  <IndianRupee className="h-4 w-4 text-slate-400 mt-0.5 shrink-0" />
                   <div>
                     <div className="text-[11px] font-semibold uppercase text-slate-400">Salary / Compensation</div>
-                    <div className="font-medium text-slate-800">{job.salaryRange || 'Not specified'}</div>
+                    <div className="font-medium text-slate-800">{formatSalaryRangeDisplay(job)}</div>
                   </div>
                 </div>
 
@@ -343,17 +363,13 @@ export const JobDetailsPage: React.FC = () => {
 
               <div className="space-y-1.5">
                 <div className="text-xs font-semibold text-slate-700">Description</div>
-                <p className="text-sm text-slate-700 whitespace-pre-line leading-relaxed">
-                  {job.description}
-                </p>
+                <RichTextContent content={job.description} />
               </div>
 
               {job.responsibilities && (
                 <div className="space-y-1.5 border-t border-slate-100 pt-4">
                   <div className="text-xs font-semibold text-slate-700">Key Responsibilities</div>
-                  <p className="text-sm text-slate-700 whitespace-pre-line leading-relaxed">
-                    {job.responsibilities}
-                  </p>
+                  <RichTextContent content={job.responsibilities} />
                 </div>
               )}
             </div>
@@ -405,9 +421,7 @@ export const JobDetailsPage: React.FC = () => {
               {job.requirements && (
                 <div className="space-y-1.5 border-t border-slate-100 pt-4">
                   <div className="text-xs font-semibold text-slate-700">Additional Requirements</div>
-                  <p className="text-sm text-slate-700 whitespace-pre-line leading-relaxed">
-                    {job.requirements}
-                  </p>
+                  <RichTextContent content={job.requirements} />
                 </div>
               )}
             </div>
