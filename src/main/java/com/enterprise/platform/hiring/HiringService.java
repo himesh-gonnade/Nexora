@@ -11,8 +11,6 @@ import com.enterprise.platform.hiring.candidates.Candidate;
 import com.enterprise.platform.hiring.candidates.CandidateRepository;
 import com.enterprise.platform.hiring.candidates.CandidateResume;
 import com.enterprise.platform.hiring.candidates.CandidateResumeRepository;
-import com.enterprise.platform.hiring.candidates.ResumeParserService;
-import com.enterprise.platform.hiring.candidates.dto.CandidateDtos.ParsedResumeResponse;
 import com.enterprise.platform.hiring.dto.HiringDtos.*;
 import com.enterprise.platform.onboarding.OnboardingService;
 import com.enterprise.platform.security.UserPrincipal;
@@ -55,11 +53,11 @@ public class HiringService {
     private final DepartmentRepository departmentRepository;
     private final UserRepository userRepository;
     private final OnboardingService onboardingService;
-    private final ResumeParserService resumeParserService;
     private final CandidateRepository candidateRepository;
     private final CandidateResumeRepository candidateResumeRepository;
     private final WfAttendancePolicyRepository attendancePolicyRepository;
     private final AuditService auditService;
+    private final CandidateNotificationService candidateNotificationService;
     private final EntityManager entityManager;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -1004,6 +1002,23 @@ public class HiringService {
         User scheduler = userRepository.findById(actor.getId())
                 .orElseThrow(() -> ApiException.notFound("User not found"));
 
+        // Lock company row to prevent concurrent double-booking race conditions
+        companyRepository.findByIdForUpdate(companyId)
+                .orElseThrow(() -> ApiException.notFound("Company not found"));
+
+        int duration = request.getDurationMinutes() != null && request.getDurationMinutes() > 0
+                ? request.getDurationMinutes()
+                : 45;
+        validateNoInterviewerConflict(
+                companyId,
+                request.getScheduledAt(),
+                duration,
+                request.getInterviewerName(),
+                request.getInterviewerEmail(),
+                scheduler.getId(),
+                null
+        );
+
         String mode = (request.getInterviewMode() != null && !request.getInterviewMode().isBlank())
                 ? request.getInterviewMode().trim().toUpperCase(Locale.ROOT)
                 : "ONLINE";
@@ -1016,7 +1031,7 @@ public class HiringService {
                 .interviewType(request.getInterviewType())
                 .interviewMode(mode)
                 .scheduledAt(request.getScheduledAt())
-                .durationMinutes(request.getDurationMinutes() != null ? request.getDurationMinutes() : 45)
+                .durationMinutes(duration)
                 .meetingLink(request.getMeetingLink())
                 .location(request.getLocation())
                 .interviewerName(request.getInterviewerName())
@@ -1029,7 +1044,142 @@ public class HiringService {
         auditService.log(companyId, actor.getId(), actor.getEmail(), "INTERVIEW_SCHEDULED",
                 "INTERVIEW", interview.getId().toString(), "Scheduled interview: " + interview.getTitle(), null);
 
+        candidateNotificationService.notifyInterviewScheduled(interview);
+
         return toInterviewResponse(interview);
+    }
+
+    @Transactional(readOnly = true)
+    public InterviewAvailabilityResponse checkInterviewAvailability(
+            Instant scheduledAt,
+            Integer durationMinutes,
+            String interviewerName,
+            String interviewerEmail,
+            UUID excludeInterviewId,
+            UserPrincipal actor
+    ) {
+        UUID companyId = TenantContext.requireCompanyId();
+        int duration = durationMinutes != null && durationMinutes > 0 ? durationMinutes : 45;
+        UUID schedulerId = actor != null ? actor.getId() : null;
+        Interview conflict = findInterviewerConflict(
+                companyId, scheduledAt, duration, interviewerName, interviewerEmail, schedulerId, excludeInterviewId
+        );
+        if (conflict == null) {
+            return InterviewAvailabilityResponse.builder()
+                    .available(true)
+                    .suggestedSlots(List.of())
+                    .build();
+        }
+        int conflictDur = conflict.getDurationMinutes() != null && conflict.getDurationMinutes() > 0
+                ? conflict.getDurationMinutes()
+                : 45;
+        Instant conflictEnd = conflict.getScheduledAt().plusSeconds(conflictDur * 60L);
+
+        List<Instant> suggestions = new ArrayList<>();
+        Instant probe = conflictEnd;
+        for (int i = 0; i < 12 && suggestions.size() < 3; i++) {
+            if (findInterviewerConflict(companyId, probe, duration, interviewerName, interviewerEmail, schedulerId, excludeInterviewId) == null) {
+                suggestions.add(probe);
+                probe = probe.plusSeconds(Math.max(duration, 30) * 60L);
+            } else {
+                probe = probe.plusSeconds(30 * 60L);
+            }
+        }
+
+        return InterviewAvailabilityResponse.builder()
+                .available(false)
+                .conflictMessage("This interviewer already has an interview scheduled during the selected time slot. Please choose another time.")
+                .conflictingInterviewTitle(conflict.getTitle())
+                .conflictingStart(conflict.getScheduledAt())
+                .conflictingEnd(conflictEnd)
+                .suggestedSlots(suggestions)
+                .build();
+    }
+
+    private void validateNoInterviewerConflict(
+            UUID companyId,
+            Instant scheduledAt,
+            int durationMinutes,
+            String interviewerName,
+            String interviewerEmail,
+            UUID schedulerId,
+            UUID excludeInterviewId
+    ) {
+        Interview conflict = findInterviewerConflict(
+                companyId, scheduledAt, durationMinutes, interviewerName, interviewerEmail, schedulerId, excludeInterviewId
+        );
+        if (conflict != null) {
+            throw ApiException.conflict(
+                    "This interviewer already has an interview scheduled during the selected time slot. Please choose another time."
+            );
+        }
+    }
+
+    private Interview findInterviewerConflict(
+            UUID companyId,
+            Instant scheduledAt,
+            int durationMinutes,
+            String interviewerName,
+            String interviewerEmail,
+            UUID schedulerId,
+            UUID excludeInterviewId
+    ) {
+        if (scheduledAt == null) return null;
+        Instant newStart = scheduledAt;
+        Instant newEnd = scheduledAt.plusSeconds(Math.max(durationMinutes, 1) * 60L);
+        String normEmail = interviewerEmail != null ? interviewerEmail.trim().toLowerCase(Locale.ROOT) : "";
+        String normName = interviewerName != null ? interviewerName.trim().toLowerCase(Locale.ROOT) : "";
+
+        List<Interview> activeInterviews = interviewRepository.findAllByCompanyIdAndStatusIn(
+                companyId,
+                List.of(InterviewStatus.SCHEDULED, InterviewStatus.RESCHEDULED, InterviewStatus.IN_PROGRESS)
+        );
+        for (Interview existing : activeInterviews) {
+            if (excludeInterviewId != null && existing.getId().equals(excludeInterviewId)) {
+                continue;
+            }
+            if (!sameInterviewerOrResource(existing, normEmail, normName, schedulerId)) {
+                continue;
+            }
+            int existingDur = existing.getDurationMinutes() != null && existing.getDurationMinutes() > 0
+                    ? existing.getDurationMinutes()
+                    : 45;
+            Instant existingStart = existing.getScheduledAt();
+            Instant existingEnd = existingStart.plusSeconds(existingDur * 60L);
+            if (newStart.isBefore(existingEnd) && newEnd.isAfter(existingStart)) {
+                return existing;
+            }
+        }
+        return null;
+    }
+
+    private boolean sameInterviewerOrResource(
+            Interview existing,
+            String normEmail,
+            String normName,
+            UUID schedulerId
+    ) {
+        String existingEmail = existing.getInterviewerEmail() != null
+                ? existing.getInterviewerEmail().trim().toLowerCase(Locale.ROOT)
+                : "";
+        String existingName = existing.getInterviewerName() != null
+                ? existing.getInterviewerName().trim().toLowerCase(Locale.ROOT)
+                : "";
+
+        if (!normEmail.isEmpty() && !existingEmail.isEmpty()) {
+            return normEmail.equals(existingEmail);
+        }
+        if (!normName.isEmpty() && !existingName.isEmpty()) {
+            return normName.equals(existingName);
+        }
+        if (!normEmail.isEmpty() || !normName.isEmpty()) {
+            // Different or newly specified interviewer vs existing interviewer
+            return false;
+        }
+        // If neither interviewer name nor email is specified on the new booking, check the scheduler
+        return schedulerId != null && existing.getScheduledBy() != null
+                && schedulerId.equals(existing.getScheduledBy().getId())
+                && existingEmail.isEmpty() && existingName.isEmpty();
     }
 
     @Transactional
@@ -1047,6 +1197,30 @@ public class HiringService {
                 || interview.getStatus() == InterviewStatus.NO_SHOW) {
             throw ApiException.badRequest("Only scheduled, in-progress, or rescheduled interviews can be rescheduled");
         }
+
+        companyRepository.findByIdForUpdate(companyId)
+                .orElseThrow(() -> ApiException.notFound("Company not found"));
+
+        int effectiveDuration = request.getDurationMinutes() != null && request.getDurationMinutes() > 0
+                ? request.getDurationMinutes()
+                : (interview.getDurationMinutes() != null ? interview.getDurationMinutes() : 45);
+        String effectiveInterviewerName = request.getInterviewerName() != null
+                ? request.getInterviewerName()
+                : interview.getInterviewerName();
+        String effectiveInterviewerEmail = request.getInterviewerEmail() != null
+                ? request.getInterviewerEmail()
+                : interview.getInterviewerEmail();
+        UUID schedulerId = interview.getScheduledBy() != null ? interview.getScheduledBy().getId() : actor.getId();
+
+        validateNoInterviewerConflict(
+                companyId,
+                request.getScheduledAt(),
+                effectiveDuration,
+                effectiveInterviewerName,
+                effectiveInterviewerEmail,
+                schedulerId,
+                interview.getId()
+        );
 
         interview.setScheduledAt(request.getScheduledAt());
         if (request.getDurationMinutes() != null) {
@@ -1075,6 +1249,7 @@ public class HiringService {
         Interview saved = interviewRepository.save(interview);
         auditService.log(companyId, actor.getId(), actor.getEmail(), "INTERVIEW_RESCHEDULED",
                 "INTERVIEW", saved.getId().toString(), "Rescheduled interview: " + saved.getTitle(), null);
+        candidateNotificationService.notifyInterviewRescheduled(saved);
         return toInterviewResponse(saved);
     }
 
@@ -1095,6 +1270,7 @@ public class HiringService {
         Interview saved = interviewRepository.save(interview);
         auditService.log(companyId, actor.getId(), actor.getEmail(), "INTERVIEW_CANCELLED",
                 "INTERVIEW", saved.getId().toString(), "Cancelled interview: " + saved.getTitle(), null);
+        candidateNotificationService.notifyInterviewCancelled(saved, reason);
         return toInterviewResponse(saved);
     }
 
@@ -1249,6 +1425,45 @@ public class HiringService {
                 throw ApiException.badRequest("Unsupported file MIME type (" + normalizedMime + "). Allowed formats: PDF, JPG, JPEG, PNG, DOC, DOCX.");
             }
         }
+        try {
+            validateFileSignature(file.getBytes(), lowerName);
+        } catch (IOException e) {
+            throw ApiException.badRequest("Unable to read uploaded file content");
+        }
+    }
+
+    private static void validateFileSignature(byte[] bytes, String lowerName) {
+        if (bytes == null || bytes.length < 4) {
+            throw ApiException.badRequest("Uploaded file appears empty or corrupted");
+        }
+        if (lowerName.endsWith(".pdf")) {
+            boolean isPdf = bytes[0] == '%' && bytes[1] == 'P' && bytes[2] == 'D' && bytes[3] == 'F';
+            if (!isPdf) {
+                throw ApiException.badRequest("Invalid PDF file signature. Please upload a valid PDF document.");
+            }
+        } else if (lowerName.endsWith(".png")) {
+            boolean isPng = (bytes[0] & 0xFF) == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G';
+            if (!isPng) {
+                throw ApiException.badRequest("Invalid PNG image signature. Please upload a valid PNG file.");
+            }
+        } else if (lowerName.endsWith(".jpg") || lowerName.endsWith(".jpeg")) {
+            boolean isJpg = (bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xD8 && (bytes[2] & 0xFF) == 0xFF;
+            if (!isJpg) {
+                throw ApiException.badRequest("Invalid JPEG image signature. Please upload a valid JPG/JPEG file.");
+            }
+        } else if (lowerName.endsWith(".docx")) {
+            boolean isZip = (bytes[0] & 0xFF) == 0x50 && (bytes[1] & 0xFF) == 0x4B
+                    && (bytes[2] & 0xFF) == 0x03 && (bytes[3] & 0xFF) == 0x04;
+            if (!isZip) {
+                throw ApiException.badRequest("Invalid DOCX file signature. Please upload a valid Word (.docx) document.");
+            }
+        } else if (lowerName.endsWith(".doc")) {
+            boolean isOle = (bytes[0] & 0xFF) == 0xD0 && (bytes[1] & 0xFF) == 0xCF
+                    && (bytes[2] & 0xFF) == 0x11 && (bytes[3] & 0xFF) == 0xE0;
+            if (!isOle) {
+                throw ApiException.badRequest("Invalid DOC file signature. Please upload a valid Word (.doc) document.");
+            }
+        }
     }
 
     public static String resolveContentType(String filename, String rawContentType) {
@@ -1261,29 +1476,149 @@ public class HiringService {
         return rawContentType != null && !rawContentType.isBlank() ? rawContentType : "application/octet-stream";
     }
 
+    private static final java.util.regex.Pattern EMAIL_PATTERN =
+            java.util.regex.Pattern.compile("^[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}$");
+    private static final java.util.regex.Pattern PHONE_PATTERN =
+            java.util.regex.Pattern.compile("^\\d{10}$");
+    private static final java.util.regex.Pattern ALPHA_NAME_PATTERN =
+            java.util.regex.Pattern.compile("^[\\p{L}\\s.'\\-]+$");
+    private static final java.util.regex.Pattern PIN_CODE_PATTERN =
+            java.util.regex.Pattern.compile("^\\d{6}$");
+    private static final java.util.regex.Pattern HAS_LETTER_PATTERN =
+            java.util.regex.Pattern.compile(".*\\p{L}.*");
+
+    private boolean isValidEmail(String email) {
+        return email != null && EMAIL_PATTERN.matcher(email.trim()).matches();
+    }
+
+    private boolean isValidName(String name) {
+        if (name == null || name.isBlank()) return false;
+        String trimmed = name.trim();
+        return ALPHA_NAME_PATTERN.matcher(trimmed).matches() && HAS_LETTER_PATTERN.matcher(trimmed).matches();
+    }
+
+    private boolean isValidPhone(String phone) {
+        if (phone == null || phone.isBlank()) return false;
+        return PHONE_PATTERN.matcher(phone.trim()).matches();
+    }
+
+    private boolean isValidPostalCode(String postalCode) {
+        return postalCode != null && PIN_CODE_PATTERN.matcher(postalCode.trim()).matches();
+    }
+
+    private boolean isValidSkills(String skillsRaw) {
+        if (skillsRaw == null || skillsRaw.isBlank()) return false;
+        String[] tokens = skillsRaw.split(",");
+        boolean hasAny = false;
+        for (String token : tokens) {
+            String trimmed = token.trim();
+            if (trimmed.isEmpty()) continue;
+            hasAny = true;
+            if (!HAS_LETTER_PATTERN.matcher(trimmed).matches()) {
+                return false;
+            }
+        }
+        return hasAny;
+    }
+
+    private boolean isValidUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.isBlank()) return true;
+        try {
+            java.net.URI uri = java.net.URI.create(rawUrl.trim());
+            String scheme = uri.getScheme();
+            return scheme != null
+                    && (scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))
+                    && uri.getHost() != null
+                    && !uri.getHost().isBlank();
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
+    private boolean looksLikeRawPdf(String text) {
+        if (text == null) return false;
+        return text.contains("%PDF-") || text.contains("ReportLab") || text.contains("1 0 obj") || text.contains("/BaseFont");
+    }
+
     @Transactional
     public CandidateProfileResponse updateCandidateProfile(CandidateProfileRequest request, UserPrincipal principal) {
         User user = userRepository.findById(principal.getId())
                 .orElseThrow(() -> ApiException.notFound("User not found"));
 
-        boolean userChanged = false;
-        if (request.getFullName() != null && !request.getFullName().isBlank()) {
-            user.setFullName(request.getFullName().trim());
-            userChanged = true;
+        String fullName = request.getFullName() != null ? request.getFullName().trim() : "";
+        if (!isValidName(fullName)) {
+            throw ApiException.badRequest("Please enter a valid name without numbers.");
         }
-        if (request.getPhone() != null) {
-            user.setPhone(request.getPhone().trim());
-            userChanged = true;
+        String email = request.getEmail() != null && !request.getEmail().isBlank()
+                ? request.getEmail().trim().toLowerCase(Locale.ROOT)
+                : user.getEmail();
+        if (!isValidEmail(email)) {
+            throw ApiException.badRequest("Please enter a valid email address.");
         }
-        if (userChanged) {
-            userRepository.save(user);
+        if (!email.equalsIgnoreCase(user.getEmail()) && userRepository.existsByEmailIgnoreCase(email)) {
+            throw ApiException.conflict("This email address is already registered to another account");
         }
+        String phone = request.getPhone() != null ? request.getPhone().trim() : "";
+        if (!isValidPhone(phone)) {
+            throw ApiException.badRequest("Please enter a valid 10-digit mobile number.");
+        }
+        String address = request.getAddress() != null ? request.getAddress().trim() : "";
+        if (address.isEmpty()) {
+            throw ApiException.badRequest("Complete Address is required.");
+        }
+        String city = request.getCity() != null ? request.getCity().trim() : "";
+        if (!city.isEmpty() && !isValidName(city)) {
+            throw ApiException.badRequest("Please enter a valid city name without numbers.");
+        }
+        String state = request.getState() != null ? request.getState().trim() : "";
+        if (!state.isEmpty() && !isValidName(state)) {
+            throw ApiException.badRequest("Please enter a valid state name without numbers.");
+        }
+        String postalCode = request.getPostalCode() != null ? request.getPostalCode().trim() : "";
+        if (!postalCode.isEmpty() && !isValidPostalCode(postalCode)) {
+            throw ApiException.badRequest("Please enter a valid 6-digit Indian PIN code.");
+        }
+        String skills = request.getSkills() != null ? request.getSkills().trim() : "";
+        String primarySkills = request.getPrimarySkills() != null ? request.getPrimarySkills().trim() : "";
+        boolean hasSkills = !skills.isEmpty() || !primarySkills.isEmpty();
+        if (!hasSkills) {
+            throw ApiException.badRequest("Please enter valid skill names.");
+        }
+        if ((!skills.isEmpty() && !isValidSkills(skills)) || (!primarySkills.isEmpty() && !isValidSkills(primarySkills))) {
+            throw ApiException.badRequest("Please enter valid skill names.");
+        }
+        if (request.getEducationalQualification() == null || request.getEducationalQualification().isBlank()) {
+            throw ApiException.badRequest("Education qualification is required.");
+        }
+        if (request.getExperienceYears() != null && request.getExperienceYears() < 0) {
+            throw ApiException.badRequest("Experience years must be a non-negative number.");
+        }
+        if (request.getRelevantExperienceYears() != null && request.getRelevantExperienceYears() < 0) {
+            throw ApiException.badRequest("Relevant experience years must be a non-negative number.");
+        }
+        if (request.getGraduationYear() != null) {
+            int maxGradYear = java.time.Year.now().getValue() + 6;
+            if (request.getGraduationYear() < 1950 || request.getGraduationYear() > maxGradYear) {
+                throw ApiException.badRequest("Please enter a valid 4-digit graduation year between 1950 and " + maxGradYear + ".");
+            }
+        }
+        if (!isValidUrl(request.getLinkedinUrl())) {
+            throw ApiException.badRequest("Please enter a valid LinkedIn URL (starting with http:// or https://).");
+        }
+        if (!isValidUrl(request.getPortfolioUrl())) {
+            throw ApiException.badRequest("Please enter a valid Portfolio URL (starting with http:// or https://).");
+        }
+
+        user.setFullName(fullName);
+        user.setEmail(email);
+        user.setPhone(phone);
+        userRepository.save(user);
 
         CandidateProfile profile = candidateProfileRepository.findByUserId(user.getId())
                 .orElseGet(() -> CandidateProfile.builder().user(user).build());
 
         profile.setHeadline(request.getHeadline());
-        profile.setSummary(request.getSummary());
+        profile.setSummary(looksLikeRawPdf(request.getSummary()) ? null : request.getSummary());
         profile.setSkills(request.getSkills());
         profile.setPrimarySkills(request.getPrimarySkills());
         profile.setExperienceYears(request.getExperienceYears());
@@ -1299,15 +1634,26 @@ public class HiringService {
         profile.setNoticePeriodDays(request.getNoticePeriodDays());
         profile.setEarliestJoiningDate(request.getEarliestJoiningDate());
         profile.setServingNoticePeriod(request.getServingNoticePeriod());
-        profile.setEducationalQualification(request.getEducationalQualification());
+        profile.setEducationalQualification(request.getEducationalQualification().trim());
         profile.setSpecialization(request.getSpecialization());
         profile.setCertifications(request.getCertifications());
         profile.setLocation(request.getLocation());
+        profile.setAddress(address);
+        profile.setCity(request.getCity() != null ? request.getCity().trim() : null);
+        profile.setState(request.getState() != null ? request.getState().trim() : null);
+        profile.setCountry(request.getCountry() != null ? request.getCountry().trim() : null);
+        profile.setPostalCode(request.getPostalCode() != null ? request.getPostalCode().trim() : null);
         if (request.getResumeFilename() != null && profile.getResumeData() == null) {
             profile.setResumeFilename(request.getResumeFilename());
         }
-        profile.setResumeUrl(request.getResumeUrl());
-        profile.setLinkedinUrl(request.getLinkedinUrl());
+        profile.setResumeUrl(request.getResumeUrl() != null ? request.getResumeUrl().trim() : null);
+        profile.setLinkedinUrl(request.getLinkedinUrl() != null && !request.getLinkedinUrl().isBlank()
+                ? request.getLinkedinUrl().trim()
+                : null);
+        profile.setPortfolioUrl(request.getPortfolioUrl() != null && !request.getPortfolioUrl().isBlank()
+                ? request.getPortfolioUrl().trim()
+                : null);
+        profile.setGraduationYear(request.getGraduationYear());
 
         CandidateProfile saved = candidateProfileRepository.save(profile);
         return toCandidateProfileResponse(user, saved);
@@ -1335,72 +1681,8 @@ public class HiringService {
         profile.setResumeSizeBytes(file.getSize());
         profile.setResumeUploadedAt(Instant.now());
 
-        // Auto-fill any empty profile fields from the uploaded resume so the candidate does not have to re-enter them
-        applyParsedResumeToProfile(user, profile, originalFilename, fileBytes);
-
-        userRepository.save(user);
         CandidateProfile saved = candidateProfileRepository.save(profile);
         return toCandidateProfileResponse(user, saved);
-    }
-
-    private void applyParsedResumeToProfile(User user, CandidateProfile profile, String filename, byte[] fileBytes) {
-        ParsedResumeResponse parsed;
-        try {
-            parsed = resumeParserService.parseBytes(filename, fileBytes);
-        } catch (Exception ignored) {
-            return;
-        }
-        if (parsed == null) {
-            return;
-        }
-        if (isBlank(user.getFullName()) && !isBlank(parsed.getFullName())) {
-            user.setFullName(parsed.getFullName().trim());
-        }
-        if (isBlank(user.getPhone()) && !isBlank(parsed.getPhone())) {
-            user.setPhone(parsed.getPhone().trim());
-        }
-        if (isBlank(profile.getCurrentDesignation()) && !isBlank(parsed.getCurrentDesignation())) {
-            profile.setCurrentDesignation(parsed.getCurrentDesignation().trim());
-        }
-        if (isBlank(profile.getHeadline()) && !isBlank(parsed.getCurrentDesignation())) {
-            profile.setHeadline(parsed.getCurrentDesignation().trim());
-        }
-        if (isBlank(profile.getCurrentCompany()) && !isBlank(parsed.getCurrentCompany())) {
-            profile.setCurrentCompany(parsed.getCurrentCompany().trim());
-        }
-        if (profile.getExperienceYears() == null && parsed.getTotalExperienceYears() != null) {
-            profile.setExperienceYears((int) Math.round(parsed.getTotalExperienceYears()));
-        }
-        if (isBlank(profile.getSkills()) && !isBlank(parsed.getSkillsSummary())) {
-            profile.setSkills(parsed.getSkillsSummary().trim());
-        }
-        if (isBlank(profile.getPrimarySkills()) && !isBlank(parsed.getSkillsSummary())) {
-            profile.setPrimarySkills(parsed.getSkillsSummary().trim());
-        }
-        if (profile.getCurrentCtc() == null && parsed.getCurrentCtc() != null) {
-            profile.setCurrentCtc(parsed.getCurrentCtc());
-        }
-        if (profile.getExpectedCtc() == null && parsed.getExpectedCtc() != null) {
-            profile.setExpectedCtc(parsed.getExpectedCtc());
-        }
-        if (isBlank(profile.getNoticePeriod()) && !isBlank(parsed.getNoticePeriod())) {
-            profile.setNoticePeriod(parsed.getNoticePeriod().trim());
-        }
-        if (profile.getNoticePeriodDays() == null && parsed.getNoticePeriodDays() != null) {
-            profile.setNoticePeriodDays(parsed.getNoticePeriodDays());
-        }
-        if (isBlank(profile.getEducationalQualification()) && !isBlank(parsed.getHighestEducation())) {
-            profile.setEducationalQualification(parsed.getHighestEducation().trim());
-        }
-        if (isBlank(profile.getLocation()) && !isBlank(parsed.getLocation())) {
-            profile.setLocation(parsed.getLocation().trim());
-        }
-        if (isBlank(profile.getLinkedinUrl()) && !isBlank(parsed.getLinkedinUrl())) {
-            profile.setLinkedinUrl(parsed.getLinkedinUrl().trim());
-        }
-        if (isBlank(profile.getSummary()) && !isBlank(parsed.getSummary())) {
-            profile.setSummary(parsed.getSummary().trim());
-        }
     }
 
     private boolean isBlank(String val) {
@@ -1629,20 +1911,20 @@ public class HiringService {
                 "CANDIDATE_APPLIED", "JOB_APPLICATION", app.getId().toString(),
                 "Applied to job: " + job.getTitle(), null);
 
-        return toApplicationResponse(app);
+        return toCandidateApplicationResponse(app);
     }
 
     @Transactional(readOnly = true)
     public List<ApplicationResponse> listCandidateApplications(UserPrincipal principal) {
         return applicationRepository.findAllByCandidateIdOrderByAppliedAtDesc(principal.getId()).stream()
-                .map(this::toApplicationResponse)
+                .map(this::toCandidateApplicationResponse)
                 .toList();
     }
 
     @Transactional(readOnly = true)
     public List<InterviewResponse> listCandidateInterviews(UserPrincipal principal) {
         return interviewRepository.findAllByApplicationCandidateIdOrderByScheduledAtAsc(principal.getId()).stream()
-                .map(this::toInterviewResponse)
+                .map(this::toCandidateInterviewResponse)
                 .toList();
     }
 
@@ -1860,6 +2142,9 @@ public class HiringService {
                 .id(j.getId())
                 .companyId(j.getCompany().getId())
                 .companyName(j.getCompany().getName())
+                .companyIndustry(j.getCompany().getIndustry())
+                .companySize(j.getCompany().getSize())
+                .companyDomain(j.getCompany().getDomain())
                 .departmentId(j.getDepartment() != null ? j.getDepartment().getId() : null)
                 .departmentName(j.getDepartment() != null ? j.getDepartment().getName() : null)
                 .title(j.getTitle())
@@ -1891,13 +2176,60 @@ public class HiringService {
 
     private CandidateProfileResponse toCandidateProfileResponse(User u, CandidateProfile p) {
         boolean hasFile = p != null && p.getResumeData() != null && p.getResumeData().length > 0;
+        String cleanSummary = (p != null && !looksLikeRawPdf(p.getSummary())) ? p.getSummary() : null;
+
+        List<String> completedSections = new ArrayList<>();
+        List<String> incompleteSections = new ArrayList<>();
+        int pct = 0;
+
+        boolean basicDone = !isBlank(u.getFullName()) && isValidEmail(u.getEmail());
+        if (basicDone) { pct += 25; completedSections.add("Basic Information"); }
+        else { incompleteSections.add("Basic Information"); }
+
+        boolean contactDone = isValidPhone(u.getPhone()) && p != null && !isBlank(p.getAddress());
+        if (contactDone) { pct += 20; completedSections.add("Contact Information"); }
+        else { incompleteSections.add("Contact Information"); }
+
+        boolean summaryDone = !isBlank(cleanSummary);
+        if (summaryDone) { pct += 10; completedSections.add("Professional Summary"); }
+        else { incompleteSections.add("Professional Summary"); }
+
+        boolean skillsDone = p != null && (!isBlank(p.getSkills()) || !isBlank(p.getPrimarySkills()));
+        if (skillsDone) { pct += 15; completedSections.add("Skills"); }
+        else { incompleteSections.add("Skills"); }
+
+        boolean eduDone = p != null && !isBlank(p.getEducationalQualification());
+        if (eduDone) { pct += 15; completedSections.add("Education"); }
+        else { incompleteSections.add("Education"); }
+
+        boolean expDone = p != null && (p.getExperienceYears() != null || !isBlank(p.getCurrentDesignation()) || !isBlank(p.getCurrentCompany()));
+        if (expDone) { pct += 10; completedSections.add("Work Experience"); }
+        else { incompleteSections.add("Work Experience"); }
+
+        if (hasFile) { pct += 5; completedSections.add("Resume"); }
+        else { incompleteSections.add("Resume"); }
+
+        List<String> missingMandatory = new ArrayList<>();
+        if (isBlank(u.getFullName())) missingMandatory.add("Full Name");
+        if (!isValidEmail(u.getEmail())) missingMandatory.add("Email Address");
+        if (!isValidPhone(u.getPhone())) missingMandatory.add("Phone Number");
+        if (p == null || isBlank(p.getAddress())) missingMandatory.add("Complete Address");
+        if (!skillsDone) missingMandatory.add("Skills");
+        if (!eduDone) missingMandatory.add("Education");
+        if (!hasFile) missingMandatory.add("Resume");
+
         return CandidateProfileResponse.builder()
                 .userId(u.getId())
                 .fullName(u.getFullName())
                 .email(u.getEmail())
                 .phone(u.getPhone())
+                .address(p != null ? p.getAddress() : null)
+                .city(p != null ? p.getCity() : null)
+                .state(p != null ? p.getState() : null)
+                .country(p != null ? p.getCountry() : null)
+                .postalCode(p != null ? p.getPostalCode() : null)
                 .headline(p != null ? p.getHeadline() : null)
-                .summary(p != null ? p.getSummary() : null)
+                .summary(cleanSummary)
                 .skills(p != null ? p.getSkills() : null)
                 .primarySkills(p != null ? p.getPrimarySkills() : null)
                 .experienceYears(p != null ? p.getExperienceYears() : null)
@@ -1924,7 +2256,35 @@ public class HiringService {
                 .resumeUploadedAt(p != null ? p.getResumeUploadedAt() : null)
                 .hasUploadedResume(hasFile)
                 .linkedinUrl(p != null ? p.getLinkedinUrl() : null)
+                .portfolioUrl(p != null ? p.getPortfolioUrl() : null)
+                .graduationYear(p != null ? p.getGraduationYear() : null)
+                .profileCompletionPercent(pct)
+                .profileComplete(missingMandatory.isEmpty())
+                .completedSections(completedSections)
+                .incompleteSections(incompleteSections)
+                .missingMandatoryFields(missingMandatory)
                 .build();
+    }
+
+    private ApplicationResponse toCandidateApplicationResponse(JobApplication a) {
+        ApplicationResponse full = toApplicationResponse(a);
+        full.setHrNotes(null);
+        if (full.getInterviews() != null) {
+            full.getInterviews().forEach(i -> {
+                i.setFeedback(null);
+                i.setRating(null);
+                i.setOutcome(null);
+            });
+        }
+        return full;
+    }
+
+    private InterviewResponse toCandidateInterviewResponse(Interview i) {
+        InterviewResponse full = toInterviewResponse(i);
+        full.setFeedback(null);
+        full.setRating(null);
+        full.setOutcome(null);
+        return full;
     }
 
     private ApplicationResponse toApplicationResponse(JobApplication a) {

@@ -17,15 +17,31 @@ import {
   Clock,
   Eye,
   XCircle,
+  Bell,
+  ArrowLeft,
+  Building2,
+  Users,
+  Globe,
 } from 'lucide-react';
 import { AppShell, type ToastMessage } from '../components/AppShell';
+import { NumericInput } from '../components/common/NumericInput';
 import { RichTextContent } from '../components/common/RichTextContent';
 import { DEFAULT_PIPELINE_STAGES } from '../components/PipelineBuilder';
 import { platformApi } from '../api/platformApi';
 import { formatSalaryRangeDisplay } from '../utils/currency';
+import {
+  validateCandidateEmail,
+  validateCandidateName,
+  validateCandidateSkills,
+  validateGraduationYear,
+  validateHttpUrl,
+  validateIndianPhone,
+  validateIndianPostalCode,
+  validateResumeFileClient,
+} from '../utils/candidateValidation';
 import type {
+  CandidateNotification,
   CandidateProfile,
-  EmploymentType,
   Interview,
   JobApplication,
   JobOpening,
@@ -50,8 +66,15 @@ export const CandidateDashboard: React.FC = () => {
   const [applications, setApplications] = useState<JobApplication[]>([]);
   const [interviews, setInterviews] = useState<Interview[]>([]);
   const [offers, setOffers] = useState<OfferLetter[]>([]);
+  const [notifications, setNotifications] = useState<CandidateNotification[]>([]);
   const [profile, setProfile] = useState<CandidateProfile | null>(null);
+  const [savedProfile, setSavedProfile] = useState<CandidateProfile | null>(null);
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileErrors, setProfileErrors] = useState<Record<string, string>>({});
   const [search, setSearch] = useState('');
+  const [selectedJob, setSelectedJob] = useState<JobOpening | null>(null);
+  const [resumePreview, setResumePreview] = useState<{ url: string; filename: string; contentType: string } | null>(null);
 
   // Apply modal state
   const [applyingJob, setApplyingJob] = useState<JobOpening | null>(null);
@@ -72,18 +95,21 @@ export const CandidateDashboard: React.FC = () => {
 
   const loadData = useCallback(async () => {
     try {
-      const [j, a, i, o, p] = await Promise.all([
+      const [j, a, i, o, p, n] = await Promise.all([
         platformApi.browsePublishedJobs(),
         platformApi.listCandidateApplications(),
         platformApi.listCandidateInterviews(),
         platformApi.listCandidateOffers(),
         platformApi.getCandidateProfile(),
+        platformApi.listCandidateNotifications().catch(() => [] as CandidateNotification[]),
       ]);
       setJobs(j);
       setApplications(a);
       setInterviews(i);
       setOffers(o);
       setProfile(p);
+      setSavedProfile(p);
+      setNotifications(n);
     } catch {
       setToast({ type: 'error', text: 'Failed to load candidate portal data' });
     }
@@ -94,18 +120,21 @@ export const CandidateDashboard: React.FC = () => {
   }, [loadData]);
 
   const profileCompleteness = useMemo(() => {
-    if (!profile) return { percent: 0, missing: ['Profile'] };
-    const checks = [
-      { label: 'Headline', ok: Boolean(profile.headline?.trim()) },
-      { label: 'Skills', ok: Boolean(profile.skills?.trim()) },
-      { label: 'Experience', ok: profile.experienceYears !== undefined && profile.experienceYears !== null },
-      { label: 'Summary', ok: Boolean(profile.summary?.trim()) },
-      { label: 'Resume', ok: Boolean(profile.hasUploadedResume || profile.resumeUrl?.trim()) },
-    ];
-    const done = checks.filter((c) => c.ok).length;
+    if (!profile) {
+      return {
+        percent: 0,
+        complete: false,
+        completedSections: [] as string[],
+        incompleteSections: [] as string[],
+        missingMandatory: ['Full Name', 'Email Address', 'Phone Number', 'Complete Address', 'Skills', 'Education', 'Resume'],
+      };
+    }
     return {
-      percent: Math.round((done / checks.length) * 100),
-      missing: checks.filter((c) => !c.ok).map((c) => c.label),
+      percent: profile.profileCompletionPercent ?? 0,
+      complete: Boolean(profile.profileComplete),
+      completedSections: profile.completedSections ?? [],
+      incompleteSections: profile.incompleteSections ?? [],
+      missingMandatory: profile.missingMandatoryFields ?? [],
     };
   }, [profile]);
 
@@ -209,6 +238,39 @@ export const CandidateDashboard: React.FC = () => {
       setToast({ type: 'error', text: 'Please upload your resume before submitting this application.' });
       return;
     }
+    if (applicationResumeFile) {
+      const fileErr = validateResumeFileClient(applicationResumeFile);
+      if (fileErr) {
+        setToast({ type: 'error', text: fileErr });
+        return;
+      }
+    }
+    // Field-level validation for application form responses matching candidate fields
+    for (const field of applyingJob.applicationFormFields || []) {
+      if (isResumeFormField(field)) continue;
+      const val = (formResponses[field.key] || '').trim();
+      const key = field.key.toLowerCase();
+      if (!val && !field.required) continue;
+      if (key.includes('full_name') || key.includes('fullname') || key.includes('candidate_name')) {
+        const err = validateCandidateName(val, field.required);
+        if (err) { setToast({ type: 'error', text: err }); return; }
+      } else if (key.includes('email')) {
+        const err = validateCandidateEmail(val, field.required);
+        if (err) { setToast({ type: 'error', text: err }); return; }
+      } else if (key.includes('phone') || key.includes('mobile')) {
+        const err = validateIndianPhone(val, field.required);
+        if (err) { setToast({ type: 'error', text: err }); return; }
+      } else if (key.includes('postal') || key.includes('pin')) {
+        const err = validateIndianPostalCode(val);
+        if (err) { setToast({ type: 'error', text: err }); return; }
+      } else if (key.includes('skill')) {
+        const err = validateCandidateSkills(val, field.required);
+        if (err) { setToast({ type: 'error', text: err }); return; }
+      } else if (key.includes('linkedin') || key.includes('portfolio')) {
+        const err = validateHttpUrl(val, field.label);
+        if (err) { setToast({ type: 'error', text: err }); return; }
+      }
+    }
     setSubmittingApply(true);
     try {
       await platformApi.applyForJob(applyingJob.id, coverLetter.trim() || undefined, formResponses, applicationResumeFile);
@@ -225,28 +287,132 @@ export const CandidateDashboard: React.FC = () => {
     }
   };
 
+  const validateProfileForm = (p: CandidateProfile): Record<string, string> => {
+    const errs: Record<string, string> = {};
+    const nameErr = validateCandidateName(p.fullName, true, 'Full Name');
+    if (nameErr) errs.fullName = nameErr;
+    const emailErr = validateCandidateEmail(p.email, true);
+    if (emailErr) errs.email = emailErr;
+    const phoneErr = validateIndianPhone(p.phone, true);
+    if (phoneErr) errs.phone = phoneErr;
+    if (!p.address?.trim()) errs.address = 'Complete Address is required.';
+    const cityErr = validateCandidateName(p.city, false, 'City');
+    if (cityErr) errs.city = cityErr;
+    const stateErr = validateCandidateName(p.state, false, 'State');
+    if (stateErr) errs.state = stateErr;
+    const pinErr = validateIndianPostalCode(p.postalCode);
+    if (pinErr) errs.postalCode = pinErr;
+    const skillsErr = validateCandidateSkills(p.skills || p.primarySkills, true);
+    if (skillsErr) errs.skills = skillsErr;
+    if (!p.educationalQualification?.trim()) errs.educationalQualification = 'Education qualification is required.';
+    const gradErr = validateGraduationYear(p.graduationYear);
+    if (gradErr) errs.graduationYear = gradErr;
+    const linkedinErr = validateHttpUrl(p.linkedinUrl, 'LinkedIn URL');
+    if (linkedinErr) errs.linkedinUrl = linkedinErr;
+    const portfolioErr = validateHttpUrl(p.portfolioUrl, 'Portfolio URL');
+    if (portfolioErr) errs.portfolioUrl = portfolioErr;
+    if (!p.hasUploadedResume) errs.resume = 'Resume upload is required.';
+    return errs;
+  };
+
+  const validateSingleProfileField = (field: string, p: CandidateProfile) => {
+    const all = validateProfileForm(p);
+    setProfileErrors((prev) => {
+      const next = { ...prev };
+      if (all[field]) next[field] = all[field];
+      else delete next[field];
+      return next;
+    });
+  };
+
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!profile) return;
+    const errs = validateProfileForm(profile);
+    setProfileErrors(errs);
+    if (Object.keys(errs).length > 0) {
+      const firstErr = Object.values(errs)[0];
+      setToast({ type: 'error', text: firstErr });
+      return;
+    }
+    setSavingProfile(true);
     try {
       const updated = await platformApi.updateCandidateProfile(profile);
       setProfile(updated);
-      setToast({ type: 'success', text: 'Profile & resume details updated' });
-    } catch {
-      setToast({ type: 'error', text: 'Failed to update profile' });
+      setSavedProfile(updated);
+      setEditingProfile(false);
+      setProfileErrors({});
+      setToast({ type: 'success', text: 'Profile updated successfully' });
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setToast({ type: 'error', text: msg || 'Failed to update profile' });
+    } finally {
+      setSavingProfile(false);
     }
+  };
+
+  const handleCancelEditProfile = () => {
+    if (savedProfile) {
+      setProfile(savedProfile);
+    }
+    setProfileErrors({});
+    setEditingProfile(false);
   };
 
   const handleResumeUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const clientErr = validateResumeFileClient(file);
+    if (clientErr) {
+      setToast({ type: 'error', text: clientErr });
+      e.target.value = '';
+      return;
+    }
     setUploadingResume(true);
     try {
       const updated = await platformApi.uploadCandidateResume(file);
-      setProfile(updated);
+      setProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              hasUploadedResume: updated.hasUploadedResume,
+              resumeFilename: updated.resumeFilename,
+              resumeContentType: updated.resumeContentType,
+              resumeSizeBytes: updated.resumeSizeBytes,
+              resumeUploadedAt: updated.resumeUploadedAt,
+              profileCompletionPercent: updated.profileCompletionPercent,
+              profileComplete: updated.profileComplete,
+              completedSections: updated.completedSections,
+              incompleteSections: updated.incompleteSections,
+              missingMandatoryFields: updated.missingMandatoryFields,
+            }
+          : updated
+      );
+      setSavedProfile((prev) =>
+        prev
+          ? {
+              ...prev,
+              hasUploadedResume: updated.hasUploadedResume,
+              resumeFilename: updated.resumeFilename,
+              resumeContentType: updated.resumeContentType,
+              resumeSizeBytes: updated.resumeSizeBytes,
+              resumeUploadedAt: updated.resumeUploadedAt,
+              profileCompletionPercent: updated.profileCompletionPercent,
+              profileComplete: updated.profileComplete,
+              completedSections: updated.completedSections,
+              incompleteSections: updated.incompleteSections,
+              missingMandatoryFields: updated.missingMandatoryFields,
+            }
+          : updated
+      );
+      setProfileErrors((prev) => {
+        const next = { ...prev };
+        delete next.resume;
+        return next;
+      });
       setToast({
         type: 'success',
-        text: `Resume "${file.name}" uploaded and available profile fields were auto-filled from your resume.`,
+        text: `Resume "${file.name}" uploaded successfully.`,
       });
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
@@ -277,6 +443,7 @@ export const CandidateDashboard: React.FC = () => {
     try {
       const updated = await platformApi.deleteCandidateResume();
       setProfile(updated);
+      setSavedProfile(updated);
       setToast({ type: 'success', text: 'Uploaded resume removed' });
     } catch {
       setToast({ type: 'error', text: 'Failed to remove resume' });
@@ -307,10 +474,19 @@ export const CandidateDashboard: React.FC = () => {
 
   const handleViewProfileResume = async () => {
     try {
-      const blob = await platformApi.downloadOwnResume();
+      const blob = await platformApi.downloadOwnResume(true);
       const url = URL.createObjectURL(blob);
-      window.open(url, '_blank', 'noopener,noreferrer');
-      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      const filename = profile?.resumeFilename || 'resume.pdf';
+      const contentType = profile?.resumeContentType || blob.type || 'application/pdf';
+      if (contentType.includes('pdf') || contentType.startsWith('image/')) {
+        setResumePreview((prev) => {
+          if (prev?.url) URL.revokeObjectURL(prev.url);
+          return { url, filename, contentType };
+        });
+      } else {
+        window.open(url, '_blank', 'noopener,noreferrer');
+        setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      }
     } catch {
       setToast({ type: 'error', text: 'Failed to open profile resume' });
     }
@@ -391,6 +567,13 @@ export const CandidateDashboard: React.FC = () => {
         { id: 'applications', label: 'My Applications', icon: <FileText className="h-4 w-4" /> },
         { id: 'interviews', label: 'Interviews', icon: <Calendar className="h-4 w-4" /> },
         {
+          id: 'notifications',
+          label: notifications.filter((n) => !n.read).length > 0
+            ? `Notifications (${notifications.filter((n) => !n.read).length})`
+            : 'Notifications',
+          icon: <Bell className="h-4 w-4" />,
+        },
+        {
           id: 'offers',
           label: pendingOffers.length > 0 ? `Offer Letters (${pendingOffers.length})` : 'Offer Letters',
           icon: <Award className="h-4 w-4" />,
@@ -398,10 +581,37 @@ export const CandidateDashboard: React.FC = () => {
         { id: 'profile', label: 'My Profile & Resume', icon: <User className="h-4 w-4" /> },
       ]}
       activeTab={activeTab}
-      onTabChange={setActiveTab}
+      onTabChange={(tab) => {
+        setActiveTab(tab);
+        if (tab !== 'jobs') setSelectedJob(null);
+      }}
       toast={toast}
       onDismissToast={() => setToast(null)}
     >
+      {/* Unread Interview Notification Banner */}
+      {notifications.some((n) => !n.read) && activeTab !== 'notifications' && (
+        <div className="mb-4 bg-indigo-50 border border-indigo-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 text-sm text-indigo-900">
+            <Bell className="h-4 w-4 mt-0.5 text-indigo-600 shrink-0" />
+            <div>
+              <span className="font-semibold">
+                You have {notifications.filter((n) => !n.read).length} unread interview notification(s).
+              </span>{' '}
+              <span className="text-indigo-800">
+                View your interview schedule, meeting link, and reporting instructions.
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveTab('notifications')}
+            className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700"
+          >
+            View Notifications
+          </button>
+        </div>
+      )}
+
       {/* Pending Offer Notification Banner */}
       {pendingOffers.length > 0 && activeTab !== 'offers' && (
         <div className="mb-4 bg-emerald-50 border border-emerald-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
@@ -434,7 +644,9 @@ export const CandidateDashboard: React.FC = () => {
             <div>
               <span className="font-semibold">Your profile is {profileCompleteness.percent}% complete.</span>{' '}
               <span className="text-amber-800">
-                Missing: {profileCompleteness.missing.join(', ')}. HR sees your profile and resume when you apply.
+                Missing: {(profileCompleteness.missingMandatory.length > 0
+                  ? profileCompleteness.missingMandatory
+                  : profileCompleteness.incompleteSections).join(', ')}. HR sees your profile and resume when you apply.
               </span>
             </div>
           </div>
@@ -448,8 +660,171 @@ export const CandidateDashboard: React.FC = () => {
         </div>
       )}
 
-      {/* 1. Available Jobs */}
-      {activeTab === 'jobs' && (
+      {/* 1. Available Jobs & Dedicated Job Details View */}
+      {activeTab === 'jobs' && selectedJob && (() => {
+        const existingApp = applications.find((a) => a.jobId === selectedJob.id);
+        const deadlinePassed = selectedJob.applicationDeadline
+          ? new Date(`${selectedJob.applicationDeadline}T23:59:59`).getTime() < Date.now()
+          : false;
+        const isClosed = selectedJob.status !== 'PUBLISHED' || deadlinePassed;
+        const postedDateStr = selectedJob.publishedAt || selectedJob.createdAt;
+        return (
+          <div className="space-y-5">
+            <button
+              type="button"
+              onClick={() => setSelectedJob(null)}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900"
+            >
+              <ArrowLeft className="h-4 w-4" /> Back to Available Jobs
+            </button>
+
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-6">
+              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-5">
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1 font-semibold text-brand-700">
+                      <Building2 className="h-3.5 w-3.5" /> {selectedJob.companyName}
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-medium">
+                      {selectedJob.employmentType}
+                    </span>
+                    <span className="font-mono text-[11px] text-slate-400">ID: {selectedJob.id.slice(0, 8).toUpperCase()}</span>
+                  </div>
+                  <h2 className="text-2xl font-bold text-slate-900">{selectedJob.title}</h2>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-600 pt-1">
+                    {selectedJob.location && (
+                      <span className="inline-flex items-center gap-1">
+                        <MapPin className="h-3.5 w-3.5 text-slate-400" /> {selectedJob.location}
+                      </span>
+                    )}
+                    <span className="font-semibold text-emerald-700">
+                      {formatSalaryRangeDisplay(selectedJob)}
+                    </span>
+                    {selectedJob.vacancies != null && (
+                      <span className="inline-flex items-center gap-1">
+                        <Users className="h-3.5 w-3.5 text-slate-400" /> {selectedJob.vacancies} {selectedJob.vacancies === 1 ? 'Vacancy' : 'Vacancies'}
+                      </span>
+                    )}
+                    {postedDateStr && (
+                      <span>Posted: {new Date(postedDateStr).toLocaleDateString()}</span>
+                    )}
+                    {selectedJob.applicationDeadline && (
+                      <span className={deadlinePassed ? 'text-rose-600 font-semibold' : ''}>
+                        Deadline: {new Date(selectedJob.applicationDeadline).toLocaleDateString()}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-col items-end gap-2">
+                  {existingApp ? (
+                    <div className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                      Already Applied ({existingApp.stage})
+                    </div>
+                  ) : isClosed ? (
+                    <div className="space-y-1.5 text-right">
+                      <button
+                        type="button"
+                        disabled
+                        className="rounded-xl px-5 py-2.5 text-xs font-semibold bg-slate-200 text-slate-500 cursor-not-allowed"
+                      >
+                        Applications Closed
+                      </button>
+                      <p className="text-[11px] text-rose-600">
+                        Applications are no longer accepted for this job.
+                      </p>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => openApplyModal(selectedJob)}
+                      className="inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-semibold bg-brand-600 text-white hover:bg-brand-700 shadow-sm"
+                    >
+                      Apply Now <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Company Information */}
+              {(selectedJob.companyIndustry || selectedJob.companySize || selectedJob.companyDomain) && (
+                <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-1.5">
+                  <div className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                    Company Information
+                  </div>
+                  <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-slate-700">
+                    <span><span className="font-semibold">Company:</span> {selectedJob.companyName}</span>
+                    {selectedJob.companyIndustry && <span><span className="font-semibold">Industry:</span> {selectedJob.companyIndustry}</span>}
+                    {selectedJob.companySize && <span><span className="font-semibold">Size:</span> {selectedJob.companySize}</span>}
+                    {selectedJob.companyDomain && (
+                      <span className="inline-flex items-center gap-1">
+                        <Globe className="h-3 w-3 text-slate-400" /> {selectedJob.companyDomain}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Key Qualifications & Experience */}
+              {(selectedJob.requiredSkills || selectedJob.experienceRequirements || selectedJob.educationalQualifications) && (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {selectedJob.requiredSkills && (
+                    <div className="rounded-xl border border-slate-200 p-4">
+                      <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500 mb-1.5">Required Skills</div>
+                      <div className="text-xs text-slate-800">{selectedJob.requiredSkills}</div>
+                    </div>
+                  )}
+                  {selectedJob.experienceRequirements && (
+                    <div className="rounded-xl border border-slate-200 p-4">
+                      <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500 mb-1.5">Experience Requirements</div>
+                      <div className="text-xs text-slate-800">{selectedJob.experienceRequirements}</div>
+                    </div>
+                  )}
+                  {selectedJob.educationalQualifications && (
+                    <div className="rounded-xl border border-slate-200 p-4">
+                      <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500 mb-1.5">Educational Qualifications</div>
+                      <div className="text-xs text-slate-800">{selectedJob.educationalQualifications}</div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Rich Text Sections */}
+              <div className="space-y-5">
+                {selectedJob.description && (
+                  <div className="space-y-2">
+                    <h3 className="text-sm font-bold text-slate-900">Job Description</h3>
+                    <div className="rounded-xl bg-slate-50/70 border border-slate-200 p-4">
+                      <RichTextContent content={selectedJob.description} className="text-sm text-slate-700" />
+                    </div>
+                  </div>
+                )}
+
+                {selectedJob.responsibilities && (
+                  <div className="space-y-2">
+                    <h3 className="text-sm font-bold text-slate-900">Job Responsibilities</h3>
+                    <div className="rounded-xl bg-slate-50/70 border border-slate-200 p-4">
+                      <RichTextContent content={selectedJob.responsibilities} className="text-sm text-slate-700" />
+                    </div>
+                  </div>
+                )}
+
+                {selectedJob.requirements && (
+                  <div className="space-y-2">
+                    <h3 className="text-sm font-bold text-slate-900">Additional Requirements</h3>
+                    <div className="rounded-xl bg-slate-50/70 border border-slate-200 p-4">
+                      <RichTextContent content={selectedJob.requirements} className="text-sm text-slate-700" />
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {activeTab === 'jobs' && !selectedJob && (
         <div className="space-y-4">
           <input
             value={search}
@@ -465,8 +840,13 @@ export const CandidateDashboard: React.FC = () => {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {filteredJobs.map((j) => {
                 const existingApp = applications.find((a) => a.jobId === j.id);
+                const postedStr = j.publishedAt || j.createdAt;
                 return (
-                  <div key={j.id} className="bg-white p-5 rounded-xl border border-slate-200 flex flex-col justify-between space-y-3">
+                  <div
+                    key={j.id}
+                    onClick={() => setSelectedJob(j)}
+                    className="bg-white p-5 rounded-xl border border-slate-200 hover:border-brand-300 hover:shadow-sm transition cursor-pointer flex flex-col justify-between space-y-3"
+                  >
                     <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-brand-600">{j.companyName}</span>
@@ -475,48 +855,45 @@ export const CandidateDashboard: React.FC = () => {
                         </span>
                       </div>
                       <div className="font-semibold text-base text-slate-900">{j.title}</div>
-                      <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2">
+                      <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-3 gap-y-1">
                         {j.location && (
                           <span className="inline-flex items-center gap-1">
                             <MapPin className="h-3 w-3" /> {j.location}
                           </span>
                         )}
                         {(j.salaryMin != null || j.salaryMax != null || j.salaryRange) && (
-                          <span>· {formatSalaryRangeDisplay(j)}</span>
+                          <span className="font-medium text-emerald-700">{formatSalaryRangeDisplay(j)}</span>
                         )}
                       </div>
-                      <p className="text-sm text-slate-600 line-clamp-3">
+                      <div className="text-[11px] text-slate-400 flex flex-wrap gap-x-3 gap-y-1">
+                        {postedStr && <span>Posted: {new Date(postedStr).toLocaleDateString()}</span>}
+                        {j.applicationDeadline && (
+                          <span>Deadline: {new Date(j.applicationDeadline).toLocaleDateString()}</span>
+                        )}
+                      </div>
+                      <p className="text-sm text-slate-600 line-clamp-2">
                         {j.description.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()}
                       </p>
-                      {j.applicationFormFields && j.applicationFormFields.length > 0 && (
-                        <div className="flex flex-wrap gap-1 pt-1">
-                          {j.applicationFormFields.map((f) => (
-                            <span
-                              key={f.key}
-                              className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[11px]"
-                            >
-                              {f.label}
-                              {f.required ? ' *' : ''}
-                            </span>
-                          ))}
-                        </div>
-                      )}
                     </div>
-                    <div>
+                    <div className="flex items-center justify-between pt-1">
                       {existingApp ? (
                         <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-100 text-slate-600 text-xs font-semibold">
                           <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
                           Applied ({existingApp.stage})
                         </div>
                       ) : (
-                        <button
-                          type="button"
-                          onClick={() => openApplyModal(j)}
-                          className="rounded-lg px-4 py-2 text-xs font-semibold bg-brand-600 text-white hover:bg-brand-700"
-                        >
-                          Review & Apply
-                        </button>
+                        <span className="text-xs font-semibold text-brand-600">View job details to apply</span>
                       )}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedJob(j);
+                        }}
+                        className="rounded-lg px-4 py-2 text-xs font-semibold bg-brand-600 text-white hover:bg-brand-700"
+                      >
+                        View Details
+                      </button>
                     </div>
                   </div>
                 );
@@ -698,6 +1075,136 @@ export const CandidateDashboard: React.FC = () => {
         </div>
       )}
 
+      {/* 3b. Notifications */}
+      {activeTab === 'notifications' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">Interview &amp; Application Notifications</h2>
+              <p className="text-xs text-slate-500">
+                Automatic alerts when HR schedules, reschedules, or cancels your interviews.
+              </p>
+            </div>
+            {notifications.some((n) => !n.read) && (
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await platformApi.markAllCandidateNotificationsRead();
+                    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+                    setToast({ type: 'success', text: 'All notifications marked as read' });
+                  } catch {
+                    setToast({ type: 'error', text: 'Failed to mark notifications as read' });
+                  }
+                }}
+                className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Mark All as Read
+              </button>
+            )}
+          </div>
+
+          {notifications.length === 0 ? (
+            <div className="bg-white p-6 rounded-xl border border-slate-200 text-sm text-slate-500">
+              You have no notifications yet.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {notifications.map((n) => (
+                <div
+                  key={n.id}
+                  onClick={async () => {
+                    if (!n.read) {
+                      try {
+                        const updated = await platformApi.markCandidateNotificationRead(n.id);
+                        setNotifications((prev) => prev.map((item) => (item.id === n.id ? updated : item)));
+                      } catch {
+                        // ignore
+                      }
+                    }
+                  }}
+                  className={`rounded-xl border p-4 transition cursor-pointer ${
+                    n.read ? 'bg-white border-slate-200' : 'bg-indigo-50/60 border-indigo-200 shadow-sm'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        {!n.read && <span className="h-2 w-2 rounded-full bg-indigo-600" />}
+                        <span className="text-sm font-bold text-slate-900">{n.title}</span>
+                        {n.companyName && (
+                          <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px] font-medium">
+                            {n.companyName}
+                          </span>
+                        )}
+                      </div>
+                      {n.jobTitle && <div className="text-xs font-semibold text-brand-700">Role: {n.jobTitle}</div>}
+                    </div>
+                    <span className="text-[11px] text-slate-400">
+                      {new Date(n.createdAt).toLocaleString()}
+                    </span>
+                  </div>
+
+                  <p className="text-xs text-slate-700 mt-2">{n.message}</p>
+
+                  {n.scheduledAt && (
+                    <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 rounded-lg bg-white/80 border border-slate-200 p-3 text-xs text-slate-700">
+                      <div>
+                        <span className="font-semibold text-slate-500 block text-[10px] uppercase">Date &amp; Time</span>
+                        {new Date(n.scheduledAt).toLocaleDateString()} ·{' '}
+                        {new Date(n.scheduledAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: true })}
+                      </div>
+                      <div>
+                        <span className="font-semibold text-slate-500 block text-[10px] uppercase">Mode / Type</span>
+                        {n.interviewMode || 'ONLINE'} {n.interviewType ? `(${n.interviewType})` : ''}
+                      </div>
+                      {n.interviewerName && (
+                        <div>
+                          <span className="font-semibold text-slate-500 block text-[10px] uppercase">Interviewer</span>
+                          {n.interviewerName}
+                        </div>
+                      )}
+                      {n.contactInfo && (
+                        <div>
+                          <span className="font-semibold text-slate-500 block text-[10px] uppercase">Contact</span>
+                          {n.contactInfo}
+                        </div>
+                      )}
+                      {n.meetingLink && (
+                        <div className="sm:col-span-2">
+                          <span className="font-semibold text-slate-500 block text-[10px] uppercase">Meeting Link</span>
+                          <a
+                            href={n.meetingLink}
+                            target="_blank"
+                            rel="noreferrer"
+                            onClick={(e) => e.stopPropagation()}
+                            className="text-brand-600 hover:underline break-all"
+                          >
+                            {n.meetingLink}
+                          </a>
+                        </div>
+                      )}
+                      {n.location && (
+                        <div className="sm:col-span-2">
+                          <span className="font-semibold text-slate-500 block text-[10px] uppercase">Location</span>
+                          {n.location}
+                        </div>
+                      )}
+                      {n.instructions && (
+                        <div className="sm:col-span-2 lg:col-span-4">
+                          <span className="font-semibold text-slate-500 block text-[10px] uppercase">Additional Instructions</span>
+                          {n.instructions}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* 4. Offer Letters */}
       {activeTab === 'offers' && (
         <div className="space-y-4">
@@ -867,391 +1374,579 @@ export const CandidateDashboard: React.FC = () => {
         </div>
       )}
 
-      {/* 5. Profile & Resume Management */}
+      {/* 5. Full-Page Candidate Profile (Read-Only Default + Explicit Update Mode) */}
       {activeTab === 'profile' && profile && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left: Resume Upload & Completeness */}
-          <div className="lg:col-span-5 space-y-4">
-            <div className="bg-white p-5 rounded-xl border border-slate-200 space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-semibold text-slate-900">Profile Completeness</h2>
-                <span className="text-sm font-bold text-brand-600">{profileCompleteness.percent}%</span>
+        <form onSubmit={handleSaveProfile} noValidate className="w-full space-y-6">
+          {/* Top Hero Header & Action Bar */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-5">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div className="flex items-start gap-4">
+                <div className="h-14 w-14 rounded-2xl bg-indigo-600 text-white flex items-center justify-center text-xl font-bold shrink-0">
+                  {(profile.fullName || 'C').charAt(0).toUpperCase()}
+                </div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-xl font-bold text-slate-900 truncate">
+                      {profile.fullName || 'Candidate Profile'}
+                    </h2>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
+                        profileCompleteness.complete
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          : 'bg-amber-50 text-amber-700 border border-amber-200'
+                      }`}
+                    >
+                      {profileCompleteness.complete ? 'Profile Complete' : 'Incomplete Mandatory Info'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-500 mt-1">
+                    {profile.headline || profile.currentDesignation || 'Add your professional headline & role'}
+                    {profile.email ? ` · ${profile.email}` : ''}
+                  </p>
+                </div>
               </div>
-              <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                {!editingProfile ? (
+                  <button
+                    type="button"
+                    onClick={() => setEditingProfile(true)}
+                    className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-sm transition"
+                  >
+                    Update Profile
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleCancelEditProfile}
+                      className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingProfile}
+                      className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-sm disabled:opacity-50"
+                    >
+                      {savingProfile ? 'Saving...' : 'Save Changes'}
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Weighted Profile Completeness Breakdown */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs font-bold text-slate-800">
+                  Profile Completeness: <span className="text-indigo-700 text-sm">{profileCompleteness.percent}%</span>
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  Weighted across Basic Info (25%), Contact (20%), Summary (10%), Skills (15%), Education (15%), Experience (10%), Resume (5%)
+                </div>
+              </div>
+              <div className="w-full h-2.5 rounded-full bg-slate-200 overflow-hidden">
                 <div
-                  className="h-full bg-brand-600 transition-all"
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    profileCompleteness.complete ? 'bg-emerald-600' : 'bg-indigo-600'
+                  }`}
                   style={{ width: `${profileCompleteness.percent}%` }}
                 />
               </div>
-              <p className="text-xs text-slate-500">
-                Your profile and resume are automatically shared with HR whenever you apply for a role.
-              </p>
-            </div>
 
-            <div className="bg-white p-5 rounded-xl border border-slate-200 space-y-4">
-              <div>
-                <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                  <FileText className="h-4 w-4 text-brand-600" /> Upload Resume / CV
-                </h2>
-                <p className="text-xs text-slate-500 mt-1">
-                  Supported formats: PDF, DOC, DOCX (max 5 MB)
-                </p>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1 text-xs">
+                <div>
+                  <div className="text-[11px] font-semibold text-emerald-700 mb-1">
+                    Completed Sections ({profileCompleteness.completedSections.length})
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {profileCompleteness.completedSections.length === 0 ? (
+                      <span className="text-slate-400">None yet</span>
+                    ) : (
+                      profileCompleteness.completedSections.map((s) => (
+                        <span key={s} className="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px]">
+                          {s}
+                        </span>
+                      ))
+                    )}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] font-semibold text-slate-600 mb-1">
+                    Incomplete Sections ({profileCompleteness.incompleteSections.length})
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {profileCompleteness.incompleteSections.length === 0 ? (
+                      <span className="text-emerald-600 font-medium">All sections complete</span>
+                    ) : (
+                      profileCompleteness.incompleteSections.map((s) => (
+                        <span key={s} className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 text-[11px]">
+                          {s}
+                        </span>
+                      ))
+                    )}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[11px] font-semibold text-rose-700 mb-1">
+                    Missing Mandatory Info ({profileCompleteness.missingMandatory.length})
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {profileCompleteness.missingMandatory.length === 0 ? (
+                      <span className="text-emerald-600 font-medium">All mandatory fields provided</span>
+                    ) : (
+                      profileCompleteness.missingMandatory.map((m) => (
+                        <span key={m} className="px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[11px]">
+                          {m}
+                        </span>
+                      ))
+                    )}
+                  </div>
+                </div>
               </div>
-
-              {profile.hasUploadedResume ? (
-                <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-2.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold text-emerald-950 truncate">
-                        {profile.resumeFilename}
-                      </div>
-                      <div className="text-xs text-emerald-700">
-                        {formatFileSize(profile.resumeSizeBytes)}
-                        {profile.resumeUploadedAt &&
-                          ` · Uploaded ${new Date(profile.resumeUploadedAt).toLocaleDateString()}`}
-                      </div>
-                    </div>
-                    <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void handleDownloadOwnResume()}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-emerald-300 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
-                    >
-                      <Download className="h-3.5 w-3.5" /> Download
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDeleteResume()}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-red-200 text-xs font-semibold text-red-700 hover:bg-red-50"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" /> Remove
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="p-4 rounded-xl border border-dashed border-slate-300 bg-slate-50 text-center text-xs text-slate-500">
-                  No resume file uploaded yet.
-                </div>
-              )}
-
-              <label className="inline-flex items-center justify-center gap-2 w-full rounded-lg bg-brand-600 text-white text-xs font-semibold px-4 py-2.5 cursor-pointer hover:bg-brand-700">
-                <Upload className="h-4 w-4" />
-                {uploadingResume
-                  ? 'Uploading...'
-                  : profile.hasUploadedResume
-                    ? 'Replace Resume File'
-                    : 'Choose Resume File to Upload'}
-                <input
-                  type="file"
-                  accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png"
-                  disabled={uploadingResume}
-                  onChange={handleResumeUpload}
-                  className="hidden"
-                />
-              </label>
             </div>
           </div>
 
-          {/* Right: Profile Management Form */}
-          <form
-            onSubmit={handleSaveProfile}
-            className="lg:col-span-7 bg-white p-6 rounded-xl border border-slate-200 space-y-4"
-          >
-            <h2 className="text-base font-semibold text-slate-900">Candidate Profile Details</h2>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          {/* Section 1: Basic & Contact Information */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-4">
+            <h3 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-3">
+              Basic &amp; Contact Information
+            </h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Full Name</label>
-                <input
-                  required
-                  value={profile.fullName || ''}
-                  onChange={(e) => setProfile({ ...profile, fullName: e.target.value })}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Phone Number</label>
-                <input
-                  value={profile.phone || ''}
-                  onChange={(e) => setProfile({ ...profile, phone: e.target.value })}
-                  placeholder="+1 555 000 1234"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Professional Headline</label>
-                <input
-                  value={profile.headline || ''}
-                  onChange={(e) => setProfile({ ...profile, headline: e.target.value })}
-                  placeholder="e.g. Senior Full-Stack Engineer"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Location</label>
-                <input
-                  value={profile.location || ''}
-                  onChange={(e) => setProfile({ ...profile, location: e.target.value })}
-                  placeholder="e.g. San Francisco, CA / Remote"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Current Designation / Role</label>
-                <input
-                  value={profile.currentDesignation || ''}
-                  onChange={(e) => setProfile({ ...profile, currentDesignation: e.target.value })}
-                  placeholder="e.g. Senior Backend Engineer"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Preferred Job Role</label>
-                <input
-                  value={profile.preferredRole || ''}
-                  onChange={(e) => setProfile({ ...profile, preferredRole: e.target.value })}
-                  placeholder="e.g. Staff Engineer / Tech Lead"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Current Company</label>
-                <input
-                  value={profile.currentCompany || ''}
-                  onChange={(e) => setProfile({ ...profile, currentCompany: e.target.value })}
-                  placeholder="e.g. Acme Systems"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Employment Type Preference</label>
-                <select
-                  value={profile.employmentTypePreference || ''}
-                  onChange={(e) =>
-                    setProfile({
-                      ...profile,
-                      employmentTypePreference: (e.target.value as EmploymentType) || undefined,
-                    })
-                  }
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-                >
-                  <option value="">Any</option>
-                  <option value="FULL_TIME">Full-time</option>
-                  <option value="PART_TIME">Part-time</option>
-                  <option value="CONTRACT">Contract</option>
-                  <option value="INTERNSHIP">Internship</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Total Experience (years)</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={60}
-                  value={profile.experienceYears ?? ''}
-                  onChange={(e) =>
-                    setProfile({
-                      ...profile,
-                      experienceYears: e.target.value === '' ? undefined : Number(e.target.value),
-                    })
-                  }
-                  placeholder="e.g. 5"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Relevant Experience (years)</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={60}
-                  value={profile.relevantExperienceYears ?? ''}
-                  onChange={(e) =>
-                    setProfile({
-                      ...profile,
-                      relevantExperienceYears: e.target.value === '' ? undefined : Number(e.target.value),
-                    })
-                  }
-                  placeholder="e.g. 4"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Current CTC (LPA / Annual)</label>
-                <input
-                  type="number"
-                  min={0}
-                  step="0.5"
-                  value={profile.currentCtc ?? ''}
-                  onChange={(e) =>
-                    setProfile({
-                      ...profile,
-                      currentCtc: e.target.value === '' ? undefined : Number(e.target.value),
-                    })
-                  }
-                  placeholder="e.g. 18"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Expected CTC (LPA / Annual)</label>
-                <input
-                  type="number"
-                  min={0}
-                  step="0.5"
-                  value={profile.expectedCtc ?? ''}
-                  onChange={(e) =>
-                    setProfile({
-                      ...profile,
-                      expectedCtc: e.target.value === '' ? undefined : Number(e.target.value),
-                    })
-                  }
-                  placeholder="e.g. 24"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Notice Period</label>
-                <select
-                  value={profile.noticePeriod || ''}
-                  onChange={(e) => setProfile({ ...profile, noticePeriod: e.target.value || undefined })}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-                >
-                  <option value="">Select notice period</option>
-                  <option value="IMMEDIATE">Immediate</option>
-                  <option value="15_DAYS">15 Days</option>
-                  <option value="30_DAYS">30 Days</option>
-                  <option value="60_DAYS">60 Days</option>
-                  <option value="90_DAYS">90 Days</option>
-                  <option value="CUSTOM">Custom</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Earliest Joining Date</label>
-                <input
-                  type="date"
-                  value={profile.earliestJoiningDate || ''}
-                  onChange={(e) =>
-                    setProfile({ ...profile, earliestJoiningDate: e.target.value || undefined })
-                  }
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div className="flex items-center gap-4 sm:col-span-2 pt-1">
-                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(profile.ctcNegotiable)}
-                    onChange={(e) => setProfile({ ...profile, ctcNegotiable: e.target.checked })}
-                    className="rounded border-slate-300"
-                  />
-                  Expected CTC is Negotiable
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Full Name <span className="text-rose-500">*</span>
                 </label>
-                <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700">
+                {editingProfile ? (
+                  <>
+                    <input
+                      value={profile.fullName || ''}
+                      onChange={(e) => setProfile({ ...profile, fullName: e.target.value })}
+                      className={`w-full rounded-lg border px-3 py-2 text-sm ${profileErrors.fullName ? 'border-rose-500' : 'border-slate-300'}`}
+                    />
+                    {profileErrors.fullName && <p className="text-rose-600 mt-1">{profileErrors.fullName}</p>}
+                  </>
+                ) : (
+                  <div className="text-sm text-slate-900 font-medium py-1">{profile.fullName || '—'}</div>
+                )}
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Email Address <span className="text-rose-500">*</span>
+                </label>
+                {editingProfile ? (
+                  <>
+                    <input
+                      type="email"
+                      value={profile.email || ''}
+                      onChange={(e) => setProfile({ ...profile, email: e.target.value })}
+                      className={`w-full rounded-lg border px-3 py-2 text-sm ${profileErrors.email ? 'border-rose-500' : 'border-slate-300'}`}
+                    />
+                    {profileErrors.email && <p className="text-rose-600 mt-1">{profileErrors.email}</p>}
+                  </>
+                ) : (
+                  <div className="text-sm text-slate-900 font-medium py-1">{profile.email || '—'}</div>
+                )}
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Phone Number <span className="text-rose-500">*</span>
+                </label>
+                {editingProfile ? (
+                  <>
+                    <input
+                      type="tel"
+                      value={profile.phone || ''}
+                      onChange={(e) => setProfile({ ...profile, phone: e.target.value })}
+                      placeholder="+91 98765 43210"
+                      className={`w-full rounded-lg border px-3 py-2 text-sm ${profileErrors.phone ? 'border-rose-500' : 'border-slate-300'}`}
+                    />
+                    {profileErrors.phone && <p className="text-rose-600 mt-1">{profileErrors.phone}</p>}
+                  </>
+                ) : (
+                  <div className="text-sm text-slate-900 font-medium py-1">{profile.phone || '—'}</div>
+                )}
+              </div>
+
+              <div className="md:col-span-2 lg:col-span-3">
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Complete Address <span className="text-rose-500">*</span>
+                </label>
+                {editingProfile ? (
+                  <>
+                    <input
+                      value={profile.address || ''}
+                      onChange={(e) => setProfile({ ...profile, address: e.target.value })}
+                      placeholder="House/Flat No., Street, Area, Landmark"
+                      className={`w-full rounded-lg border px-3 py-2 text-sm ${profileErrors.address ? 'border-rose-500' : 'border-slate-300'}`}
+                    />
+                    {profileErrors.address && <p className="text-rose-600 mt-1">{profileErrors.address}</p>}
+                  </>
+                ) : (
+                  <div className="text-sm text-slate-900 py-1">{profile.address || '—'}</div>
+                )}
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">City <span className="text-slate-400 font-normal">(Optional)</span></label>
+                {editingProfile ? (
+                  <>
+                    <input
+                      value={profile.city || ''}
+                      onChange={(e) => setProfile({ ...profile, city: e.target.value })}
+                      onBlur={() => validateSingleProfileField('city', profile)}
+                      placeholder="e.g. Pune"
+                      className={`w-full rounded-lg border px-3 py-2 text-sm ${profileErrors.city ? 'border-rose-500' : 'border-slate-300'}`}
+                    />
+                    {profileErrors.city && <p className="text-rose-600 mt-1">{profileErrors.city}</p>}
+                  </>
+                ) : (
+                  <div className="text-sm text-slate-800 py-1">{profile.city || '—'}</div>
+                )}
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">State <span className="text-slate-400 font-normal">(Optional)</span></label>
+                {editingProfile ? (
+                  <>
+                    <input
+                      value={profile.state || ''}
+                      onChange={(e) => setProfile({ ...profile, state: e.target.value })}
+                      onBlur={() => validateSingleProfileField('state', profile)}
+                      placeholder="e.g. Maharashtra"
+                      className={`w-full rounded-lg border px-3 py-2 text-sm ${profileErrors.state ? 'border-rose-500' : 'border-slate-300'}`}
+                    />
+                    {profileErrors.state && <p className="text-rose-600 mt-1">{profileErrors.state}</p>}
+                  </>
+                ) : (
+                  <div className="text-sm text-slate-800 py-1">{profile.state || '—'}</div>
+                )}
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Country / PIN Code <span className="text-slate-400 font-normal">(Optional)</span></label>
+                {editingProfile ? (
+                  <>
+                    <div className="grid grid-cols-2 gap-2">
+                      <input value={profile.country || ''} onChange={(e) => setProfile({ ...profile, country: e.target.value })} placeholder="Country" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                      <input
+                        value={profile.postalCode || ''}
+                        onChange={(e) => setProfile({ ...profile, postalCode: e.target.value })}
+                        onBlur={() => validateSingleProfileField('postalCode', profile)}
+                        placeholder="6-digit PIN"
+                        className={`w-full rounded-lg border px-3 py-2 text-sm ${profileErrors.postalCode ? 'border-rose-500' : 'border-slate-300'}`}
+                      />
+                    </div>
+                    {profileErrors.postalCode && <p className="text-rose-600 mt-1">{profileErrors.postalCode}</p>}
+                  </>
+                ) : (
+                  <div className="text-sm text-slate-800 py-1">{[profile.country, profile.postalCode].filter(Boolean).join(' · ') || '—'}</div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Section 2: Skills & Education */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-4">
+            <h3 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-3">
+              Skills &amp; Education
+            </h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Skills <span className="text-rose-500">*</span>
+                </label>
+                {editingProfile ? (
+                  <>
+                    <input
+                      value={profile.skills || ''}
+                      onChange={(e) => setProfile({ ...profile, skills: e.target.value })}
+                      placeholder="Java, Spring Boot, React, PostgreSQL"
+                      className={`w-full rounded-lg border px-3 py-2 text-sm ${profileErrors.skills ? 'border-rose-500' : 'border-slate-300'}`}
+                    />
+                    {profileErrors.skills && <p className="text-rose-600 mt-1">{profileErrors.skills}</p>}
+                  </>
+                ) : (
+                  <div className="text-sm text-slate-900 py-1">{profile.skills || profile.primarySkills || '—'}</div>
+                )}
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">
+                  Education Qualification <span className="text-rose-500">*</span>
+                </label>
+                {editingProfile ? (
+                  <>
+                    <input
+                      value={profile.educationalQualification || ''}
+                      onChange={(e) => setProfile({ ...profile, educationalQualification: e.target.value })}
+                      placeholder="e.g. B.Tech in Computer Science"
+                      className={`w-full rounded-lg border px-3 py-2 text-sm ${profileErrors.educationalQualification ? 'border-rose-500' : 'border-slate-300'}`}
+                    />
+                    {profileErrors.educationalQualification && <p className="text-rose-600 mt-1">{profileErrors.educationalQualification}</p>}
+                  </>
+                ) : (
+                  <div className="text-sm text-slate-900 py-1">{profile.educationalQualification || '—'}</div>
+                )}
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Specialization <span className="text-slate-400 font-normal">(Optional)</span></label>
+                {editingProfile ? (
+                  <input value={profile.specialization || ''} onChange={(e) => setProfile({ ...profile, specialization: e.target.value })} placeholder="e.g. Software Engineering" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                ) : (
+                  <div className="text-sm text-slate-800 py-1">{profile.specialization || '—'}</div>
+                )}
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Certifications <span className="text-slate-400 font-normal">(Optional)</span></label>
+                {editingProfile ? (
+                  <input value={profile.certifications || ''} onChange={(e) => setProfile({ ...profile, certifications: e.target.value })} placeholder="e.g. AWS Solutions Architect" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                ) : (
+                  <div className="text-sm text-slate-800 py-1">{profile.certifications || '—'}</div>
+                )}
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Graduation Year <span className="text-slate-400 font-normal">(Optional)</span></label>
+                {editingProfile ? (
+                  <>
+                    <NumericInput
+                      min={1950}
+                      max={new Date().getFullYear() + 6}
+                      value={profile.graduationYear}
+                      onChangeValue={(num) => setProfile({ ...profile, graduationYear: num })}
+                      onBlur={() => validateSingleProfileField('graduationYear', profile)}
+                      placeholder="e.g. 2022"
+                      className={`w-full rounded-lg border px-3 py-2 text-sm ${profileErrors.graduationYear ? 'border-rose-500' : 'border-slate-300'}`}
+                    />
+                    {profileErrors.graduationYear && <p className="text-rose-600 mt-1">{profileErrors.graduationYear}</p>}
+                  </>
+                ) : (
+                  <div className="text-sm text-slate-800 py-1">{profile.graduationYear ?? '—'}</div>
+                )}
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">LinkedIn URL <span className="text-slate-400 font-normal">(Optional)</span></label>
+                {editingProfile ? (
+                  <>
+                    <input
+                      type="url"
+                      value={profile.linkedinUrl || ''}
+                      onChange={(e) => setProfile({ ...profile, linkedinUrl: e.target.value })}
+                      onBlur={() => validateSingleProfileField('linkedinUrl', profile)}
+                      placeholder="https://linkedin.com/in/your-profile"
+                      className={`w-full rounded-lg border px-3 py-2 text-sm ${profileErrors.linkedinUrl ? 'border-rose-500' : 'border-slate-300'}`}
+                    />
+                    {profileErrors.linkedinUrl && <p className="text-rose-600 mt-1">{profileErrors.linkedinUrl}</p>}
+                  </>
+                ) : (
+                  <div className="text-sm text-slate-800 py-1 break-all">
+                    {profile.linkedinUrl ? (
+                      <a href={profile.linkedinUrl} target="_blank" rel="noreferrer" className="text-brand-600 hover:underline">
+                        {profile.linkedinUrl}
+                      </a>
+                    ) : '—'}
+                  </div>
+                )}
+              </div>
+
+              <div className="md:col-span-2">
+                <label className="block font-semibold text-slate-700 mb-1">Portfolio URL <span className="text-slate-400 font-normal">(Optional)</span></label>
+                {editingProfile ? (
+                  <>
+                    <input
+                      type="url"
+                      value={profile.portfolioUrl || ''}
+                      onChange={(e) => setProfile({ ...profile, portfolioUrl: e.target.value })}
+                      onBlur={() => validateSingleProfileField('portfolioUrl', profile)}
+                      placeholder="https://github.com/username or https://yourportfolio.dev"
+                      className={`w-full rounded-lg border px-3 py-2 text-sm ${profileErrors.portfolioUrl ? 'border-rose-500' : 'border-slate-300'}`}
+                    />
+                    {profileErrors.portfolioUrl && <p className="text-rose-600 mt-1">{profileErrors.portfolioUrl}</p>}
+                  </>
+                ) : (
+                  <div className="text-sm text-slate-800 py-1 break-all">
+                    {profile.portfolioUrl ? (
+                      <a href={profile.portfolioUrl} target="_blank" rel="noreferrer" className="text-brand-600 hover:underline">
+                        {profile.portfolioUrl}
+                      </a>
+                    ) : '—'}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Section 3: Work Experience, Summary & Compensation (INR) */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-4">
+            <h3 className="text-sm font-bold text-slate-900 border-b border-slate-100 pb-3">
+              Professional Experience &amp; Summary
+            </h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Headline <span className="text-slate-400 font-normal">(Optional)</span></label>
+                {editingProfile ? (
+                  <input value={profile.headline || ''} onChange={(e) => setProfile({ ...profile, headline: e.target.value })} placeholder="e.g. Senior Java Backend Engineer" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                ) : (
+                  <div className="text-sm text-slate-800 py-1">{profile.headline || '—'}</div>
+                )}
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Current Designation <span className="text-slate-400 font-normal">(Optional)</span></label>
+                {editingProfile ? (
+                  <input value={profile.currentDesignation || ''} onChange={(e) => setProfile({ ...profile, currentDesignation: e.target.value })} placeholder="e.g. Backend Developer" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                ) : (
+                  <div className="text-sm text-slate-800 py-1">{profile.currentDesignation || '—'}</div>
+                )}
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Current Company <span className="text-slate-400 font-normal">(Optional)</span></label>
+                {editingProfile ? (
+                  <input value={profile.currentCompany || ''} onChange={(e) => setProfile({ ...profile, currentCompany: e.target.value })} placeholder="e.g. Acme Tech" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                ) : (
+                  <div className="text-sm text-slate-800 py-1">{profile.currentCompany || '—'}</div>
+                )}
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Total Experience (Years)</label>
+                {editingProfile ? (
+                  <NumericInput min={0} max={60} value={profile.experienceYears} onChangeValue={(num) => setProfile({ ...profile, experienceYears: num })} placeholder="e.g. 4" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                ) : (
+                  <div className="text-sm text-slate-800 py-1">{profile.experienceYears != null ? `${profile.experienceYears} yrs` : '—'}</div>
+                )}
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Current CTC (₹ LPA)</label>
+                {editingProfile ? (
+                  <NumericInput allowDecimal min={0} value={profile.currentCtc} onChangeValue={(num) => setProfile({ ...profile, currentCtc: num })} placeholder="e.g. 12" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                ) : (
+                  <div className="text-sm text-slate-800 py-1">{profile.currentCtc != null ? `₹${profile.currentCtc} LPA` : '—'}</div>
+                )}
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Expected CTC (₹ LPA)</label>
+                {editingProfile ? (
+                  <NumericInput allowDecimal min={0} value={profile.expectedCtc} onChangeValue={(num) => setProfile({ ...profile, expectedCtc: num })} placeholder="e.g. 16" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                ) : (
+                  <div className="text-sm text-slate-800 py-1">{profile.expectedCtc != null ? `₹${profile.expectedCtc} LPA` : '—'}</div>
+                )}
+              </div>
+              <div className="md:col-span-2 lg:col-span-3">
+                <label className="block font-semibold text-slate-700 mb-1">Professional Summary <span className="text-slate-400 font-normal">(Optional)</span></label>
+                {editingProfile ? (
+                  <textarea rows={3} value={profile.summary || ''} onChange={(e) => setProfile({ ...profile, summary: e.target.value })} placeholder="Briefly describe your background and key strengths..." className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+                ) : (
+                  <div className="text-sm text-slate-800 whitespace-pre-line py-1">{profile.summary || '—'}</div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Section 4: Resume Document (Upload / View / Download / Replace — No Parsing) */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <FileText className="h-4 w-4 text-indigo-600" />
+                  Resume / CV <span className="text-rose-500">*</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Supported formats: PDF, DOC, DOCX, JPG, PNG (max 5 MB). Stored as your profile document without altering your profile text.
+                </p>
+              </div>
+            </div>
+
+            {profile.hasUploadedResume ? (
+              <div className="p-4 rounded-xl bg-emerald-50/60 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-emerald-950 truncate">{profile.resumeFilename}</div>
+                  <div className="text-xs text-emerald-700 mt-0.5">
+                    {formatFileSize(profile.resumeSizeBytes)}
+                    {profile.resumeUploadedAt && ` · Uploaded ${new Date(profile.resumeUploadedAt).toLocaleDateString()}`}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void handleViewProfileResume()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <Eye className="h-3.5 w-3.5" /> View
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDownloadOwnResume()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-emerald-300 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                  >
+                    <Download className="h-3.5 w-3.5" /> Download
+                  </button>
+                  {editingProfile && (
+                    <>
+                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer">
+                        <Upload className="h-3.5 w-3.5" /> {uploadingResume ? 'Uploading...' : 'Replace Resume'}
+                        <input
+                          type="file"
+                          accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png"
+                          disabled={uploadingResume}
+                          onChange={handleResumeUpload}
+                          className="hidden"
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteResume()}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-red-200 text-xs font-semibold text-red-700 hover:bg-red-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Remove
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="p-5 rounded-xl border border-dashed border-slate-300 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="text-xs text-slate-600">
+                  No resume file uploaded yet. Upload your resume to complete your profile.
+                  {profileErrors.resume && <p className="text-rose-600 font-medium mt-1">{profileErrors.resume}</p>}
+                </div>
+                <label className="inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 text-white text-xs font-semibold px-4 py-2 cursor-pointer hover:bg-indigo-700 shrink-0">
+                  <Upload className="h-4 w-4" />
+                  {uploadingResume ? 'Uploading...' : 'Upload Resume'}
                   <input
-                    type="checkbox"
-                    checked={Boolean(profile.servingNoticePeriod)}
-                    onChange={(e) => setProfile({ ...profile, servingNoticePeriod: e.target.checked })}
-                    className="rounded border-slate-300"
+                    type="file"
+                    accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png"
+                    disabled={uploadingResume}
+                    onChange={handleResumeUpload}
+                    className="hidden"
                   />
-                  Currently Serving Notice Period
                 </label>
               </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Educational Qualification</label>
-                <input
-                  value={profile.educationalQualification || ''}
-                  onChange={(e) => setProfile({ ...profile, educationalQualification: e.target.value })}
-                  placeholder="e.g. B.Tech / M.Sc"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Specialization</label>
-                <input
-                  value={profile.specialization || ''}
-                  onChange={(e) => setProfile({ ...profile, specialization: e.target.value })}
-                  placeholder="e.g. Computer Science"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">LinkedIn / Portfolio URL</label>
-                <input
-                  value={profile.linkedinUrl || ''}
-                  onChange={(e) => setProfile({ ...profile, linkedinUrl: e.target.value })}
-                  placeholder="https://linkedin.com/in/..."
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">Primary Skills (comma-separated)</label>
-                <input
-                  value={profile.primarySkills || ''}
-                  onChange={(e) => setProfile({ ...profile, primarySkills: e.target.value })}
-                  placeholder="Java, Spring Boot"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-            </div>
+            )}
+          </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">
-                Technical Skills (comma-separated)
-              </label>
-              <input
-                value={profile.skills || ''}
-                onChange={(e) => setProfile({ ...profile, skills: e.target.value })}
-                placeholder="Java, Spring Boot, React, TypeScript, PostgreSQL"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
+          {editingProfile && (
+            <div className="flex justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={handleCancelEditProfile}
+                className="px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingProfile}
+                className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-sm disabled:opacity-50"
+              >
+                {savingProfile ? 'Saving...' : 'Save Changes'}
+              </button>
             </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">
-                Certifications (comma-separated)
-              </label>
-              <input
-                value={profile.certifications || ''}
-                onChange={(e) => setProfile({ ...profile, certifications: e.target.value })}
-                placeholder="AWS Solutions Architect, Kubernetes CKA"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">
-                External Resume Link (optional)
-              </label>
-              <input
-                value={profile.resumeUrl || ''}
-                onChange={(e) => setProfile({ ...profile, resumeUrl: e.target.value })}
-                placeholder="https://drive.google.com/..."
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1">Professional Summary</label>
-              <textarea
-                rows={4}
-                value={profile.summary || ''}
-                onChange={(e) => setProfile({ ...profile, summary: e.target.value })}
-                placeholder="Briefly describe your background, achievements, and what roles you are targeting..."
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              />
-            </div>
-
-            <button
-              type="submit"
-              className="rounded-lg bg-brand-600 text-white text-sm font-semibold px-5 py-2.5 hover:bg-brand-700"
-            >
-              Save Profile
-            </button>
-          </form>
-        </div>
+          )}
+        </form>
       )}
 
       {/* Apply Modal with Profile & Resume Preview */}
@@ -1354,10 +2049,13 @@ export const CandidateDashboard: React.FC = () => {
                   accept=".pdf,.doc,.docx,.jpg,.jpeg,.png,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png"
                   onChange={(e) => {
                     const f = e.target.files?.[0] || null;
-                    if (f && f.size > 5 * 1024 * 1024) {
-                      setToast({ type: 'error', text: 'File size must not exceed 5 MB' });
-                      e.target.value = '';
-                      return;
+                    if (f) {
+                      const err = validateResumeFileClient(f);
+                      if (err) {
+                        setToast({ type: 'error', text: err });
+                        e.target.value = '';
+                        return;
+                      }
                     }
                     setApplicationResumeFile(f);
                   }}
@@ -1554,6 +2252,56 @@ export const CandidateDashboard: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* Resume Preview Modal */}
+      {resumePreview && (
+        <div className="fixed inset-0 bg-slate-900/60 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-2xl w-full max-w-4xl h-[85vh] flex flex-col overflow-hidden shadow-xl">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200">
+              <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                <FileText className="h-4 w-4 text-brand-600" />
+                <span>{resumePreview.filename}</span>
+                <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[11px] font-medium">
+                  {resumePreview.contentType}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <a
+                  href={resumePreview.url}
+                  download={resumePreview.filename}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                >
+                  <Download className="h-3.5 w-3.5" /> Download
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    URL.revokeObjectURL(resumePreview.url);
+                    setResumePreview(null);
+                  }}
+                  className="text-slate-400 hover:text-slate-700 p-1"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 bg-slate-100 overflow-auto flex items-center justify-center p-4">
+              {resumePreview.contentType.startsWith('image/') ? (
+                <img
+                  src={resumePreview.url}
+                  alt={resumePreview.filename}
+                  className="max-w-full max-h-full object-contain rounded-lg shadow"
+                />
+              ) : (
+                <iframe
+                  src={resumePreview.url}
+                  title={resumePreview.filename}
+                  className="w-full h-full rounded-lg bg-white border border-slate-200"
+                />
+              )}
+            </div>
           </div>
         </div>
       )}

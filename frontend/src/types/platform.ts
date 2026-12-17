@@ -291,6 +291,9 @@ export interface JobOpening {
   id: string;
   companyId: string;
   companyName: string;
+  companyIndustry?: string;
+  companySize?: string;
+  companyDomain?: string;
   departmentId?: string;
   departmentName?: string;
   title: string;
@@ -370,6 +373,11 @@ export interface CandidateProfile {
   fullName: string;
   email: string;
   phone?: string;
+  address?: string;
+  city?: string;
+  state?: string;
+  country?: string;
+  postalCode?: string;
   headline?: string;
   summary?: string;
   skills?: string;
@@ -398,6 +406,46 @@ export interface CandidateProfile {
   resumeUploadedAt?: string;
   hasUploadedResume?: boolean;
   linkedinUrl?: string;
+  portfolioUrl?: string;
+  graduationYear?: number;
+  profileCompletionPercent?: number;
+  profileComplete?: boolean;
+  completedSections?: string[];
+  incompleteSections?: string[];
+  missingMandatoryFields?: string[];
+}
+
+export interface InterviewAvailability {
+  available: boolean;
+  conflictMessage?: string;
+  conflictingInterviewTitle?: string;
+  conflictingStart?: string;
+  conflictingEnd?: string;
+  suggestedSlots?: string[];
+}
+
+export interface CandidateNotification {
+  id: string;
+  companyId: string;
+  companyName?: string;
+  interviewId?: string;
+  applicationId?: string;
+  notificationType: string;
+  title: string;
+  message: string;
+  jobTitle?: string;
+  scheduledAt?: string;
+  durationMinutes?: number;
+  interviewMode?: string;
+  interviewType?: string;
+  meetingLink?: string;
+  location?: string;
+  interviewerName?: string;
+  instructions?: string;
+  contactInfo?: string;
+  read: boolean;
+  readAt?: string;
+  createdAt: string;
 }
 
 export interface JobApplication {

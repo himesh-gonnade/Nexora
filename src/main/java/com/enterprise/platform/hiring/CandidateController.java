@@ -29,6 +29,7 @@ import java.util.UUID;
 public class CandidateController {
 
     private final HiringService hiringService;
+    private final CandidateNotificationService candidateNotificationService;
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
 
     @GetMapping("/profile")
@@ -64,13 +65,15 @@ public class CandidateController {
     }
 
     @GetMapping("/profile/resume")
-    @Operation(summary = "Download candidate's uploaded resume file")
+    @Operation(summary = "View or download candidate's uploaded resume file")
     public ResponseEntity<byte[]> downloadOwnResume(
+            @RequestParam(defaultValue = "false") boolean inline,
             @AuthenticationPrincipal UserPrincipal principal
     ) {
         HiringService.ResumeFilePayload payload = hiringService.getCandidateResumeFile(principal);
+        String disposition = inline ? "inline" : "attachment";
         return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + payload.filename().replace("\"", "") + "\"")
+                .header(HttpHeaders.CONTENT_DISPOSITION, disposition + "; filename=\"" + payload.filename().replace("\"", "") + "\"")
                 .contentType(MediaType.parseMediaType(payload.contentType()))
                 .body(payload.data());
     }
@@ -221,5 +224,42 @@ public class CandidateController {
                         principal
                 )
         ));
+    }
+
+    @GetMapping("/notifications")
+    @Operation(summary = "List candidate interview notifications")
+    public ResponseEntity<ApiResponse<List<CandidateNotificationResponse>>> listNotifications(
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(candidateNotificationService.listNotifications(principal)));
+    }
+
+    @GetMapping("/notifications/unread-count")
+    @Operation(summary = "Get unread notification count for candidate")
+    public ResponseEntity<ApiResponse<Long>> getUnreadNotificationCount(
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(candidateNotificationService.getUnreadCount(principal)));
+    }
+
+    @PutMapping("/notifications/{id}/read")
+    @Operation(summary = "Mark a candidate notification as read")
+    public ResponseEntity<ApiResponse<CandidateNotificationResponse>> markNotificationRead(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Notification marked as read",
+                candidateNotificationService.markAsRead(id, principal)
+        ));
+    }
+
+    @PutMapping("/notifications/read-all")
+    @Operation(summary = "Mark all candidate notifications as read")
+    public ResponseEntity<ApiResponse<Void>> markAllNotificationsRead(
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        candidateNotificationService.markAllAsRead(principal);
+        return ResponseEntity.ok(ApiResponse.ok("All notifications marked as read", null));
     }
 }

@@ -7,6 +7,7 @@ import type {
   AuditLog,
   BankChangeRequest,
   BankVerificationHistoryItem,
+  CandidateNotification,
   CandidateProfile,
   Company,
   CompanyAdminInfo,
@@ -16,6 +17,7 @@ import type {
   Department,
   EmploymentType,
   Interview,
+  InterviewAvailability,
   InterviewStatus,
   InterviewType,
   JobApplication,
@@ -69,7 +71,6 @@ import type {
   MatchingWeights,
   CandidateRecord,
   CandidateDetail,
-  ParsedResume,
   TalentPool,
   TalentPoolMatchResult,
   ImportUploadResponse,
@@ -278,6 +279,18 @@ export const platformApi = {
     (await apiClient.get<ApiResponse<Interview[]>>('/api/v1/hiring/interviews')).data.data,
   getCompanyInterview: async (id: string) =>
     (await apiClient.get<ApiResponse<Interview>>(`/api/v1/hiring/interviews/${id}`)).data.data,
+  checkInterviewAvailability: async (params: {
+    scheduledAt: string;
+    durationMinutes?: number;
+    interviewerName?: string;
+    interviewerEmail?: string;
+    excludeInterviewId?: string;
+  }) =>
+    (
+      await apiClient.get<ApiResponse<InterviewAvailability>>('/api/v1/hiring/interviews/availability', {
+        params,
+      })
+    ).data.data,
   scheduleInterview: async (payload: {
     applicationId: string;
     title: string;
@@ -730,13 +743,6 @@ export const platformApi = {
     (await apiClient.get<ApiResponse<PageResponse<CandidateRecord>>>('/api/v1/hiring/candidates', { params })).data.data,
   exportCandidatesCsv: async (params?: Record<string, string | number | undefined>) =>
     (await apiClient.get<Blob>('/api/v1/hiring/candidates/export', { params, responseType: 'blob' })).data,
-  parseResumeForCandidate: async (file: File) => {
-    const fd = new FormData();
-    fd.append('file', file);
-    return (await apiClient.post<ApiResponse<ParsedResume>>('/api/v1/hiring/candidates/parse-resume', fd, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    })).data.data;
-  },
   createCandidateRecord: async (payload: Partial<CandidateRecord> & { stagedResumeToken?: string; tags?: string[]; projects?: import('../types/platform').CandidateProjectItem[] }) =>
     (await apiClient.post<ApiResponse<CandidateRecord>>('/api/v1/hiring/candidates', payload)).data.data,
   getCandidateDetail: async (candidateId: string) =>
@@ -814,12 +820,21 @@ export const platformApi = {
       })
     ).data.data;
   },
-  downloadOwnResume: async () =>
-    (await apiClient.get<Blob>('/api/v1/candidate/profile/resume', { responseType: 'blob' })).data,
+  downloadOwnResume: async (inline = false) =>
+    (await apiClient.get<Blob>(`/api/v1/candidate/profile/resume${inline ? '?inline=true' : ''}`, { responseType: 'blob' })).data,
   deleteCandidateResume: async () =>
     (await apiClient.delete<ApiResponse<CandidateProfile>>('/api/v1/candidate/profile/resume')).data.data,
   browsePublishedJobs: async () =>
     (await apiClient.get<ApiResponse<JobOpening[]>>('/api/v1/candidate/jobs')).data.data,
+  listCandidateNotifications: async () =>
+    (await apiClient.get<ApiResponse<CandidateNotification[]>>('/api/v1/candidate/notifications')).data.data,
+  getCandidateUnreadNotificationCount: async () =>
+    (await apiClient.get<ApiResponse<number>>('/api/v1/candidate/notifications/unread-count')).data.data,
+  markCandidateNotificationRead: async (id: string) =>
+    (await apiClient.put<ApiResponse<CandidateNotification>>(`/api/v1/candidate/notifications/${id}/read`)).data.data,
+  markAllCandidateNotificationsRead: async () => {
+    await apiClient.put('/api/v1/candidate/notifications/read-all');
+  },
   applyForJob: async (
     jobId: string,
     coverLetter?: string,

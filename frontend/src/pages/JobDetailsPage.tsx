@@ -272,7 +272,7 @@ export const JobDetailsPage: React.FC = () => {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 shrink-0">
                   <button
                     type="button"
-                    onClick={() => navigate(`/dashboard/hr?tab=hiring.ats&jobId=${job.id}`)}
+                    onClick={() => navigate(`/dashboard/hr?tab=hiring.applications&jobId=${job.id}`)}
                     className="group text-left bg-brand-50/70 hover:bg-brand-100/80 border border-brand-200 rounded-xl px-4 py-3 transition cursor-pointer"
                   >
                     <div className="text-[11px] font-semibold uppercase tracking-wide text-brand-700 group-hover:underline">
@@ -284,7 +284,7 @@ export const JobDetailsPage: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={() => navigate(`/dashboard/hr?tab=hiring.ats&jobId=${job.id}&appliedDate=today`)}
+                    onClick={() => navigate(`/dashboard/hr?tab=hiring.applications&jobId=${job.id}&appliedDate=today`)}
                     className="group text-left bg-emerald-50/70 hover:bg-emerald-100/80 border border-emerald-200 rounded-xl px-4 py-3 transition cursor-pointer"
                   >
                     <div className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700 group-hover:underline">

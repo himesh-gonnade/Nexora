@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { DateAnd12HourTimeInput } from '../components/common/DateAnd12HourTimeInput';
+import { InterviewConflictBanner } from '../components/common/InterviewConflictBanner';
+import { NumericInput } from '../components/common/NumericInput';
 import {
   ArrowLeft,
   ArrowRight,
@@ -81,6 +84,7 @@ export const CandidateDetailsPage: React.FC = () => {
   const [intType, setIntType] = useState<InterviewType>('TECHNICAL');
   const [intMode, setIntMode] = useState<InterviewMode>('ONLINE');
   const [intScheduledAt, setIntScheduledAt] = useState('');
+  const [slotAvailable, setSlotAvailable] = useState(true);
   const [intDuration, setIntDuration] = useState(45);
   const [intInterviewer, setIntInterviewer] = useState('');
   const [intInterviewerEmail, setIntInterviewerEmail] = useState('');
@@ -1049,19 +1053,30 @@ export const CandidateDetailsPage: React.FC = () => {
                     <option value="ONLINE">Online (Video Call)</option>
                     <option value="OFFLINE">Offline (In-Person)</option>
                   </select>
-                  <input
-                    required
-                    type="datetime-local"
-                    value={intScheduledAt}
-                    onChange={(e) => setIntScheduledAt(e.target.value)}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
-                  />
-                  <input
-                    type="number"
+                  <div className="md:col-span-2">
+                    <DateAnd12HourTimeInput
+                      required
+                      value={intScheduledAt}
+                      onChange={setIntScheduledAt}
+                      dateLabel="Interview Date *"
+                      timeLabel="Interview Time *"
+                    />
+                    <div className="mt-2">
+                      <InterviewConflictBanner
+                        scheduledAt={intScheduledAt}
+                        durationMinutes={intDuration}
+                        interviewerName={intInterviewer}
+                        interviewerEmail={intInterviewerEmail}
+                        onSelectSlot={setIntScheduledAt}
+                        onAvailabilityChange={setSlotAvailable}
+                      />
+                    </div>
+                  </div>
+                  <NumericInput
                     min={15}
                     max={240}
                     value={intDuration}
-                    onChange={(e) => setIntDuration(Number(e.target.value))}
+                    onChangeValue={(num) => setIntDuration(num ?? 45)}
                     placeholder="Duration (minutes)"
                     className="rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
                   />
@@ -1104,8 +1119,8 @@ export const CandidateDetailsPage: React.FC = () => {
                 />
                 <button
                   type="submit"
-                  disabled={busy}
-                  className="rounded-lg bg-indigo-600 text-white text-xs font-semibold px-4 py-2 hover:bg-indigo-700"
+                  disabled={busy || !slotAvailable}
+                  className="rounded-lg bg-indigo-600 text-white text-xs font-semibold px-4 py-2 hover:bg-indigo-700 disabled:opacity-50"
                 >
                   Confirm Interview Schedule
                 </button>

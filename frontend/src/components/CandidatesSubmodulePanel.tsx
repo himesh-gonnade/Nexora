@@ -159,7 +159,6 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
   // Add / Edit Candidate + Resume Parse Modal
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingCandidateId, setEditingCandidateId] = useState<string | null>(null);
-  const [parsingResume, setParsingResume] = useState(false);
   const emptyForm = {
     fullName: '',
     email: '',
@@ -271,38 +270,6 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
   useEffect(() => {
     void loadAux();
   }, [loadAux]);
-
-  const handleResumeUploadForAdd = async (file: File) => {
-    setParsingResume(true);
-    try {
-      const parsed = await platformApi.parseResumeForCandidate(file);
-      setForm({
-        fullName: parsed.fullName || '',
-        email: parsed.email || '',
-        phone: parsed.phone || '',
-        currentCompany: parsed.currentCompany || '',
-        currentDesignation: parsed.currentDesignation || '',
-        totalExperienceYears: parsed.totalExperienceYears != null ? String(parsed.totalExperienceYears) : '',
-        skillsSummary: parsed.skillsSummary || '',
-        currentCtc: parsed.currentCtc != null ? String(parsed.currentCtc) : '',
-        expectedCtc: parsed.expectedCtc != null ? String(parsed.expectedCtc) : '',
-        noticePeriod: parsed.noticePeriod || '',
-        noticePeriodDays: parsed.noticePeriodDays != null ? String(parsed.noticePeriodDays) : '',
-        highestEducation: parsed.highestEducation || '',
-        location: parsed.location || '',
-        linkedinUrl: parsed.linkedinUrl || '',
-        portfolioUrl: parsed.portfolioUrl || '',
-        summary: parsed.summary || '',
-        stagedResumeToken: parsed.stagedResumeToken,
-      });
-      setFormProjects(parsed.projects && parsed.projects.length > 0 ? parsed.projects : []);
-      onNotify('success', `Parsed resume '${parsed.fileName}'. Review and confirm extracted details.`);
-    } catch {
-      onNotify('error', 'Failed to parse resume');
-    } finally {
-      setParsingResume(false);
-    }
-  };
 
   const openAddModal = () => {
     setEditingCandidateId(null);
@@ -1142,20 +1109,10 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
           <form onSubmit={(e) => void handleCreateCandidate(e)} className="bg-white rounded-xl max-w-3xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4">
             <div className="flex justify-between items-center border-b pb-3">
               <h3 className="text-base font-semibold text-slate-900">
-                {editingCandidateId ? 'Edit Candidate Profile' : 'Add Candidate (Manual or Resume Auto-Extract)'}
+                {editingCandidateId ? 'Edit Candidate Profile' : 'Add Candidate'}
               </h3>
               <button type="button" onClick={() => setShowAddModal(false)} className="text-xs text-slate-500">Close</button>
             </div>
-
-            {!editingCandidateId && hasPerm('hiring.candidates.upload_resume') && (
-              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between text-xs">
-                <span>Upload PDF or DOCX resume to auto-extract candidate details for review:</span>
-                <label className="px-3 py-1.5 rounded bg-brand-600 text-white font-medium cursor-pointer">
-                  {parsingResume ? 'Parsing...' : 'Upload & Parse Resume'}
-                  <input type="file" accept=".pdf,.docx,.doc,.txt" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) void handleResumeUploadForAdd(f); }} />
-                </label>
-              </div>
-            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
               <input required value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} placeholder="Full Name *" className="rounded-lg border border-slate-300 px-3 py-1.5" />

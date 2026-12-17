@@ -96,6 +96,9 @@ public class HiringDtos {
         private UUID id;
         private UUID companyId;
         private String companyName;
+        private String companyIndustry;
+        private String companySize;
+        private String companyDomain;
         private UUID departmentId;
         private String departmentName;
         private String title;
@@ -127,7 +130,13 @@ public class HiringDtos {
     @Data
     public static class CandidateProfileRequest {
         private String fullName;
+        private String email;
         private String phone;
+        private String address;
+        private String city;
+        private String state;
+        private String country;
+        private String postalCode;
         private String headline;
         private String summary;
         private String skills;
@@ -152,6 +161,8 @@ public class HiringDtos {
         private String resumeFilename;
         private String resumeUrl;
         private String linkedinUrl;
+        private String portfolioUrl;
+        private Integer graduationYear;
     }
 
     @Data
@@ -163,6 +174,11 @@ public class HiringDtos {
         private String fullName;
         private String email;
         private String phone;
+        private String address;
+        private String city;
+        private String state;
+        private String country;
+        private String postalCode;
         private String headline;
         private String summary;
         private String skills;
@@ -191,6 +207,13 @@ public class HiringDtos {
         private Instant resumeUploadedAt;
         private boolean hasUploadedResume;
         private String linkedinUrl;
+        private String portfolioUrl;
+        private Integer graduationYear;
+        private int profileCompletionPercent;
+        private boolean profileComplete;
+        private List<String> completedSections;
+        private List<String> incompleteSections;
+        private List<String> missingMandatoryFields;
     }
 
     @Data
@@ -424,5 +447,46 @@ public class HiringDtos {
         private Instant sentAt;
         private Instant respondedAt;
         private String rejectionReason;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class InterviewAvailabilityResponse {
+        private boolean available;
+        private String conflictMessage;
+        private String conflictingInterviewTitle;
+        private Instant conflictingStart;
+        private Instant conflictingEnd;
+        private List<Instant> suggestedSlots;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class CandidateNotificationResponse {
+        private UUID id;
+        private UUID companyId;
+        private String companyName;
+        private UUID interviewId;
+        private UUID applicationId;
+        private String notificationType;
+        private String title;
+        private String message;
+        private String jobTitle;
+        private Instant scheduledAt;
+        private Integer durationMinutes;
+        private String interviewMode;
+        private String interviewType;
+        private String meetingLink;
+        private String location;
+        private String interviewerName;
+        private String instructions;
+        private String contactInfo;
+        private boolean read;
+        private Instant readAt;
+        private Instant createdAt;
     }
 }

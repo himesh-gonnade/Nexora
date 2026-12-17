@@ -17,6 +17,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -241,6 +242,22 @@ public class HiringController {
     @Operation(summary = "List scheduled interviews for the active company")
     public ResponseEntity<ApiResponse<List<InterviewResponse>>> listInterviews() {
         return ResponseEntity.ok(ApiResponse.ok(hiringService.listCompanyInterviews()));
+    }
+
+    @GetMapping("/interviews/availability")
+    @PreAuthorize("hasAuthority('hiring.interviews.manage')")
+    @Operation(summary = "Check interviewer availability and suggest alternative slots if conflicted")
+    public ResponseEntity<ApiResponse<InterviewAvailabilityResponse>> checkInterviewAvailability(
+            @RequestParam Instant scheduledAt,
+            @RequestParam(required = false, defaultValue = "45") Integer durationMinutes,
+            @RequestParam(required = false) String interviewerName,
+            @RequestParam(required = false) String interviewerEmail,
+            @RequestParam(required = false) UUID excludeInterviewId,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(hiringService.checkInterviewAvailability(
+                scheduledAt, durationMinutes, interviewerName, interviewerEmail, excludeInterviewId, principal
+        )));
     }
 
     @GetMapping("/interviews/{id}")

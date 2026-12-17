@@ -195,13 +195,8 @@ public class CandidateManagementService {
     }
 
     // =========================================================================
-    // Create, Parse Resume, Edit, Archive & Profile Details
+    // Create, Edit, Archive & Profile Details
     // =========================================================================
-
-    public ParsedResumeResponse parseResumeForCandidate(MultipartFile file) {
-        UUID companyId = TenantContext.requireCompanyId();
-        return resumeParserService.parseAndStage(companyId, file);
-    }
 
     @Transactional
     public CandidateDto createCandidate(CreateCandidateRequest request, UserPrincipal actor) {
@@ -425,7 +420,6 @@ public class CandidateManagementService {
         }
         String fileName = file.getOriginalFilename() != null ? file.getOriginalFilename().trim() : "resume.pdf";
         String contentType = HiringService.resolveContentType(fileName, file.getContentType());
-        String extracted = resumeParserService.extractText(fileName.toLowerCase(Locale.ROOT), data);
 
         resumeRepository.findAllByCandidateIdAndCompanyIdOrderByUploadedAtDesc(candidateId, companyId)
                 .forEach(r -> {
@@ -439,7 +433,7 @@ public class CandidateManagementService {
                 .contentType(contentType)
                 .fileSizeBytes(file.getSize())
                 .fileData(data)
-                .extractedText(extracted)
+                .extractedText(null)
                 .primary(true)
                 .uploadedBy(userRepository.findById(actor.getId()).orElse(null))
                 .uploadedAt(Instant.now())
@@ -606,8 +600,7 @@ public class CandidateManagementService {
                     .educationalQualification(c.getHighestEducation())
                     .specialization(c.getSpecialization())
                     .summary(c.getSummary())
-                    .resumeData(primaryResume != null && primaryResume.getExtractedText() != null
-                            ? primaryResume.getExtractedText().getBytes(StandardCharsets.UTF_8) : null)
+                    .resumeData(null)
                     .build();
             JobApplication syntheticApp = JobApplication.builder().job(job).company(job.getCompany()).build();
             SemanticMatchingEngine.EvaluationResult eval = matchingEngine.evaluate(job, syntheticApp, syntheticProfile, weights, List.of());

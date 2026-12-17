@@ -98,6 +98,9 @@ export const HiringAtsPanel: React.FC<HiringAtsPanelProps> = ({
       setAppliedFilters((prev) => ({ ...prev, appliedDate: paramAppliedDate, today: undefined }));
       setDraftFilters((prev) => ({ ...prev, appliedDate: paramAppliedDate, today: undefined }));
       setPage(0);
+    } else if (paramJobId) {
+      setAppliedFilters((prev) => ({ ...prev, today: undefined, appliedDate: undefined }));
+      setDraftFilters((prev) => ({ ...prev, today: undefined, appliedDate: undefined }));
     }
   }, [searchParams]);
   const [page, setPage] = useState(0);
@@ -106,6 +109,7 @@ export const HiringAtsPanel: React.FC<HiringAtsPanelProps> = ({
   const [totalElements, setTotalElements] = useState(applications.length);
   const [totalPages, setTotalPages] = useState(1);
   const [loadingApps, setLoadingApps] = useState(false);
+  const [appsError, setAppsError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<JobApplication | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -196,6 +200,7 @@ export const HiringAtsPanel: React.FC<HiringAtsPanelProps> = ({
 
   const fetchFilteredApplications = useCallback(async () => {
     setLoadingApps(true);
+    setAppsError(null);
     try {
       const params: ApplicationFilterParams = {
         ...appliedFilters,
@@ -220,6 +225,7 @@ export const HiringAtsPanel: React.FC<HiringAtsPanelProps> = ({
       setTotalElements(res.totalElements);
       setTotalPages(res.totalPages);
     } catch {
+      setAppsError('Unable to load candidate applications. Please retry.');
       onNotify?.('error', 'Failed to filter candidate applications');
     } finally {
       setLoadingApps(false);
@@ -395,10 +401,12 @@ export const HiringAtsPanel: React.FC<HiringAtsPanelProps> = ({
         onRemove: () => updateApplied({ pipelineStageKey: undefined }),
       });
     }
-    if (selectedJobId !== 'ALL' && selectedJob) {
+    if (selectedJobId !== 'ALL') {
       chips.push({
         key: 'selectedJob',
-        label: `Job: ${formatJobCode(selectedJob.id)} · ${selectedJob.title}`,
+        label: selectedJob
+          ? `Job: ${formatJobCode(selectedJob.id)} · ${selectedJob.title}`
+          : `Job: ${formatJobCode(selectedJobId)}`,
         onRemove: () => {
           setSelectedJobId('ALL');
           setPage(0);
@@ -695,7 +703,18 @@ export const HiringAtsPanel: React.FC<HiringAtsPanelProps> = ({
       </div>
 
       {/* 3. Candidate Horizontal Rows */}
-      {loadingApps && filteredApplications.length === 0 ? (
+      {appsError ? (
+        <div className="bg-red-50 border border-red-200 rounded-xl p-6 text-center space-y-3">
+          <div className="text-sm font-semibold text-red-800">{appsError}</div>
+          <button
+            type="button"
+            onClick={() => void fetchFilteredApplications()}
+            className="px-4 py-1.5 rounded-lg bg-red-600 text-white text-xs font-semibold hover:bg-red-700"
+          >
+            Retry
+          </button>
+        </div>
+      ) : loadingApps && filteredApplications.length === 0 ? (
         <div className="bg-white p-10 rounded-xl border border-slate-200 text-center text-sm text-slate-500">
           Loading matching candidates...
         </div>

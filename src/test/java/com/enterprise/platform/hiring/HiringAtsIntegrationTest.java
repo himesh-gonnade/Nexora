@@ -104,7 +104,9 @@ class HiringAtsIntegrationTest {
 
         CandidateProfileRequest profileReq = new CandidateProfileRequest();
         profileReq.setFullName("Alex M. Candidate");
-        profileReq.setPhone("+1-555-0101");
+        profileReq.setPhone("9876543210");
+        profileReq.setAddress("123 Congress Ave, Austin, TX 78701");
+        profileReq.setEducationalQualification("B.S. Computer Science");
         profileReq.setHeadline("Senior Java & React Engineer");
         profileReq.setSkills("Java, Spring Boot, React, PostgreSQL");
         profileReq.setExperienceYears(6);
@@ -783,6 +785,9 @@ class HiringAtsIntegrationTest {
         // Candidate 1: Senior Software Engineer, 6 yrs exp, Expected CTC 24, Notice IMMEDIATE, Java + React
         String c1Token = registerCandidate("Alice Senior", "alice." + UUID.randomUUID().toString().substring(0, 6) + "@mail.test", "CandPass@123!");
         CandidateProfileRequest p1 = new CandidateProfileRequest();
+        p1.setFullName("Alice Senior");
+        p1.setPhone("9876543210");
+        p1.setAddress("100 Tech Park, Bengaluru");
         p1.setCurrentDesignation("Senior Software Engineer");
         p1.setPreferredRole("Tech Lead");
         p1.setCurrentCompany("CloudNine");
@@ -808,6 +813,10 @@ class HiringAtsIntegrationTest {
         // Candidate 2: Senior Software Engineer, 4 yrs exp, Expected CTC 16, Notice 30_DAYS, Java + React
         String c2Token = registerCandidate("Bob Mid", "bob." + UUID.randomUUID().toString().substring(0, 6) + "@mail.test", "CandPass@123!");
         CandidateProfileRequest p2 = new CandidateProfileRequest();
+        p2.setFullName("Bob Mid");
+        p2.setPhone("9876543211");
+        p2.setAddress("200 Innovation Way, Pune");
+        p2.setEducationalQualification("B.E. IT");
         p2.setCurrentDesignation("Senior Software Engineer");
         p2.setExperienceYears(4);
         p2.setExpectedCtc(16.0);
@@ -920,6 +929,278 @@ class HiringAtsIntegrationTest {
                         .header("Authorization", "Bearer " + hrBToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.totalElements").value(0));
+    }
+
+    @Test
+    void candidateProfileValidationCompletenessPrivacyAndNoResumeParsing() throws Exception {
+        String superAdminToken = login("superadmin@nexora.test", "TestSuperAdmin@123!");
+        UUID companyId = createCompany(superAdminToken, "PrivacyTestCorp " + UUID.randomUUID().toString().substring(0, 6));
+        String hrEmail = "hr.priv." + UUID.randomUUID().toString().substring(0, 6) + "@priv.test";
+        createCompanyAdmin(superAdminToken, companyId, "HR Privacy", hrEmail, "AdminPass@123!");
+        String hrToken = login(hrEmail, "AdminPass@123!");
+
+        CreateJobRequest jobReq = new CreateJobRequest();
+        jobReq.setTitle("Backend Engineer");
+        jobReq.setLocation("Remote");
+        jobReq.setEmploymentType(EmploymentType.FULL_TIME);
+        jobReq.setDescription("Build APIs");
+        MvcResult jobRes = mockMvc.perform(post("/api/v1/hiring/jobs")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(jobReq)))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String jobId = objectMapper.readTree(jobRes.getResponse().getContentAsString()).path("data").path("id").asText();
+
+        mockMvc.perform(put("/api/v1/hiring/jobs/" + jobId + "/status")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"PUBLISHED\"}"))
+                .andExpect(status().isOk());
+
+        String candEmail = "cand.priv." + UUID.randomUUID().toString().substring(0, 6) + "@mail.test";
+        String candToken = registerCandidate("Priya Candidate", candEmail, "CandPass@123!");
+
+        // 1. Missing mandatory fields (address & educationalQualification) -> 400 Bad Request
+        CandidateProfileRequest invalidProfile = new CandidateProfileRequest();
+        invalidProfile.setFullName("Priya Candidate");
+        invalidProfile.setEmail(candEmail);
+        invalidProfile.setPhone("9876543210");
+        invalidProfile.setSkills("Java, Spring Boot");
+        mockMvc.perform(put("/api/v1/candidate/profile")
+                        .header("Authorization", "Bearer " + candToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(invalidProfile)))
+                .andExpect(status().isBadRequest());
+
+        // 1b. Field-level validation: name with digits, non-10-digit phone, numeric-only skill -> 400 Bad Request
+        CandidateProfileRequest badName = new CandidateProfileRequest();
+        badName.setFullName("Priya 123");
+        badName.setEmail(candEmail);
+        badName.setPhone("9876543210");
+        badName.setAddress("42 MG Road, Bengaluru");
+        badName.setSkills("C++, .NET");
+        badName.setEducationalQualification("B.Tech CS");
+        mockMvc.perform(put("/api/v1/candidate/profile")
+                        .header("Authorization", "Bearer " + candToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(badName)))
+                .andExpect(status().isBadRequest());
+
+        CandidateProfileRequest badSkills = new CandidateProfileRequest();
+        badSkills.setFullName("Priya Candidate");
+        badSkills.setEmail(candEmail);
+        badSkills.setPhone("9876543210");
+        badSkills.setAddress("42 MG Road, Bengaluru");
+        badSkills.setSkills("123, Java");
+        badSkills.setEducationalQualification("B.Tech CS");
+        mockMvc.perform(put("/api/v1/candidate/profile")
+                        .header("Authorization", "Bearer " + candToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(badSkills)))
+                .andExpect(status().isBadRequest());
+
+        // 2. Valid mandatory fields without resume -> 85% completeness (Summary 10% + Resume 5% missing)
+        CandidateProfileRequest validProfile = new CandidateProfileRequest();
+        validProfile.setFullName("Priya Candidate");
+        validProfile.setEmail(candEmail);
+        validProfile.setPhone("9876543210");
+        validProfile.setAddress("42 MG Road, Bengaluru");
+        validProfile.setCity("Bengaluru");
+        validProfile.setState("Karnataka");
+        validProfile.setPostalCode("560001");
+        validProfile.setSkills("C, C++, C#, .NET, Python");
+        validProfile.setEducationalQualification("B.Tech CS");
+        validProfile.setGraduationYear(2022);
+        validProfile.setLinkedinUrl("https://linkedin.com/in/priya");
+        validProfile.setPortfolioUrl("https://github.com/priya");
+        validProfile.setExperienceYears(3);
+        mockMvc.perform(put("/api/v1/candidate/profile")
+                        .header("Authorization", "Bearer " + candToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(validProfile)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.profileCompletionPercent").value(85))
+                .andExpect(jsonPath("$.data.profileComplete").value(false))
+                .andExpect(jsonPath("$.data.missingMandatoryFields[0]").value("Resume"));
+
+        // 3a. Spoofed PDF signature -> 400 Bad Request
+        MockMultipartFile badPdf = new MockMultipartFile("file", "fake.pdf", "application/pdf", "NOT_A_PDF".getBytes(StandardCharsets.UTF_8));
+        mockMvc.perform(multipart("/api/v1/candidate/profile/resume")
+                        .file(badPdf)
+                        .header("Authorization", "Bearer " + candToken))
+                .andExpect(status().isBadRequest());
+
+        // 3b. Valid PNG resume upload -> 200 OK
+        byte[] pngBytes = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+        MockMultipartFile pngFile = new MockMultipartFile("file", "priya_cv.png", "image/png", pngBytes);
+        mockMvc.perform(multipart("/api/v1/candidate/profile/resume")
+                        .file(pngFile)
+                        .header("Authorization", "Bearer " + candToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.resumeFilename").value("priya_cv.png"));
+
+        // 3. Upload PDF resume with ReportLab-like bytes -> no parsing/overwriting summary, completeness becomes 90%
+        byte[] pdfBytes = "%PDF-1.4\n1 0 obj\n<< /Producer (ReportLab Generated PDF document) >>\nendobj".getBytes(StandardCharsets.UTF_8);
+        MockMultipartFile pdfFile = new MockMultipartFile("file", "priya_cv.pdf", "application/pdf", pdfBytes);
+        mockMvc.perform(multipart("/api/v1/candidate/profile/resume")
+                        .file(pdfFile)
+                        .header("Authorization", "Bearer " + candToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.hasUploadedResume").value(true))
+                .andExpect(jsonPath("$.data.profileCompletionPercent").value(90))
+                .andExpect(jsonPath("$.data.profileComplete").value(true))
+                .andExpect(jsonPath("$.data.summary").isEmpty());
+
+        // 4. Candidate applies, HR adds private hrNotes & completes interview with evaluation feedback
+        MvcResult applyRes = mockMvc.perform(post("/api/v1/candidate/jobs/" + jobId + "/apply")
+                        .header("Authorization", "Bearer " + candToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        UUID appId = UUID.fromString(objectMapper.readTree(applyRes.getResponse().getContentAsString()).path("data").path("id").asText());
+
+        mockMvc.perform(put("/api/v1/hiring/applications/" + appId + "/stage")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"stage\":\"SCREENING\",\"hrNotes\":\"Internal HR: Strong architecture, verify salary.\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.hrNotes").value("Internal HR: Strong architecture, verify salary."));
+
+        mockMvc.perform(put("/api/v1/hiring/applications/" + appId + "/stage")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"stage\":\"INTERVIEW\",\"hrNotes\":\"Internal HR: Proceed to system design.\"}"))
+                .andExpect(status().isOk());
+
+        ScheduleInterviewRequest intReq = new ScheduleInterviewRequest();
+        intReq.setApplicationId(appId);
+        intReq.setTitle("System Design");
+        intReq.setInterviewType(InterviewType.TECHNICAL);
+        intReq.setScheduledAt(Instant.parse("2027-02-15T10:00:00Z"));
+        intReq.setDurationMinutes(60);
+        intReq.setInterviewerName("HR User A");
+        intReq.setInterviewerEmail("hra@priv.test");
+        MvcResult intRes = mockMvc.perform(post("/api/v1/hiring/interviews")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(intReq)))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String interviewId = objectMapper.readTree(intRes.getResponse().getContentAsString()).path("data").path("id").asText();
+
+        // 4b. Candidate receives automatic INTERVIEW_SCHEDULED notification
+        mockMvc.perform(get("/api/v1/candidate/notifications/unread-count")
+                        .header("Authorization", "Bearer " + candToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").value(1));
+
+        mockMvc.perform(get("/api/v1/candidate/notifications")
+                        .header("Authorization", "Bearer " + candToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].notificationType").value("INTERVIEW_SCHEDULED"))
+                .andExpect(jsonPath("$.data[0].jobTitle").value("Backend Engineer"));
+
+        // 4c. Conflict detection: another candidate with same interviewer at overlapping time -> 409 Conflict
+        String cand2Email = "cand2.priv." + UUID.randomUUID().toString().substring(0, 6) + "@mail.test";
+        String cand2Token = registerCandidate("Rahul Candidate", cand2Email, "CandPass@123!");
+        CandidateProfileRequest cand2Profile = new CandidateProfileRequest();
+        cand2Profile.setFullName("Rahul Candidate");
+        cand2Profile.setEmail(cand2Email);
+        cand2Profile.setPhone("9876543212");
+        cand2Profile.setAddress("10 Indiranagar, Bengaluru");
+        cand2Profile.setSkills("Java, Docker");
+        cand2Profile.setEducationalQualification("B.Tech");
+        mockMvc.perform(put("/api/v1/candidate/profile")
+                        .header("Authorization", "Bearer " + cand2Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(cand2Profile)))
+                .andExpect(status().isOk());
+        MvcResult apply2Res = mockMvc.perform(post("/api/v1/candidate/jobs/" + jobId + "/apply")
+                        .header("Authorization", "Bearer " + cand2Token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isCreated())
+                .andReturn();
+        UUID app2Id = UUID.fromString(objectMapper.readTree(apply2Res.getResponse().getContentAsString()).path("data").path("id").asText());
+        mockMvc.perform(put("/api/v1/hiring/applications/" + app2Id + "/stage")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"stage\":\"SCREENING\"}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(put("/api/v1/hiring/applications/" + app2Id + "/stage")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"stage\":\"INTERVIEW\"}"))
+                .andExpect(status().isOk());
+
+        ScheduleInterviewRequest conflictReq = new ScheduleInterviewRequest();
+        conflictReq.setApplicationId(app2Id);
+        conflictReq.setTitle("Backend Round");
+        conflictReq.setInterviewType(InterviewType.TECHNICAL);
+        conflictReq.setScheduledAt(Instant.parse("2027-02-15T10:30:00Z"));
+        conflictReq.setDurationMinutes(30);
+        conflictReq.setInterviewerName("HR User A");
+        conflictReq.setInterviewerEmail("hra@priv.test");
+        mockMvc.perform(post("/api/v1/hiring/interviews")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(conflictReq)))
+                .andExpect(status().isConflict());
+
+        // Different interviewer at the exact same overlapping time -> 201 Created
+        conflictReq.setInterviewerName("HR User B");
+        conflictReq.setInterviewerEmail("hrb@priv.test");
+        mockMvc.perform(post("/api/v1/hiring/interviews")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(conflictReq)))
+                .andExpect(status().isCreated());
+
+        InterviewFeedbackRequest fbReq = new InterviewFeedbackRequest();
+        fbReq.setStatus(InterviewStatus.COMPLETED);
+        fbReq.setRating(3);
+        fbReq.setFeedback("Internal eval: Weak SQL indexing");
+        mockMvc.perform(put("/api/v1/hiring/interviews/" + interviewId + "/feedback")
+                        .header("Authorization", "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(fbReq)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.feedback").value("Internal eval: Weak SQL indexing"));
+
+        // 5. Candidate endpoints MUST strip hrNotes, feedback, rating, outcome
+        mockMvc.perform(get("/api/v1/candidate/applications")
+                        .header("Authorization", "Bearer " + candToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].hrNotes").doesNotExist());
+
+        mockMvc.perform(get("/api/v1/candidate/interviews")
+                        .header("Authorization", "Bearer " + candToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].feedback").doesNotExist())
+                .andExpect(jsonPath("$.data[0].rating").doesNotExist())
+                .andExpect(jsonPath("$.data[0].outcome").doesNotExist());
+
+        // 6. Job applicant statistics match ATS search by jobId and today=true
+        mockMvc.perform(get("/api/v1/hiring/jobs/" + jobId)
+                        .header("Authorization", "Bearer " + hrToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.applicationCount").value(2))
+                .andExpect(jsonPath("$.data.newApplicationsToday").value(2));
+
+        mockMvc.perform(get("/api/v1/hiring/applications/search")
+                        .param("jobId", jobId)
+                        .header("Authorization", "Bearer " + hrToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(2));
+
+        mockMvc.perform(get("/api/v1/hiring/applications/search")
+                        .param("jobId", jobId)
+                        .param("today", "true")
+                        .header("Authorization", "Bearer " + hrToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.totalElements").value(2));
     }
 
     private String login(String email, String password) throws Exception {

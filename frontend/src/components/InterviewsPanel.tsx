@@ -11,6 +11,9 @@ import {
   Trash2,
 } from 'lucide-react';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
+import { DateAnd12HourTimeInput } from './common/DateAnd12HourTimeInput';
+import { InterviewConflictBanner } from './common/InterviewConflictBanner';
+import { NumericInput } from './common/NumericInput';
 import { platformApi } from '../api/platformApi';
 import type {
   Interview,
@@ -58,6 +61,7 @@ export const InterviewsPanel: React.FC<InterviewsPanelProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [showScheduleForm, setShowScheduleForm] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [slotAvailable, setSlotAvailable] = useState(true);
   const [deleteTarget, setDeleteTarget] = useState<Interview | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -270,29 +274,36 @@ export const InterviewsPanel: React.FC<InterviewsPanelProps> = ({
                   </select>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Date & Time *
-                  </label>
-                  <input
+                <div className="md:col-span-2">
+                  <DateAnd12HourTimeInput
                     required
-                    type="datetime-local"
                     value={scheduledAt}
-                    onChange={(e) => setScheduledAt(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    onChange={setScheduledAt}
+                    dateLabel="Interview Date *"
+                    timeLabel="Interview Time *"
                   />
+                  <div className="mt-2">
+                    <InterviewConflictBanner
+                      scheduledAt={scheduledAt}
+                      durationMinutes={durationMinutes}
+                      interviewerName={interviewerName}
+                      interviewerEmail={interviewerEmail}
+                      onSelectSlot={setScheduledAt}
+                      onAvailabilityChange={setSlotAvailable}
+                    />
+                  </div>
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Duration (minutes)
                   </label>
-                  <input
-                    type="number"
+                  <NumericInput
                     min={15}
                     max={240}
                     value={durationMinutes}
-                    onChange={(e) => setDurationMinutes(Number(e.target.value))}
+                    onChangeValue={(num) => setDurationMinutes(num ?? 45)}
+                    placeholder="45"
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                   />
                 </div>
@@ -374,7 +385,7 @@ export const InterviewsPanel: React.FC<InterviewsPanelProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={submitting}
+                  disabled={submitting || !slotAvailable}
                   className="px-4 py-2 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold disabled:opacity-50"
                 >
                   {submitting ? 'Scheduling...' : 'Confirm Schedule'}

@@ -85,6 +85,21 @@ public class CandidateProfile extends BaseEntity {
     @Column(name = "location", length = 150)
     private String location;
 
+    @Column(name = "address", length = 500)
+    private String address;
+
+    @Column(name = "city", length = 100)
+    private String city;
+
+    @Column(name = "state", length = 100)
+    private String state;
+
+    @Column(name = "country", length = 100)
+    private String country;
+
+    @Column(name = "postal_code", length = 30)
+    private String postalCode;
+
     @Column(name = "resume_filename", length = 255)
     private String resumeFilename;
 
@@ -105,4 +120,10 @@ public class CandidateProfile extends BaseEntity {
 
     @Column(name = "linkedin_url", length = 500)
     private String linkedinUrl;
+
+    @Column(name = "portfolio_url", length = 500)
+    private String portfolioUrl;
+
+    @Column(name = "graduation_year")
+    private Integer graduationYear;
 }

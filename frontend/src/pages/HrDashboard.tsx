@@ -362,7 +362,7 @@ export const HrDashboard: React.FC = () => {
       )}
 
       {/* 2. Hiring & Recruitment -> Application Tracking System (ATS) */}
-      {!isTabModuleDisabled && activeTab === 'hiring.applications' && (
+      {!isTabModuleDisabled && (activeTab === 'hiring.applications' || activeTab === 'hiring.ats') && (
         <Suspense fallback={<PanelFallback />}>
           <HiringAtsPanel
             jobs={jobs}

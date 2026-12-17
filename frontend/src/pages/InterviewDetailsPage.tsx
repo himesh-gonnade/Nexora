@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { DateAnd12HourTimeInput } from '../components/common/DateAnd12HourTimeInput';
+import { InterviewConflictBanner } from '../components/common/InterviewConflictBanner';
+import { NumericInput } from '../components/common/NumericInput';
 import {
   AlertCircle,
   ArrowLeft,
@@ -56,6 +59,7 @@ export const InterviewDetailsPage: React.FC = () => {
 
   // Reschedule state
   const [rescheduledAt, setRescheduledAt] = useState('');
+  const [slotAvailable, setSlotAvailable] = useState(true);
   const [resDuration, setResDuration] = useState(45);
   const [resMode, setResMode] = useState<InterviewMode>('ONLINE');
   const [resLink, setResLink] = useState('');
@@ -346,24 +350,34 @@ export const InterviewDetailsPage: React.FC = () => {
           >
             <h3 className="text-sm font-semibold text-slate-900">Reschedule Interview</h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">New Date & Time *</label>
-                <input
+              <div className="md:col-span-2">
+                <DateAnd12HourTimeInput
                   required
-                  type="datetime-local"
                   value={rescheduledAt}
-                  onChange={(e) => setRescheduledAt(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  onChange={setRescheduledAt}
+                  dateLabel="New Interview Date *"
+                  timeLabel="New Interview Time *"
                 />
+                <div className="mt-2">
+                  <InterviewConflictBanner
+                    scheduledAt={rescheduledAt}
+                    durationMinutes={resDuration}
+                    interviewerName={resInterviewerName}
+                    interviewerEmail={resInterviewerEmail}
+                    excludeInterviewId={interview.id}
+                    onSelectSlot={setRescheduledAt}
+                    onAvailabilityChange={setSlotAvailable}
+                  />
+                </div>
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Duration (minutes)</label>
-                <input
-                  type="number"
+                <NumericInput
                   min={15}
                   max={240}
                   value={resDuration}
-                  onChange={(e) => setResDuration(Number(e.target.value))}
+                  onChangeValue={(num) => setResDuration(num ?? 45)}
+                  placeholder="45"
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>
@@ -437,7 +451,7 @@ export const InterviewDetailsPage: React.FC = () => {
               </button>
               <button
                 type="submit"
-                disabled={busy}
+                disabled={busy || !slotAvailable}
                 className="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold disabled:opacity-50"
               >
                 {busy ? 'Saving...' : 'Save Reschedule'}

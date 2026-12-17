@@ -95,13 +95,6 @@ public class CandidateManagementController {
                 ));
     }
 
-    @PostMapping(value = "/parse-resume", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @PreAuthorize("hasAuthority('hiring.candidates.upload_resume')")
-    @Operation(summary = "Upload and parse a PDF/DOCX resume for review before saving candidate")
-    public ResponseEntity<ApiResponse<ParsedResumeResponse>> parseResume(@RequestParam("file") MultipartFile file) {
-        return ResponseEntity.ok(ApiResponse.ok("Resume parsed", candidateService.parseResumeForCandidate(file)));
-    }
-
     @PostMapping
     @PreAuthorize("hasAuthority('hiring.candidates.create')")
     @Operation(summary = "Create a centralized candidate profile")
