@@ -316,6 +316,7 @@ export interface JobOpening {
   publishedAt?: string;
   createdAt: string;
   applicationCount?: number;
+  newApplications?: number;
   newApplicationsToday?: number;
   stageCounts?: Partial<Record<ApplicationStage, number>>;
   applicationFormFields?: ApplicationFormField[];
@@ -1266,15 +1267,20 @@ export interface CandidateRecord {
   highestEducation?: string;
   specialization?: string;
   location?: string;
+  nativeLocation?: string;
   linkedinUrl?: string;
   portfolioUrl?: string;
+  resumeUrl?: string;
   previousCompany?: string;
   employmentType?: string;
   source: string;
   status: string;
+  recruitmentStatus?: string;
   assignedRecruiterId?: string;
   assignedRecruiterName?: string;
   summary?: string;
+  screeningRemarks?: string;
+  applicationDate?: string;
   customFields?: Record<string, string>;
   hasResume: boolean;
   primaryResumeId?: string;
@@ -1285,6 +1291,39 @@ export interface CandidateRecord {
   tags: string[];
   talentPoolIds: string[];
   applicationCount: number;
+}
+
+export type CandidateFieldType =
+  | 'TEXT'
+  | 'NUMBER'
+  | 'EMAIL'
+  | 'PHONE'
+  | 'DATE'
+  | 'DROPDOWN'
+  | 'MULTI_SELECT'
+  | 'CHECKBOX'
+  | 'TEXTAREA';
+
+export interface CandidateFieldDefinition {
+  id: string;
+  fieldName: string;
+  displayLabel: string;
+  fieldType: CandidateFieldType;
+  required: boolean;
+  defaultValue?: string;
+  options: string[];
+  visible: boolean;
+  displayOrder: number;
+  createdAt?: string;
+}
+
+export interface CandidateTableColumnConfig {
+  key: string;
+  label: string;
+  visible: boolean;
+  order: number;
+  custom: boolean;
+  fieldType?: string;
 }
 
 export interface CandidateProjectItem {
@@ -1362,6 +1401,7 @@ export interface ParsedResume {
   noticePeriodDays?: number;
   highestEducation?: string;
   location?: string;
+  nativeLocation?: string;
   linkedinUrl?: string;
   portfolioUrl?: string;
   summary?: string;

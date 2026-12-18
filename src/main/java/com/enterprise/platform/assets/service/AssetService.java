@@ -551,13 +551,14 @@ public class AssetService {
     }
 
     @Transactional(readOnly = true)
-    public List<AssetMaintenanceDto> listMaintenance(UUID assetId, MaintenanceStatus status) {
+    public List<AssetMaintenanceDto> listMaintenance(UUID assetId, MaintenanceStatus status, AssetCategory category) {
         UUID companyId = TenantContext.requireCompanyId();
         List<AssetMaintenance> list = assetId != null
                 ? maintenanceRepository.findAllByCompanyIdAndAssetIdOrderByCreatedAtDesc(companyId, assetId)
                 : maintenanceRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
         return list.stream()
                 .filter(m -> status == null || m.getStatus() == status)
+                .filter(m -> category == null || m.getAsset().getCategory() == category)
                 .map(this::toMaintenanceDto)
                 .toList();
     }
@@ -735,6 +736,7 @@ public class AssetService {
                 .assetId(m.getAsset().getId())
                 .assetCode(m.getAsset().getAssetCode())
                 .assetName(m.getAsset().getName())
+                .assetCategory(m.getAsset().getCategory())
                 .issueDescription(m.getIssueDescription())
                 .maintenanceType(m.getMaintenanceType())
                 .vendor(m.getVendor())

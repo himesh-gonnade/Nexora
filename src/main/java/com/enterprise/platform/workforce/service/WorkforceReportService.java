@@ -155,11 +155,37 @@ public class WorkforceReportService {
 
     @Transactional(readOnly = true)
     public List<WorkReportDto> listReportsForReview(LocalDate from, LocalDate to) {
+        return listReportsForReview(from, to, null, null, null, null);
+    }
+
+    @Transactional(readOnly = true)
+    public List<WorkReportDto> listReportsForReview(
+            LocalDate from,
+            LocalDate to,
+            UUID membershipId,
+            UUID projectId,
+            WorkReportStatus status,
+            String durationType) {
         UUID companyId = TenantContext.requireCompanyId();
         List<WfDailyWorkReport> reports = (from != null && to != null)
                 ? reportRepository.findAllByCompanyIdAndWorkDateBetweenOrderByWorkDateDesc(companyId, from, to)
                 : reportRepository.findAllByCompanyIdOrderByWorkDateDesc(companyId);
-        return toReportDtos(reports);
+
+        List<WorkReportDto> dtos = toReportDtos(reports);
+        return dtos.stream()
+                .filter(r -> from == null || (r.getWorkDate() != null && !r.getWorkDate().isBefore(from)))
+                .filter(r -> to == null || (r.getWorkDate() != null && !r.getWorkDate().isAfter(to)))
+                .filter(r -> membershipId == null || membershipId.equals(r.getMembershipId()))
+                .filter(r -> status == null || status == r.getStatus())
+                .filter(r -> projectId == null || (r.getEntries() != null && r.getEntries().stream().anyMatch(e -> projectId.equals(e.getProjectId()))))
+                .filter(r -> {
+                    if (durationType == null || durationType.isBlank()) return true;
+                    int mins = r.getApprovedMinutes() > 0 ? r.getApprovedMinutes() : r.getTotalMinutes();
+                    if ("FULL_DAY".equalsIgnoreCase(durationType)) return mins >= 360;
+                    if ("HALF_DAY".equalsIgnoreCase(durationType)) return mins > 0 && mins < 360;
+                    return true;
+                })
+                .toList();
     }
 
     private List<WorkReportDto> toReportDtos(List<WfDailyWorkReport> reports) {

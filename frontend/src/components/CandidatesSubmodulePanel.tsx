@@ -28,13 +28,22 @@ import {
   ZoomOut,
   RotateCcw,
   X,
+  Columns3,
 } from 'lucide-react';
 import { platformApi } from '../api/platformApi';
+import {
+  CustomizeTableModal,
+  DEFAULT_CANDIDATE_COLUMNS,
+  mergeCandidateTableColumns,
+} from './candidates/CustomizeTableModal';
+import { DynamicCustomFieldsInputs } from './candidates/DynamicCustomFieldsInputs';
 import { triggerBlobDownload } from './onboarding/onboardingUtils';
 import type {
   CandidateDetail,
+  CandidateFieldDefinition,
   CandidateProjectItem,
   CandidateRecord,
+  CandidateTableColumnConfig,
   CompanyUser,
   ImportJob,
   ImportPreviewResponse,
@@ -140,19 +149,14 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
     }
   }, [page, sortBy, sortDir, search, showFilters, fDesignation, fSkills, fCompany, fLocation, fEducation, fNotice, fSource, fMinExp, fMaxExp, fMaxExpCtc, fPoolId]);
 
-  // Column visibility & bulk selection
-  const [showColumns, setShowColumns] = useState(false);
-  const [visibleCols, setVisibleCols] = useState<Record<string, boolean>>({
-    contact: true,
-    companyRole: true,
-    experience: true,
-    skills: true,
-    ctc: true,
-    notice: true,
-    education: false,
-    location: true,
-    source: true,
-  });
+  // Column customization & dynamic fields
+  const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [fieldDefinitions, setFieldDefinitions] = useState<CandidateFieldDefinition[]>([]);
+  const [tableColumns, setTableColumns] = useState<CandidateTableColumnConfig[]>(DEFAULT_CANDIDATE_COLUMNS);
+  const [editingStatusRowId, setEditingStatusRowId] = useState<string | null>(null);
+  const [rowStatusInput, setRowStatusInput] = useState('');
+  const [savingRowStatus, setSavingRowStatus] = useState(false);
+  const [expandedRemarksCandidate, setExpandedRemarksCandidate] = useState<CandidateRecord | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkRecruiterId, setBulkRecruiterId] = useState('');
 
@@ -166,6 +170,7 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
     currentCompany: '',
     currentDesignation: '',
     totalExperienceYears: '',
+    relevantExperienceYears: '',
     skillsSummary: '',
     currentCtc: '',
     expectedCtc: '',
@@ -173,14 +178,21 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
     noticePeriodDays: '',
     highestEducation: '',
     location: '',
+    nativeLocation: '',
+    source: '',
+    recruitmentStatus: '',
     linkedinUrl: '',
     portfolioUrl: '',
+    resumeUrl: '',
     summary: '',
+    screeningRemarks: '',
     stagedResumeToken: '',
   };
   const [form, setForm] = useState(emptyForm);
   const [formProjects, setFormProjects] = useState<CandidateProjectItem[]>([]);
   const [formCustomFields, setFormCustomFields] = useState<Array<{ key: string; value: string }>>([]);
+  const [formDefinedFieldValues, setFormDefinedFieldValues] = useState<Record<string, string>>({});
+  const [formResumeFile, setFormResumeFile] = useState<File | null>(null);
 
   // Candidate Profile Drawer & Resume Preview
   const [detail, setDetail] = useState<CandidateDetail | null>(null);
@@ -247,14 +259,18 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
 
   const loadAux = useCallback(async () => {
     try {
-      const [tp, users, hist] = await Promise.all([
+      const [tp, users, hist, fieldDefs, savedCols] = await Promise.all([
         platformApi.listTalentPools(),
         hasPerm('company.users.view') ? platformApi.listCompanyUsers() : Promise.resolve([]),
         hasPerm('hiring.candidates.import') ? platformApi.listImportHistory() : Promise.resolve([]),
+        platformApi.listCandidateFieldDefinitions().catch(() => [] as CandidateFieldDefinition[]),
+        platformApi.getCandidateTableConfig().catch(() => [] as CandidateTableColumnConfig[]),
       ]);
       setPools(tp);
       setCompanyUsers(users);
       setImportHistory(hist);
+      setFieldDefinitions(fieldDefs);
+      setTableColumns(mergeCandidateTableColumns(savedCols, fieldDefs));
       if (jobs.length > 0 && !associateJobId) setAssociateJobId(jobs[0].id);
       if (jobs.length > 0 && !matchJobId) setMatchJobId(jobs[0].id);
       if (tp.length > 0 && !poolAssignId) setPoolAssignId(tp[0].id);
@@ -276,6 +292,12 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
     setForm(emptyForm);
     setFormProjects([]);
     setFormCustomFields([]);
+    const defaults: Record<string, string> = {};
+    fieldDefinitions.forEach((d) => {
+      if (d.defaultValue) defaults[d.fieldName] = d.defaultValue;
+    });
+    setFormDefinedFieldValues(defaults);
+    setFormResumeFile(null);
     setShowAddModal(true);
   };
 
@@ -289,6 +311,7 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
       currentCompany: c.currentCompany || '',
       currentDesignation: c.currentDesignation || '',
       totalExperienceYears: c.totalExperienceYears != null ? String(c.totalExperienceYears) : '',
+      relevantExperienceYears: c.relevantExperienceYears != null ? String(c.relevantExperienceYears) : '',
       skillsSummary: c.skillsSummary || '',
       currentCtc: c.currentCtc != null ? String(c.currentCtc) : '',
       expectedCtc: c.expectedCtc != null ? String(c.expectedCtc) : '',
@@ -296,15 +319,30 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
       noticePeriodDays: c.noticePeriodDays != null ? String(c.noticePeriodDays) : '',
       highestEducation: c.highestEducation || '',
       location: c.location || '',
+      nativeLocation: c.nativeLocation || '',
+      source: c.source || '',
+      recruitmentStatus: c.recruitmentStatus || 'New',
       linkedinUrl: c.linkedinUrl || '',
       portfolioUrl: c.portfolioUrl || '',
+      resumeUrl: c.resumeUrl || '',
       summary: c.summary || '',
+      screeningRemarks: c.screeningRemarks || '',
       stagedResumeToken: '',
     });
+    setFormResumeFile(null);
     setFormProjects(d.projects ? d.projects.map((p) => ({ ...p })) : []);
+    const definedKeys = new Set(fieldDefinitions.map((def) => def.fieldName));
+    const definedVals: Record<string, string> = {};
+    fieldDefinitions.forEach((def) => {
+      const v = c.customFields?.[def.fieldName] ?? c.customFields?.[def.displayLabel];
+      if (v != null) definedVals[def.fieldName] = v;
+    });
+    setFormDefinedFieldValues(definedVals);
     setFormCustomFields(
       c.customFields
-        ? Object.entries(c.customFields).map(([key, value]) => ({ key, value }))
+        ? Object.entries(c.customFields)
+            .filter(([key]) => !definedKeys.has(key))
+            .map(([key, value]) => ({ key, value }))
         : []
     );
     setShowAddModal(true);
@@ -313,9 +351,29 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
   const handleCreateCandidate = async (e: React.FormEvent) => {
     e.preventDefault();
     const customFieldsMap: Record<string, string> = {};
+    for (const def of fieldDefinitions) {
+      const val = (formDefinedFieldValues[def.fieldName] ?? def.defaultValue ?? '').trim();
+      if (def.required && !val) {
+        onNotify('error', `${def.displayLabel} is required.`);
+        return;
+      }
+      if (val) {
+        customFieldsMap[def.fieldName] = val;
+      }
+    }
     for (const cf of formCustomFields) {
-      if (cf.key.trim()) {
-        customFieldsMap[cf.key.trim()] = cf.value.trim();
+      const k = cf.key.trim();
+      const v = cf.value.trim();
+      if (!k && v) {
+        onNotify('error', 'Please enter a Field Name for every custom field value.');
+        return;
+      }
+      if (k) {
+        if (Object.prototype.hasOwnProperty.call(customFieldsMap, k)) {
+          onNotify('error', `Duplicate custom field name "${k}". Field names must be unique.`);
+          return;
+        }
+        customFieldsMap[k] = v;
       }
     }
     const cleanProjects = formProjects
@@ -328,6 +386,13 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
         projectUrl: p.projectUrl?.trim() || undefined,
         description: p.description?.trim() || undefined,
       }));
+    if (form.resumeUrl.trim()) {
+      const lowerUrl = form.resumeUrl.trim().toLowerCase();
+      if (!lowerUrl.startsWith('http://') && !lowerUrl.startsWith('https://')) {
+        onNotify('error', 'Resume Link must be a valid URL starting with http:// or https://');
+        return;
+      }
+    }
     const payload = {
       fullName: form.fullName,
       email: form.email,
@@ -335,6 +400,7 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
       currentCompany: form.currentCompany || undefined,
       currentDesignation: form.currentDesignation || undefined,
       totalExperienceYears: form.totalExperienceYears ? Number(form.totalExperienceYears) : undefined,
+      relevantExperienceYears: form.relevantExperienceYears ? Number(form.relevantExperienceYears) : undefined,
       skillsSummary: form.skillsSummary || undefined,
       currentCtc: form.currentCtc ? Number(form.currentCtc) : undefined,
       expectedCtc: form.expectedCtc ? Number(form.expectedCtc) : undefined,
@@ -342,25 +408,38 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
       noticePeriodDays: form.noticePeriodDays ? Number(form.noticePeriodDays) : undefined,
       highestEducation: form.highestEducation || undefined,
       location: form.location || undefined,
+      nativeLocation: form.nativeLocation || undefined,
+      source: form.source.trim() || (formResumeFile || form.stagedResumeToken ? 'Resume Upload' : 'Manual Entry'),
+      recruitmentStatus: form.recruitmentStatus.trim() || 'New',
       linkedinUrl: form.linkedinUrl || undefined,
       portfolioUrl: form.portfolioUrl || undefined,
+      resumeUrl: form.resumeUrl.trim() || undefined,
       summary: form.summary || undefined,
-      customFields: Object.keys(customFieldsMap).length > 0 ? customFieldsMap : {},
+      screeningRemarks: form.screeningRemarks || undefined,
+      customFields: customFieldsMap,
       projects: cleanProjects,
     };
     try {
+      let savedCandidateId = editingCandidateId;
       if (editingCandidateId) {
         await platformApi.updateCandidateRecord(editingCandidateId, payload);
+        if (formResumeFile) {
+          await platformApi.uploadCandidateRecordResume(editingCandidateId, formResumeFile);
+        }
         onNotify('success', 'Candidate profile updated');
         if (detail && detail.candidate.id === editingCandidateId) {
           await openDetail(editingCandidateId);
         }
       } else {
-        await platformApi.createCandidateRecord({
+        const created = await platformApi.createCandidateRecord({
           ...payload,
-          source: form.stagedResumeToken ? 'RESUME_UPLOAD' : 'MANUAL',
+          source: form.source.trim() || (formResumeFile || form.stagedResumeToken ? 'Resume Upload' : 'Manual Entry'),
           stagedResumeToken: form.stagedResumeToken || undefined,
         });
+        savedCandidateId = created.id;
+        if (formResumeFile && savedCandidateId) {
+          await platformApi.uploadCandidateRecordResume(savedCandidateId, formResumeFile);
+        }
         onNotify('success', 'Candidate added to centralized database');
       }
       setShowAddModal(false);
@@ -368,6 +447,7 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
       setForm(emptyForm);
       setFormProjects([]);
       setFormCustomFields([]);
+      setFormResumeFile(null);
       await loadCandidates();
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
@@ -595,28 +675,13 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
                 >
                   <SlidersHorizontal className="h-3.5 w-3.5" /> Filters
                 </button>
-                <div className="relative">
-                  <button
-                    onClick={() => setShowColumns(!showColumns)}
-                    className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                  >
-                    Columns
-                  </button>
-                  {showColumns && (
-                    <div className="absolute left-0 mt-1 w-48 bg-white border border-slate-200 rounded-xl shadow-lg p-3 z-20 space-y-1.5 text-xs">
-                      {Object.keys(visibleCols).map((k) => (
-                        <label key={k} className="flex items-center gap-2 capitalize">
-                          <input
-                            type="checkbox"
-                            checked={visibleCols[k]}
-                            onChange={(e) => setVisibleCols({ ...visibleCols, [k]: e.target.checked })}
-                          />
-                          {k.replace(/([A-Z])/g, ' $1')}
-                        </label>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setCustomizeOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  <Columns3 className="h-3.5 w-3.5" /> Customize Table
+                </button>
               </div>
 
               <div className="flex items-center gap-2 text-xs">
@@ -731,9 +796,12 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
             )}
           </div>
 
+          {(() => {
+            const activeColumns = tableColumns.filter((col) => col.visible);
+            return (
           <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 border-b border-slate-200 uppercase text-slate-500">
+            <table className="w-full min-w-[1150px] text-left text-xs">
+              <thead className="bg-slate-50 border-b border-slate-200 uppercase text-[11px] font-semibold tracking-wider text-slate-500">
                 <tr>
                   <th className="px-3 py-3 w-8">
                     <input
@@ -750,71 +818,297 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
                       }}
                     />
                   </th>
-                  <th className="px-3 py-3">Candidate</th>
-                  {visibleCols.contact && <th className="px-3 py-3">Contact</th>}
-                  {visibleCols.companyRole && <th className="px-3 py-3">Company & Role</th>}
-                  {visibleCols.experience && <th className="px-3 py-3">Exp</th>}
-                  {visibleCols.skills && <th className="px-3 py-3">Skills</th>}
-                  {visibleCols.ctc && <th className="px-3 py-3">Curr / Exp CTC</th>}
-                  {visibleCols.notice && <th className="px-3 py-3">Notice</th>}
-                  {visibleCols.education && <th className="px-3 py-3">Education</th>}
-                  {visibleCols.location && <th className="px-3 py-3">Location</th>}
-                  {visibleCols.source && <th className="px-3 py-3">Source / Added</th>}
-                  <th className="px-3 py-3 text-right">Actions</th>
+                  {activeColumns.map((col) => (
+                    <th key={col.key} className="px-3 py-3 whitespace-nowrap">
+                      {col.label}
+                    </th>
+                  ))}
+                  <th className="px-3 py-3 text-right whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {candidates.length === 0 ? (
-                  <tr><td colSpan={12} className="px-4 py-8 text-center text-slate-500 text-sm">No candidates found. Add a candidate or import from Excel/CSV.</td></tr>
+                  <tr>
+                    <td colSpan={activeColumns.length + 2} className="px-4 py-8 text-center text-slate-500 text-sm">
+                      No candidates found. Add a candidate or import from Excel/CSV.
+                    </td>
+                  </tr>
                 ) : (
-                  candidates.map((c) => (
-                    <tr key={c.id} className="hover:bg-slate-50/70">
-                      <td className="px-3 py-2.5">
+                  candidates.map((c) => {
+                    const formatNotice = (np?: string, days?: number) => {
+                      if (np && np.trim()) {
+                        const lower = np.trim().toLowerCase();
+                        if (lower.includes('immediate')) return 'Immediate';
+                        return np.trim().replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
+                      }
+                      if (days != null) return days === 0 ? 'Immediate' : `${days} Days`;
+                      return '—';
+                    };
+                    const formatSource = (src?: string) => {
+                      if (!src) return 'Other';
+                      const map: Record<string, string> = {
+                        NAUKRI: 'Naukri',
+                        INDEED: 'Indeed',
+                        LINKEDIN: 'LinkedIn',
+                        REFERRAL: 'Referral',
+                        COMPANY_WEBSITE: 'Company Website',
+                        CAREER_PORTAL: 'Company Website',
+                        RESUME_UPLOAD: 'Resume Upload',
+                        MANUAL: 'Manual Entry',
+                        EXCEL_IMPORT: 'Excel Import',
+                        OTHER: 'Other',
+                      };
+                      const key = src.trim().toUpperCase();
+                      return map[key] || src;
+                    };
+                    const appDate = c.applicationDate || c.createdAt;
+                    const formattedAppDate = appDate
+                      ? new Date(appDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+                      : '—';
+                    const recStatus = c.recruitmentStatus || 'New';
+                    const statusLower = recStatus.toLowerCase();
+                    const statusStyle =
+                      statusLower === 'hired' || statusLower === 'selected' || statusLower === 'offer accepted'
+                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        : statusLower === 'offer released' || statusLower === 'interview scheduled' || statusLower === 'interview completed'
+                        ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                        : statusLower === 'screening' || statusLower === 'shortlisted' || statusLower === 'under review'
+                        ? 'bg-amber-50 text-amber-700 border-amber-200'
+                        : statusLower === 'rejected'
+                        ? 'bg-rose-50 text-rose-700 border-rose-200'
+                        : statusLower === 'on hold'
+                        ? 'bg-slate-100 text-slate-700 border-slate-300'
+                        : 'bg-sky-50 text-sky-700 border-sky-200';
+                    const remarks = c.screeningRemarks?.trim() || '';
+
+                    const renderCell = (col: CandidateTableColumnConfig) => {
+                      if (col.key === 'candidateName') {
+                        return (
+                          <td key={col.key} className="px-3 py-3 min-w-[165px]">
+                            <div className="font-semibold text-slate-900 text-sm">{c.fullName}</div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              {c.currentDesignation || 'Candidate'} · {c.applicationCount} app(s)
+                            </div>
+                          </td>
+                        );
+                      }
+                      if (col.key === 'contact') {
+                        return (
+                          <td key={col.key} className="px-3 py-3 text-slate-600 min-w-[200px]">
+                            <div className="truncate max-w-[220px]" title={c.email}>
+                              <span className="text-slate-400 font-medium">Email:</span> {c.email}
+                            </div>
+                            <div className="mt-0.5 whitespace-nowrap">
+                              <span className="text-slate-400 font-medium">Mobile:</span> {c.phone || '—'}
+                            </div>
+                          </td>
+                        );
+                      }
+                      if (col.key === 'location') {
+                        return (
+                          <td key={col.key} className="px-3 py-3 text-slate-600 min-w-[175px]">
+                            <div className="truncate max-w-[200px]" title={c.location || ''}>
+                              <span className="text-slate-400 font-medium">Current:</span> {c.location || '—'}
+                            </div>
+                            <div className="mt-0.5 truncate max-w-[200px]" title={c.nativeLocation || ''}>
+                              <span className="text-slate-400 font-medium">Native:</span> {c.nativeLocation || '—'}
+                            </div>
+                          </td>
+                        );
+                      }
+                      if (col.key === 'experience') {
+                        return (
+                          <td key={col.key} className="px-3 py-3 text-slate-700 whitespace-nowrap">
+                            <div>
+                              <span className="text-slate-400 font-medium">Total:</span>{' '}
+                              {c.totalExperienceYears != null ? `${c.totalExperienceYears} Years` : '—'}
+                            </div>
+                            <div className="mt-0.5">
+                              <span className="text-slate-400 font-medium">Relevant:</span>{' '}
+                              {c.relevantExperienceYears != null ? `${c.relevantExperienceYears} Years` : '—'}
+                            </div>
+                          </td>
+                        );
+                      }
+                      if (col.key === 'notice') {
+                        return (
+                          <td key={col.key} className="px-3 py-3 whitespace-nowrap font-medium text-slate-700">
+                            {formatNotice(c.noticePeriod, c.noticePeriodDays)}
+                          </td>
+                        );
+                      }
+                      if (col.key === 'applicationDate') {
+                        return (
+                          <td key={col.key} className="px-3 py-3 whitespace-nowrap text-slate-600">
+                            {formattedAppDate}
+                          </td>
+                        );
+                      }
+                      if (col.key === 'source') {
+                        return (
+                          <td key={col.key} className="px-3 py-3 whitespace-nowrap text-slate-700 font-medium">
+                            {formatSource(c.source)}
+                          </td>
+                        );
+                      }
+                      if (col.key === 'status') {
+                        return (
+                          <td key={col.key} className="px-3 py-3 whitespace-nowrap">
+                            {editingStatusRowId === c.id ? (
+                              <form
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  setSavingRowStatus(true);
+                                  void platformApi
+                                    .updateCandidateStatus(c.id, rowStatusInput.trim() || 'New')
+                                    .then(() => {
+                                      setEditingStatusRowId(null);
+                                      onNotify('success', 'Candidate status updated');
+                                      void loadCandidates();
+                                    })
+                                    .catch(() => onNotify('error', 'Failed to update status'))
+                                    .finally(() => setSavingRowStatus(false));
+                                }}
+                                className="inline-flex items-center gap-1"
+                              >
+                                <input
+                                  autoFocus
+                                  value={rowStatusInput}
+                                  onChange={(e) => setRowStatusInput(e.target.value)}
+                                  className="w-28 rounded border border-indigo-300 px-2 py-0.5 text-[11px]"
+                                />
+                                <button
+                                  type="submit"
+                                  disabled={savingRowStatus}
+                                  className="px-2 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-semibold"
+                                >
+                                  Save
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingStatusRowId(null)}
+                                  className="px-1.5 py-0.5 rounded border border-slate-300 text-[10px]"
+                                >
+                                  ×
+                                </button>
+                              </form>
+                            ) : (
+                              <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${statusStyle}`}>
+                                {recStatus}
+                                {hasPerm('hiring.candidates.edit') && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingStatusRowId(c.id);
+                                      setRowStatusInput(recStatus);
+                                    }}
+                                    title="Edit Status"
+                                    className="opacity-60 hover:opacity-100"
+                                  >
+                                    <Pencil className="h-3 w-3" />
+                                  </button>
+                                )}
+                              </span>
+                            )}
+                          </td>
+                        );
+                      }
+                      if (col.key === 'remark') {
+                        return (
+                          <td key={col.key} className="px-3 py-3 min-w-[170px] max-w-[220px] text-slate-600">
+                            {remarks ? (
+                              <div className="space-y-1">
+                                <p className="line-clamp-2" title={remarks}>{remarks}</p>
+                                {remarks.length > 60 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setExpandedRemarksCandidate(c)}
+                                    className="text-[11px] font-semibold text-brand-600 hover:underline"
+                                  >
+                                    View full remark
+                                  </button>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
+                          </td>
+                        );
+                      }
+                      if (col.key.startsWith('custom:')) {
+                        const fieldKey = col.key.slice('custom:'.length);
+                        const def = fieldDefinitions.find((d) => d.fieldName === fieldKey);
+                        const val =
+                          c.customFields?.[fieldKey] ??
+                          (def ? c.customFields?.[def.displayLabel] : undefined) ??
+                          c.customFields?.[col.label];
+                        return (
+                          <td key={col.key} className="px-3 py-3 text-slate-700 max-w-[180px] truncate" title={val || ''}>
+                            {val && val.trim() ? val : '—'}
+                          </td>
+                        );
+                      }
+                      return <td key={col.key} className="px-3 py-3 text-slate-400">—</td>;
+                    };
+
+                    return (
+                    <tr key={c.id} className="hover:bg-slate-50/70 align-top">
+                      <td className="px-3 py-3">
                         <input
                           type="checkbox"
                           checked={selectedIds.includes(c.id)}
                           onChange={(e) => setSelectedIds((p) => (e.target.checked ? [...p, c.id] : p.filter((x) => x !== c.id)))}
                         />
                       </td>
-                      <td className="px-3 py-2.5">
-                        <div className="font-semibold text-slate-900 text-sm">{c.fullName}</div>
-                        <div className="text-slate-500">{c.applicationCount} job app(s) · {c.hasResume ? 'Resume attached' : 'No resume'}</div>
-                      </td>
-                      {visibleCols.contact && (
-                        <td className="px-3 py-2.5 text-slate-600">
-                          <div>{c.email}</div>
-                          <div>{c.phone || '—'}</div>
-                        </td>
-                      )}
-                      {visibleCols.companyRole && (
-                        <td className="px-3 py-2.5 text-slate-700">
-                          <div className="font-medium">{c.currentDesignation || '—'}</div>
-                          <div className="text-slate-500">{c.currentCompany || '—'}</div>
-                        </td>
-                      )}
-                      {visibleCols.experience && <td className="px-3 py-2.5">{c.totalExperienceYears != null ? `${c.totalExperienceYears} yrs` : '—'}</td>}
-                      {visibleCols.skills && <td className="px-3 py-2.5 max-w-[180px] truncate text-slate-600">{c.skillsSummary || '—'}</td>}
-                      {visibleCols.ctc && <td className="px-3 py-2.5">{c.currentCtc ?? '—'} / {c.expectedCtc ?? '—'}</td>}
-                      {visibleCols.notice && <td className="px-3 py-2.5">{c.noticePeriod || '—'}</td>}
-                      {visibleCols.education && <td className="px-3 py-2.5">{c.highestEducation || '—'}</td>}
-                      {visibleCols.location && <td className="px-3 py-2.5">{c.location || '—'}</td>}
-                      {visibleCols.source && (
-                        <td className="px-3 py-2.5 text-slate-500">
-                          <div>{c.source}</div>
-                          <div>{new Date(c.createdAt).toLocaleDateString()}</div>
-                        </td>
-                      )}
-                      <td className="px-3 py-2.5 text-right space-x-1">
-                        <button onClick={() => void openDetail(c.id)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 font-medium text-slate-700 hover:bg-slate-50">
-                          <Eye className="h-3.5 w-3.5" /> Profile
-                        </button>
+                      {activeColumns.map(renderCell)}
+                      {/* Actions */}
+                      <td className="px-3 py-3 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void openDetail(c.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            <Eye className="h-3.5 w-3.5" /> View
+                          </button>
+                          {hasPerm('hiring.candidates.edit') && (
+                            <button
+                              type="button"
+                              onClick={() => void platformApi.getCandidateDetail(c.id).then(openEditModal)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white font-medium text-slate-700 hover:bg-slate-50"
+                            >
+                              <Pencil className="h-3.5 w-3.5" /> Edit
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
-                  ))
+                  );
+                  })
                 )}
               </tbody>
             </table>
           </div>
+            );
+          })()}
+
+          {expandedRemarksCandidate && (
+            <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" onClick={() => setExpandedRemarksCandidate(null)}>
+              <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full p-5 space-y-3 shadow-xl" onClick={(e) => e.stopPropagation()}>
+                <div className="flex items-center justify-between border-b pb-2.5">
+                  <h4 className="text-sm font-bold text-slate-900">
+                    Remark — {expandedRemarksCandidate.fullName}
+                  </h4>
+                  <button type="button" onClick={() => setExpandedRemarksCandidate(null)} className="text-xs text-slate-500 hover:text-slate-700">
+                    Close
+                  </button>
+                </div>
+                <p className="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">
+                  {expandedRemarksCandidate.screeningRemarks}
+                </p>
+              </div>
+            </div>
+          )}
 
           <div className="flex justify-between items-center text-xs text-slate-600">
             <span>Showing page {page + 1} ({totalElements} total)</span>
@@ -1117,20 +1411,94 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
               <input required value={form.fullName} onChange={(e) => setForm({ ...form, fullName: e.target.value })} placeholder="Full Name *" className="rounded-lg border border-slate-300 px-3 py-1.5" />
               <input required type="email" disabled={Boolean(editingCandidateId)} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} placeholder="Email *" className="rounded-lg border border-slate-300 px-3 py-1.5 disabled:bg-slate-100" />
-              <input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="Phone" className="rounded-lg border border-slate-300 px-3 py-1.5" />
+              <input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="Phone / Mobile Number" className="rounded-lg border border-slate-300 px-3 py-1.5" />
               <input value={form.currentCompany} onChange={(e) => setForm({ ...form, currentCompany: e.target.value })} placeholder="Current Company" className="rounded-lg border border-slate-300 px-3 py-1.5" />
               <input value={form.currentDesignation} onChange={(e) => setForm({ ...form, currentDesignation: e.target.value })} placeholder="Current Designation" className="rounded-lg border border-slate-300 px-3 py-1.5" />
               <input type="number" step="0.1" value={form.totalExperienceYears} onChange={(e) => setForm({ ...form, totalExperienceYears: e.target.value })} placeholder="Total Experience (years)" className="rounded-lg border border-slate-300 px-3 py-1.5" />
+              <input type="number" step="0.1" value={form.relevantExperienceYears} onChange={(e) => setForm({ ...form, relevantExperienceYears: e.target.value })} placeholder="Relevant Experience (years)" className="rounded-lg border border-slate-300 px-3 py-1.5" />
               <input type="number" value={form.currentCtc} onChange={(e) => setForm({ ...form, currentCtc: e.target.value })} placeholder="Current CTC" className="rounded-lg border border-slate-300 px-3 py-1.5" />
               <input type="number" value={form.expectedCtc} onChange={(e) => setForm({ ...form, expectedCtc: e.target.value })} placeholder="Expected CTC" className="rounded-lg border border-slate-300 px-3 py-1.5" />
-              <input value={form.noticePeriod} onChange={(e) => setForm({ ...form, noticePeriod: e.target.value })} placeholder="Notice Period (e.g. 30 days)" className="rounded-lg border border-slate-300 px-3 py-1.5" />
+              <input value={form.noticePeriod} onChange={(e) => setForm({ ...form, noticePeriod: e.target.value })} placeholder="Notice Period (e.g. Immediate, 30 Days)" className="rounded-lg border border-slate-300 px-3 py-1.5" />
               <input value={form.highestEducation} onChange={(e) => setForm({ ...form, highestEducation: e.target.value })} placeholder="Highest Education" className="rounded-lg border border-slate-300 px-3 py-1.5" />
-              <input value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} placeholder="Location" className="rounded-lg border border-slate-300 px-3 py-1.5" />
+              <input value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} placeholder="Current Location" className="rounded-lg border border-slate-300 px-3 py-1.5" />
+              <input value={form.nativeLocation} onChange={(e) => setForm({ ...form, nativeLocation: e.target.value })} placeholder="Native Location" className="rounded-lg border border-slate-300 px-3 py-1.5" />
+              <input
+                value={form.source}
+                onChange={(e) => setForm({ ...form, source: e.target.value })}
+                placeholder="Source (e.g. Naukri, Indeed, LinkedIn, Referral)"
+                className="rounded-lg border border-slate-300 px-3 py-1.5"
+              />
+              <input
+                value={form.recruitmentStatus}
+                onChange={(e) => setForm({ ...form, recruitmentStatus: e.target.value })}
+                placeholder="Candidate Status (e.g. New, Screening, Shortlisted)"
+                className="rounded-lg border border-slate-300 px-3 py-1.5"
+              />
               <input value={form.linkedinUrl} onChange={(e) => setForm({ ...form, linkedinUrl: e.target.value })} placeholder="LinkedIn URL" className="rounded-lg border border-slate-300 px-3 py-1.5" />
               <input value={form.portfolioUrl} onChange={(e) => setForm({ ...form, portfolioUrl: e.target.value })} placeholder="Portfolio / GitHub URL" className="rounded-lg border border-slate-300 px-3 py-1.5 sm:col-span-2" />
             </div>
+
+            {/* Resume Upload & Resume Link Section */}
+            <div className="border rounded-lg p-3.5 space-y-3 bg-slate-50/70">
+              <div className="text-xs font-semibold text-slate-800">Resume (Upload File and/or Paste Link)</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <div className="space-y-1.5">
+                  <label className="block font-medium text-slate-600">Option 1 — Upload Resume (PDF, DOC, DOCX · Max 10 MB)</label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 cursor-pointer font-medium text-slate-700">
+                      <Upload className="h-3.5 w-3.5" />
+                      {formResumeFile ? 'Replace File' : 'Choose Resume File'}
+                      <input
+                        type="file"
+                        accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (!file) return;
+                          const ext = file.name.toLowerCase();
+                          if (!ext.endsWith('.pdf') && !ext.endsWith('.doc') && !ext.endsWith('.docx')) {
+                            onNotify('error', 'Unsupported resume format. Please upload PDF, DOC, or DOCX.');
+                            return;
+                          }
+                          if (file.size > 10 * 1024 * 1024) {
+                            onNotify('error', 'Resume file size must be 10 MB or smaller.');
+                            return;
+                          }
+                          setFormResumeFile(file);
+                        }}
+                      />
+                    </label>
+                    {formResumeFile && (
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 max-w-full">
+                        <span className="truncate max-w-[160px]" title={formResumeFile.name}>{formResumeFile.name}</span>
+                        <button
+                          type="button"
+                          onClick={() => setFormResumeFile(null)}
+                          className="text-rose-600 hover:text-rose-800 font-bold"
+                          title="Remove selected file"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <label className="block font-medium text-slate-600">Option 2 — Resume Link (Google Drive, OneDrive, etc.)</label>
+                  <input
+                    type="url"
+                    value={form.resumeUrl}
+                    onChange={(e) => setForm({ ...form, resumeUrl: e.target.value })}
+                    placeholder="https://drive.google.com/..."
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5"
+                  />
+                </div>
+              </div>
+            </div>
             <input value={form.skillsSummary} onChange={(e) => setForm({ ...form, skillsSummary: e.target.value })} placeholder="Skills (comma-separated)" className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm" />
             <textarea value={form.summary} onChange={(e) => setForm({ ...form, summary: e.target.value })} rows={2} placeholder="Profile summary" className="w-full rounded-lg border border-slate-300 p-2 text-sm" />
+            <textarea value={form.screeningRemarks} onChange={(e) => setForm({ ...form, screeningRemarks: e.target.value })} rows={2} placeholder="Screening Remarks (HR screening comments)" className="w-full rounded-lg border border-slate-300 p-2 text-sm" />
 
             {/* Projects Section */}
             <div className="border rounded-lg p-3 space-y-2.5 bg-slate-50/70">
@@ -1229,10 +1597,24 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
               )}
             </div>
 
+            {/* Configured Dynamic Custom Fields */}
+            {fieldDefinitions.length > 0 && (
+              <div className="border rounded-lg p-3.5 space-y-2.5 bg-indigo-50/40">
+                <div className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
+                  <Columns3 className="h-3.5 w-3.5 text-brand-600" /> Configured Candidate Fields
+                </div>
+                <DynamicCustomFieldsInputs
+                  definitions={fieldDefinitions}
+                  values={formDefinedFieldValues}
+                  onChange={setFormDefinedFieldValues}
+                />
+              </div>
+            )}
+
             {/* Custom Fields Section */}
             <div className="border rounded-lg p-3 space-y-2.5 bg-slate-50/70">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-800">Custom Fields ({formCustomFields.length})</span>
+                <span className="text-xs font-semibold text-slate-800">Additional Custom Fields ({formCustomFields.length})</span>
                 <button
                   type="button"
                   onClick={() => setFormCustomFields([...formCustomFields, { key: '', value: '' }])}
@@ -1958,6 +2340,18 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
           </div>
         </div>
       )}
+      <CustomizeTableModal
+        open={customizeOpen}
+        onClose={() => setCustomizeOpen(false)}
+        columns={tableColumns}
+        fieldDefinitions={fieldDefinitions}
+        canEditFields={hasPerm('hiring.candidates.edit')}
+        onSaved={(cols, defs) => {
+          setTableColumns(mergeCandidateTableColumns(cols, defs));
+          setFieldDefinitions(defs);
+        }}
+        onNotify={onNotify}
+      />
     </div>
   );
 };

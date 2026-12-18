@@ -166,8 +166,9 @@ public class AssetController {
     @PreAuthorize("hasAnyAuthority('assets.view','assets.maintenance','assets.manage')")
     public ResponseEntity<ApiResponse<List<AssetMaintenanceDto>>> listMaintenance(
             @RequestParam(required = false) UUID assetId,
-            @RequestParam(required = false) MaintenanceStatus status) {
-        return ResponseEntity.ok(ApiResponse.ok(assetService.listMaintenance(assetId, status)));
+            @RequestParam(required = false) MaintenanceStatus status,
+            @RequestParam(required = false) AssetCategory category) {
+        return ResponseEntity.ok(ApiResponse.ok(assetService.listMaintenance(assetId, status, category)));
     }
 
     @PostMapping("/maintenance")

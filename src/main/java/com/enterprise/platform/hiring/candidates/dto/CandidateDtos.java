@@ -42,15 +42,20 @@ public class CandidateDtos {
         private String highestEducation;
         private String specialization;
         private String location;
+        private String nativeLocation;
         private String linkedinUrl;
         private String portfolioUrl;
+        private String resumeUrl;
         private String previousCompany;
         private String employmentType;
         private String source;
         private String status;
+        private String recruitmentStatus;
         private UUID assignedRecruiterId;
         private String assignedRecruiterName;
         private String summary;
+        private String screeningRemarks;
+        private Instant applicationDate;
         private Map<String, String> customFields;
         private boolean hasResume;
         private UUID primaryResumeId;
@@ -204,13 +209,17 @@ public class CandidateDtos {
         private String highestEducation;
         private String specialization;
         private String location;
+        private String nativeLocation;
         private String linkedinUrl;
         private String portfolioUrl;
+        private String resumeUrl;
         private String previousCompany;
         private String employmentType;
         private String source;
+        private String recruitmentStatus;
         private UUID assignedRecruiterId;
         private String summary;
+        private String screeningRemarks;
         private Map<String, String> customFields;
         private List<CandidateExperienceDto> experiences;
         private List<CandidateEducationDto> educations;
@@ -239,6 +248,7 @@ public class CandidateDtos {
         private Integer noticePeriodDays;
         private String highestEducation;
         private String location;
+        private String nativeLocation;
         private String linkedinUrl;
         private String portfolioUrl;
         private String summary;
@@ -409,5 +419,60 @@ public class CandidateDtos {
         private int importedRows;
         private String createdByName;
         private Instant createdAt;
+    }
+
+    @Data
+    public static class UpdateCandidateStatusRequest {
+        @NotBlank(message = "Recruitment status is required")
+        private String recruitmentStatus;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class CandidateFieldDefinitionDto {
+        private UUID id;
+        private String fieldName;
+        private String displayLabel;
+        private String fieldType;
+        private boolean required;
+        private String defaultValue;
+        private List<String> options;
+        private boolean visible;
+        private int displayOrder;
+        private Instant createdAt;
+    }
+
+    @Data
+    public static class SaveCandidateFieldDefinitionRequest {
+        private String fieldName;
+        @NotBlank(message = "Display label is required")
+        private String displayLabel;
+        private String fieldType;
+        private boolean required;
+        private String defaultValue;
+        private List<String> options;
+        private Boolean visible;
+        private Integer displayOrder;
+    }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class CandidateTableColumnDto {
+        private String key;
+        private String label;
+        private boolean visible;
+        private int order;
+        private boolean custom;
+        private String fieldType;
+    }
+
+    @Data
+    public static class SaveCandidateTableConfigRequest {
+        @NotNull(message = "Columns configuration is required")
+        private List<CandidateTableColumnDto> columns;
     }
 }

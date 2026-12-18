@@ -791,6 +791,39 @@ export const platformApi = {
     (await apiClient.put<ApiResponse<CandidateRecord>>(`/api/v1/hiring/candidates/${candidateId}`, payload)).data.data,
   archiveCandidateRecord: async (candidateId: string) =>
     (await apiClient.post<ApiResponse<CandidateRecord>>(`/api/v1/hiring/candidates/${candidateId}/archive`)).data.data,
+  deleteCandidateRecord: async (candidateId: string) =>
+    (await apiClient.delete<ApiResponse<CandidateRecord>>(`/api/v1/hiring/candidates/${candidateId}`)).data.data,
+  updateCandidateStatus: async (candidateId: string, recruitmentStatus: string) =>
+    (await apiClient.patch<ApiResponse<CandidateRecord>>(`/api/v1/hiring/candidates/${candidateId}/status`, { recruitmentStatus })).data.data,
+  listCandidateFieldDefinitions: async () =>
+    (await apiClient.get<ApiResponse<import('../types/platform').CandidateFieldDefinition[]>>('/api/v1/hiring/candidates/field-definitions')).data.data,
+  createCandidateFieldDefinition: async (payload: {
+    fieldName?: string;
+    displayLabel: string;
+    fieldType: string;
+    required?: boolean;
+    defaultValue?: string;
+    options?: string[];
+    visible?: boolean;
+    displayOrder?: number;
+  }) =>
+    (await apiClient.post<ApiResponse<import('../types/platform').CandidateFieldDefinition>>('/api/v1/hiring/candidates/field-definitions', payload)).data.data,
+  updateCandidateFieldDefinition: async (fieldId: string, payload: {
+    displayLabel: string;
+    fieldType?: string;
+    required?: boolean;
+    defaultValue?: string;
+    options?: string[];
+    visible?: boolean;
+    displayOrder?: number;
+  }) =>
+    (await apiClient.put<ApiResponse<import('../types/platform').CandidateFieldDefinition>>(`/api/v1/hiring/candidates/field-definitions/${fieldId}`, payload)).data.data,
+  deleteCandidateFieldDefinition: async (fieldId: string) =>
+    (await apiClient.delete<ApiResponse<void>>(`/api/v1/hiring/candidates/field-definitions/${fieldId}`)).data,
+  getCandidateTableConfig: async () =>
+    (await apiClient.get<ApiResponse<import('../types/platform').CandidateTableColumnConfig[]>>('/api/v1/hiring/candidates/table-config')).data.data,
+  saveCandidateTableConfig: async (columns: import('../types/platform').CandidateTableColumnConfig[]) =>
+    (await apiClient.put<ApiResponse<import('../types/platform').CandidateTableColumnConfig[]>>('/api/v1/hiring/candidates/table-config', { columns })).data.data,
   bulkAssignRecruiter: async (candidateIds: string[], recruiterId: string) =>
     (await apiClient.post<ApiResponse<void>>('/api/v1/hiring/candidates/bulk-assign', { candidateIds, recruiterId })).data,
   uploadCandidateRecordResume: async (candidateId: string, file: File) => {

@@ -145,6 +145,7 @@ public final class AssetDtos {
         private UUID assetId;
         private String assetCode;
         private String assetName;
+        private AssetCategory assetCategory;
         private String issueDescription;
         private MaintenanceType maintenanceType;
         private String vendor;
@@ -160,6 +161,7 @@ public final class AssetDtos {
     @Data @NoArgsConstructor @AllArgsConstructor
     public static class SaveMaintenanceRequest {
         @NotNull private UUID assetId;
+        private AssetCategory assetCategory;
         @NotBlank private String issueDescription;
         private MaintenanceType maintenanceType;
         private String vendor;

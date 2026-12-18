@@ -72,31 +72,41 @@ export const HiringAtsPanel: React.FC<HiringAtsPanelProps> = ({
   const [filterOpen, setFilterOpen] = useState(false);
   const [draftFilters, setDraftFilters] = useState<ApplicationFilterParams>(() => {
     const ad = searchParams.get('appliedDate');
-    if (ad === 'today') return { today: true };
-    if (ad) return { appliedDate: ad };
-    return {};
+    const st = searchParams.get('stages');
+    const stages = st ? (st.split(',').filter(Boolean) as ApplicationStage[]) : undefined;
+    if (ad === 'today') return { today: true, ...(stages?.length ? { stages } : {}) };
+    if (ad) return { appliedDate: ad, ...(stages?.length ? { stages } : {}) };
+    return stages?.length ? { stages } : {};
   });
   const [appliedFilters, setAppliedFilters] = useState<ApplicationFilterParams>(() => {
     const ad = searchParams.get('appliedDate');
-    if (ad === 'today') return { today: true };
-    if (ad) return { appliedDate: ad };
-    return {};
+    const st = searchParams.get('stages');
+    const stages = st ? (st.split(',').filter(Boolean) as ApplicationStage[]) : undefined;
+    if (ad === 'today') return { today: true, ...(stages?.length ? { stages } : {}) };
+    if (ad) return { appliedDate: ad, ...(stages?.length ? { stages } : {}) };
+    return stages?.length ? { stages } : {};
   });
 
   useEffect(() => {
     const paramJobId = searchParams.get('jobId');
     const paramAppliedDate = searchParams.get('appliedDate');
+    const paramStages = searchParams.get('stages');
+    const stages = paramStages ? (paramStages.split(',').filter(Boolean) as ApplicationStage[]) : undefined;
     if (paramJobId) {
       setSelectedJobId(paramJobId);
       setPage(0);
     }
     if (paramAppliedDate === 'today') {
-      setAppliedFilters((prev) => ({ ...prev, today: true, appliedDate: undefined, appliedFrom: undefined, appliedTo: undefined }));
-      setDraftFilters((prev) => ({ ...prev, today: true, appliedDate: undefined, appliedFrom: undefined, appliedTo: undefined }));
+      setAppliedFilters((prev) => ({ ...prev, today: true, appliedDate: undefined, appliedFrom: undefined, appliedTo: undefined, ...(stages?.length ? { stages } : {}) }));
+      setDraftFilters((prev) => ({ ...prev, today: true, appliedDate: undefined, appliedFrom: undefined, appliedTo: undefined, ...(stages?.length ? { stages } : {}) }));
       setPage(0);
     } else if (paramAppliedDate) {
-      setAppliedFilters((prev) => ({ ...prev, appliedDate: paramAppliedDate, today: undefined }));
-      setDraftFilters((prev) => ({ ...prev, appliedDate: paramAppliedDate, today: undefined }));
+      setAppliedFilters((prev) => ({ ...prev, appliedDate: paramAppliedDate, today: undefined, ...(stages?.length ? { stages } : {}) }));
+      setDraftFilters((prev) => ({ ...prev, appliedDate: paramAppliedDate, today: undefined, ...(stages?.length ? { stages } : {}) }));
+      setPage(0);
+    } else if (stages?.length) {
+      setAppliedFilters((prev) => ({ ...prev, stages, today: undefined, appliedDate: undefined }));
+      setDraftFilters((prev) => ({ ...prev, stages, today: undefined, appliedDate: undefined }));
       setPage(0);
     } else if (paramJobId) {
       setAppliedFilters((prev) => ({ ...prev, today: undefined, appliedDate: undefined }));

@@ -126,11 +126,6 @@ public class HiringService {
         List<JobOpening> jobs = jobOpeningRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
         jobs.forEach(this::closeIfExpired);
 
-        ZoneId zone = resolveCompanyZoneId(companyId);
-        LocalDate today = LocalDate.now(zone);
-        Instant startOfDay = today.atStartOfDay(zone).toInstant();
-        Instant endOfDay = today.plusDays(1).atStartOfDay(zone).toInstant();
-
         Map<UUID, Map<ApplicationStage, Long>> stageCountsByJob = new HashMap<>();
         Map<UUID, Long> totalCountsByJob = new HashMap<>();
         for (JobApplicationRepository.JobStageCountView row : applicationRepository.findStageCountsByCompanyId(companyId)) {
@@ -140,18 +135,17 @@ public class HiringService {
             totalCountsByJob.merge(row.getJobId(), row.getCnt(), Long::sum);
         }
 
-        Map<UUID, Long> todayCountsByJob = new HashMap<>();
-        for (JobApplicationRepository.JobTodayCountView row : applicationRepository.findTodayCountsByCompanyId(companyId, startOfDay, endOfDay)) {
-            todayCountsByJob.put(row.getJobId(), row.getCnt());
-        }
-
         return jobs.stream()
-                .map(j -> toJobResponse(
-                        j,
-                        totalCountsByJob.getOrDefault(j.getId(), 0L),
-                        todayCountsByJob.getOrDefault(j.getId(), 0L),
-                        stageCountsByJob.getOrDefault(j.getId(), Map.of())
-                ))
+                .map(j -> {
+                    Map<ApplicationStage, Long> stages = stageCountsByJob.getOrDefault(j.getId(), Map.of());
+                    long newCount = stages.getOrDefault(ApplicationStage.APPLIED, 0L);
+                    return toJobResponse(
+                            j,
+                            totalCountsByJob.getOrDefault(j.getId(), 0L),
+                            newCount,
+                            stages
+                    );
+                })
                 .toList();
     }
 
@@ -162,21 +156,15 @@ public class HiringService {
                 .orElseThrow(() -> ApiException.notFound("Job opening not found"));
         closeIfExpired(job);
 
-        ZoneId zone = resolveCompanyZoneId(companyId);
-        LocalDate today = LocalDate.now(zone);
-        Instant startOfDay = today.atStartOfDay(zone).toInstant();
-        Instant endOfDay = today.plusDays(1).atStartOfDay(zone).toInstant();
-
         Map<ApplicationStage, Long> stageCounts = new EnumMap<>(ApplicationStage.class);
         long totalCount = 0L;
         for (JobApplicationRepository.StageCountView row : applicationRepository.findStageCountsByCompanyIdAndJobId(companyId, jobId)) {
             stageCounts.put(row.getStage(), row.getCnt());
             totalCount += row.getCnt();
         }
-        long todayCount = applicationRepository.countByCompanyIdAndJobIdAndAppliedAtGreaterThanEqualAndAppliedAtLessThan(
-                companyId, jobId, startOfDay, endOfDay);
+        long newCount = stageCounts.getOrDefault(ApplicationStage.APPLIED, 0L);
 
-        return toJobResponse(job, totalCount, todayCount, stageCounts);
+        return toJobResponse(job, totalCount, newCount, stageCounts);
     }
 
     @Transactional
@@ -2333,7 +2321,7 @@ public class HiringService {
     private JobResponse toJobResponse(
             JobOpening j,
             long applicationCount,
-            long newApplicationsToday,
+            long newApplications,
             Map<ApplicationStage, Long> stageCounts) {
         String effectiveSalaryRange = (j.getSalaryMin() != null || j.getSalaryMax() != null)
                 ? formatSalaryRange(j.getSalaryMin(), j.getSalaryMax(), j.getSalaryCurrency(), j.getSalaryFrequency(), j.getSalaryRange())
@@ -2367,7 +2355,8 @@ public class HiringService {
                 .publishedAt(j.getPublishedAt())
                 .createdAt(j.getCreatedAt())
                 .applicationCount(applicationCount)
-                .newApplicationsToday(newApplicationsToday)
+                .newApplications(newApplications)
+                .newApplicationsToday(newApplications)
                 .stageCounts(stageCounts)
                 .applicationFormFields(deserializeFormFields(j.getApplicationFormSchema()))
                 .pipelineStages(deserializePipelineStages(j.getPipelineStages()))

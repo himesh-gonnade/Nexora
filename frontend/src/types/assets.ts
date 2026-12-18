@@ -96,6 +96,7 @@ export interface AssetMaintenanceItem {
   assetId: string;
   assetCode: string;
   assetName: string;
+  assetCategory?: AssetCategory;
   issueDescription: string;
   maintenanceType: MaintenanceType;
   vendor?: string;

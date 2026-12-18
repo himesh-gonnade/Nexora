@@ -101,16 +101,18 @@ export const assetsApi = {
   ) =>
     (await apiClient.post<ApiResponse<AssetAllocationItem>>(`/api/v1/assets/allocations/${allocationId}/transfer`, payload)).data.data,
 
-  listMaintenance: async (assetId?: string, status?: MaintenanceStatus) => {
+  listMaintenance: async (assetId?: string, status?: MaintenanceStatus, category?: AssetCategory) => {
     const q = new URLSearchParams();
     if (assetId) q.set('assetId', assetId);
     if (status) q.set('status', status);
+    if (category) q.set('category', category);
     const qs = q.toString() ? `?${q.toString()}` : '';
     return (await apiClient.get<ApiResponse<AssetMaintenanceItem[]>>(`/api/v1/assets/maintenance${qs}`)).data.data;
   },
 
   createMaintenance: async (payload: {
     assetId: string;
+    assetCategory?: AssetCategory;
     issueDescription: string;
     maintenanceType?: MaintenanceType;
     vendor?: string;

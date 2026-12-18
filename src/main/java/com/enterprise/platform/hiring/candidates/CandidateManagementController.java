@@ -131,7 +131,90 @@ public class CandidateManagementController {
             @PathVariable UUID candidateId,
             @AuthenticationPrincipal UserPrincipal principal
     ) {
-        return ResponseEntity.ok(ApiResponse.ok("Candidate archived", candidateService.archiveCandidate(candidateId, principal)));
+        return ResponseEntity.ok(ApiResponse.ok("Candidate deleted", candidateService.archiveCandidate(candidateId, principal)));
+    }
+
+    @DeleteMapping("/{candidateId}")
+    @PreAuthorize("hasAuthority('hiring.candidates.delete')")
+    @Operation(summary = "Soft delete a candidate record")
+    public ResponseEntity<ApiResponse<CandidateDto>> deleteCandidate(
+            @PathVariable UUID candidateId,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok("Candidate deleted", candidateService.archiveCandidate(candidateId, principal)));
+    }
+
+    @PatchMapping("/{candidateId}/status")
+    @PreAuthorize("hasAuthority('hiring.candidates.edit')")
+    @Operation(summary = "Update candidate recruitment status")
+    public ResponseEntity<ApiResponse<CandidateDto>> updateCandidateStatus(
+            @PathVariable UUID candidateId,
+            @Valid @RequestBody UpdateCandidateStatusRequest request,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok("Candidate status updated",
+                candidateService.updateCandidateStatus(candidateId, request.getRecruitmentStatus(), principal)));
+    }
+
+    @GetMapping("/field-definitions")
+    @PreAuthorize("hasAuthority('hiring.candidates.view')")
+    @Operation(summary = "List configured candidate custom field definitions")
+    public ResponseEntity<ApiResponse<List<CandidateFieldDefinitionDto>>> listFieldDefinitions() {
+        return ResponseEntity.ok(ApiResponse.ok(candidateService.listFieldDefinitions()));
+    }
+
+    @PostMapping("/field-definitions")
+    @PreAuthorize("hasAuthority('hiring.candidates.edit')")
+    @Operation(summary = "Create a new candidate custom field definition")
+    public ResponseEntity<ApiResponse<CandidateFieldDefinitionDto>> createFieldDefinition(
+            @Valid @RequestBody SaveCandidateFieldDefinitionRequest request,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Custom field created", candidateService.createFieldDefinition(request, principal)));
+    }
+
+    @PutMapping("/field-definitions/{fieldId}")
+    @PreAuthorize("hasAuthority('hiring.candidates.edit')")
+    @Operation(summary = "Update a candidate custom field definition")
+    public ResponseEntity<ApiResponse<CandidateFieldDefinitionDto>> updateFieldDefinition(
+            @PathVariable UUID fieldId,
+            @Valid @RequestBody SaveCandidateFieldDefinitionRequest request,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok("Custom field updated",
+                candidateService.updateFieldDefinition(fieldId, request, principal)));
+    }
+
+    @DeleteMapping("/field-definitions/{fieldId}")
+    @PreAuthorize("hasAuthority('hiring.candidates.edit')")
+    @Operation(summary = "Delete a candidate custom field definition (preserves historical data)")
+    public ResponseEntity<ApiResponse<Void>> deleteFieldDefinition(
+            @PathVariable UUID fieldId,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        candidateService.deleteFieldDefinition(fieldId, principal);
+        return ResponseEntity.ok(ApiResponse.ok("Custom field removed", null));
+    }
+
+    @GetMapping("/table-config")
+    @PreAuthorize("hasAuthority('hiring.candidates.view')")
+    @Operation(summary = "Get current HR user's candidate table configuration")
+    public ResponseEntity<ApiResponse<List<CandidateTableColumnDto>>> getTableConfig(
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(candidateService.getTableConfig(principal)));
+    }
+
+    @PutMapping("/table-config")
+    @PreAuthorize("hasAuthority('hiring.candidates.view')")
+    @Operation(summary = "Save current HR user's candidate table configuration")
+    public ResponseEntity<ApiResponse<List<CandidateTableColumnDto>>> saveTableConfig(
+            @Valid @RequestBody SaveCandidateTableConfigRequest request,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok("Table configuration saved",
+                candidateService.saveTableConfig(request, principal)));
     }
 
     @PostMapping("/bulk-assign")

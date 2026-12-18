@@ -237,7 +237,7 @@ export const JobOpeningsList: React.FC<JobOpeningsListProps> = ({
                   <th className="px-4 py-3 w-[130px] whitespace-nowrap">Employment Type</th>
                   <th className="px-4 py-3 min-w-[160px] whitespace-nowrap">Salary</th>
                   <th className="px-4 py-3 w-[125px] text-center whitespace-nowrap">Total Applicants</th>
-                  <th className="px-4 py-3 w-[120px] text-center whitespace-nowrap">New Today</th>
+                  <th className="px-4 py-3 w-[120px] text-center whitespace-nowrap">New</th>
                   <th className="px-4 py-3 w-[130px] text-right whitespace-nowrap">Action</th>
                 </tr>
               </thead>
@@ -306,19 +306,19 @@ export const JobOpeningsList: React.FC<JobOpeningsListProps> = ({
                       </button>
                     </td>
 
-                    {/* New Applicants Today (Clickable -> ATS + Today) */}
+                    {/* New Unreviewed Applicants (Clickable -> ATS + APPLIED) */}
                     <td className="px-4 py-3.5 text-center whitespace-nowrap">
                       <button
                         type="button"
-                        onClick={() => navigate(`/dashboard/hr?tab=hiring.applications&jobId=${job.id}&appliedDate=today`)}
-                        title="View today's applicants for this job in ATS"
+                        onClick={() => navigate(`/dashboard/hr?tab=hiring.applications&jobId=${job.id}&stages=APPLIED`)}
+                        title="View unreviewed (New) applicants for this job in ATS"
                         className={`inline-flex items-center justify-center min-w-[40px] px-2.5 py-1 rounded-lg border text-xs font-bold transition ${
-                          (job.newApplicationsToday ?? 0) > 0
+                          (job.newApplications ?? job.newApplicationsToday ?? 0) > 0
                             ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200'
                             : 'bg-slate-50 hover:bg-slate-100 text-slate-500 border-slate-200'
                         }`}
                       >
-                        {job.newApplicationsToday ?? 0}
+                        {job.newApplications ?? job.newApplicationsToday ?? 0}
                       </button>
                     </td>
 

@@ -20,14 +20,17 @@ import {
   Send,
   Sparkles,
   Tag,
+  Trash2,
   Upload,
   User,
+  Columns3,
 } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { platformApi } from '../api/platformApi';
+import { DynamicCustomFieldsInputs } from '../components/candidates/DynamicCustomFieldsInputs';
 import { HrWorkspaceShell } from '../components/HrWorkspaceShell';
 import { useAuth } from '../context/AuthContext';
-import { CandidateDetail, JobOpening } from '../types/platform';
+import { CandidateDetail, CandidateFieldDefinition, JobOpening } from '../types/platform';
 
 const DOC_ACCEPT =
   '.pdf,.doc,.docx,.jpg,.jpeg,.png,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,image/jpeg,image/png';
@@ -48,9 +51,17 @@ export const CandidateProfilePage: React.FC = () => {
 
   const [detail, setDetail] = useState<CandidateDetail | null>(null);
   const [jobs, setJobs] = useState<JobOpening[]>([]);
+  const [fieldDefinitions, setFieldDefinitions] = useState<CandidateFieldDefinition[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  // Delete & Inline Status Edit
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [deletingCandidate, setDeletingCandidate] = useState(false);
+  const [editingStatus, setEditingStatus] = useState(false);
+  const [statusInput, setStatusInput] = useState('');
+  const [savingStatus, setSavingStatus] = useState(false);
 
   // Resume preview
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -74,28 +85,39 @@ export const CandidateProfilePage: React.FC = () => {
     currentDesignation: '',
     currentCompany: '',
     totalExperienceYears: '',
+    relevantExperienceYears: '',
     skillsSummary: '',
     highestEducation: '',
     location: '',
+    nativeLocation: '',
+    source: 'MANUAL',
+    recruitmentStatus: 'New',
     noticePeriod: '',
     currentCtc: '',
     expectedCtc: '',
     linkedinUrl: '',
     portfolioUrl: '',
+    resumeUrl: '',
     summary: '',
+    screeningRemarks: '',
   });
+  const [editCustomFields, setEditCustomFields] = useState<Array<{ key: string; value: string }>>([]);
+  const [editDefinedFieldValues, setEditDefinedFieldValues] = useState<Record<string, string>>({});
+  const [editResumeFile, setEditResumeFile] = useState<File | null>(null);
 
   const loadData = useCallback(async () => {
     if (!candidateId) return;
     setLoading(true);
     setError(null);
     try {
-      const [candDetail, jobList] = await Promise.all([
+      const [candDetail, jobList, fieldDefs] = await Promise.all([
         platformApi.getCandidateDetail(candidateId),
         platformApi.listCompanyJobs().catch(() => [] as JobOpening[]),
+        platformApi.listCandidateFieldDefinitions().catch(() => [] as CandidateFieldDefinition[]),
       ]);
       setDetail(candDetail);
       setJobs(jobList);
+      setFieldDefinitions(fieldDefs);
     } catch {
       setError('Failed to load candidate profile.');
     } finally {
@@ -124,6 +146,37 @@ export const CandidateProfilePage: React.FC = () => {
     navigate('/dashboard/hr?tab=hiring.candidates');
   };
 
+  const handleDeleteCandidate = async () => {
+    if (!detail) return;
+    setDeletingCandidate(true);
+    try {
+      await platformApi.deleteCandidateRecord(detail.candidate.id);
+      navigate('/dashboard/hr?tab=hiring.candidates', { replace: true });
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setToast({ type: 'error', text: msg || 'Failed to delete candidate' });
+      setDeleteConfirmOpen(false);
+    } finally {
+      setDeletingCandidate(false);
+    }
+  };
+
+  const handleSaveInlineStatus = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!detail) return;
+    setSavingStatus(true);
+    try {
+      await platformApi.updateCandidateStatus(detail.candidate.id, statusInput.trim() || 'New');
+      setEditingStatus(false);
+      setToast({ type: 'success', text: 'Candidate status updated' });
+      await loadData();
+    } catch {
+      setToast({ type: 'error', text: 'Failed to update status' });
+    } finally {
+      setSavingStatus(false);
+    }
+  };
+
   const openEditModal = () => {
     if (!detail) return;
     const c = detail.candidate;
@@ -134,22 +187,76 @@ export const CandidateProfilePage: React.FC = () => {
       currentDesignation: c.currentDesignation || '',
       currentCompany: c.currentCompany || '',
       totalExperienceYears: c.totalExperienceYears != null ? String(c.totalExperienceYears) : '',
+      relevantExperienceYears: c.relevantExperienceYears != null ? String(c.relevantExperienceYears) : '',
       skillsSummary: c.skillsSummary || '',
       highestEducation: c.highestEducation || '',
       location: c.location || '',
+      nativeLocation: c.nativeLocation || '',
+      source: c.source || '',
+      recruitmentStatus: c.recruitmentStatus || 'New',
       noticePeriod: c.noticePeriod || '',
       currentCtc: c.currentCtc != null ? String(c.currentCtc) : '',
       expectedCtc: c.expectedCtc != null ? String(c.expectedCtc) : '',
       linkedinUrl: c.linkedinUrl || '',
       portfolioUrl: c.portfolioUrl || '',
+      resumeUrl: c.resumeUrl || '',
       summary: c.summary || '',
+      screeningRemarks: c.screeningRemarks || '',
     });
+    const definedKeys = new Set(fieldDefinitions.map((d) => d.fieldName));
+    const definedVals: Record<string, string> = {};
+    fieldDefinitions.forEach((d) => {
+      const existing = c.customFields?.[d.fieldName] ?? c.customFields?.[d.displayLabel];
+      if (existing != null) definedVals[d.fieldName] = existing;
+    });
+    setEditDefinedFieldValues(definedVals);
+    setEditCustomFields(
+      c.customFields
+        ? Object.entries(c.customFields)
+            .filter(([key]) => !definedKeys.has(key))
+            .map(([key, value]) => ({ key, value }))
+        : []
+    );
+    setEditResumeFile(null);
     setEditOpen(true);
   };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!detail) return;
+    if (editForm.resumeUrl.trim()) {
+      const lowerUrl = editForm.resumeUrl.trim().toLowerCase();
+      if (!lowerUrl.startsWith('http://') && !lowerUrl.startsWith('https://')) {
+        setToast({ type: 'error', text: 'Resume Link must start with http:// or https://' });
+        return;
+      }
+    }
+    const customFieldsMap: Record<string, string> = {};
+    for (const def of fieldDefinitions) {
+      const val = (editDefinedFieldValues[def.fieldName] ?? def.defaultValue ?? '').trim();
+      if (def.required && !val) {
+        setToast({ type: 'error', text: `${def.displayLabel} is required.` });
+        return;
+      }
+      if (val) {
+        customFieldsMap[def.fieldName] = val;
+      }
+    }
+    for (const cf of editCustomFields) {
+      const k = cf.key.trim();
+      const v = cf.value.trim();
+      if (!k && v) {
+        setToast({ type: 'error', text: 'Please enter a Field Name for every custom field value.' });
+        return;
+      }
+      if (k) {
+        if (Object.prototype.hasOwnProperty.call(customFieldsMap, k)) {
+          setToast({ type: 'error', text: `Duplicate custom field name "${k}". Field names must be unique.` });
+          return;
+        }
+        customFieldsMap[k] = v;
+      }
+    }
     setSavingEdit(true);
     try {
       await platformApi.updateCandidateRecord(detail.candidate.id, {
@@ -159,17 +266,28 @@ export const CandidateProfilePage: React.FC = () => {
         currentDesignation: editForm.currentDesignation.trim() || undefined,
         currentCompany: editForm.currentCompany.trim() || undefined,
         totalExperienceYears: editForm.totalExperienceYears ? Number(editForm.totalExperienceYears) : undefined,
+        relevantExperienceYears: editForm.relevantExperienceYears ? Number(editForm.relevantExperienceYears) : undefined,
         skillsSummary: editForm.skillsSummary.trim() || undefined,
         highestEducation: editForm.highestEducation.trim() || undefined,
         location: editForm.location.trim() || undefined,
+        nativeLocation: editForm.nativeLocation.trim() || undefined,
+        source: editForm.source.trim() || undefined,
+        recruitmentStatus: editForm.recruitmentStatus.trim() || 'New',
         noticePeriod: editForm.noticePeriod.trim() || undefined,
         currentCtc: editForm.currentCtc ? Number(editForm.currentCtc) : undefined,
         expectedCtc: editForm.expectedCtc ? Number(editForm.expectedCtc) : undefined,
         linkedinUrl: editForm.linkedinUrl.trim() || undefined,
         portfolioUrl: editForm.portfolioUrl.trim() || undefined,
+        resumeUrl: editForm.resumeUrl.trim() || undefined,
         summary: editForm.summary.trim() || undefined,
+        screeningRemarks: editForm.screeningRemarks.trim() || undefined,
+        customFields: customFieldsMap,
       });
+      if (editResumeFile) {
+        await platformApi.uploadCandidateRecordResume(detail.candidate.id, editResumeFile);
+      }
       setToast({ type: 'success', text: 'Candidate profile updated' });
+      setEditResumeFile(null);
       setEditOpen(false);
       await loadData();
     } catch (err: unknown) {
@@ -352,6 +470,15 @@ export const CandidateProfilePage: React.FC = () => {
                 <Pencil className="h-3.5 w-3.5" /> Edit Profile
               </button>
             )}
+            {hasPerm('hiring.candidates.delete') && (
+              <button
+                type="button"
+                onClick={() => setDeleteConfirmOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold"
+              >
+                <Trash2 className="h-3.5 w-3.5" /> Delete Candidate
+              </button>
+            )}
           </div>
         </div>
 
@@ -365,9 +492,48 @@ export const CandidateProfilePage: React.FC = () => {
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <h1 className="text-2xl font-bold text-slate-900">{c.fullName}</h1>
-                  <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                    {c.status}
-                  </span>
+                  {editingStatus ? (
+                    <form onSubmit={(e) => void handleSaveInlineStatus(e)} className="inline-flex items-center gap-1.5">
+                      <input
+                        autoFocus
+                        value={statusInput}
+                        onChange={(e) => setStatusInput(e.target.value)}
+                        placeholder="Recruitment status..."
+                        className="rounded-lg border border-indigo-300 px-2.5 py-1 text-xs font-medium"
+                      />
+                      <button
+                        type="submit"
+                        disabled={savingStatus}
+                        className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-semibold disabled:opacity-50"
+                      >
+                        {savingStatus ? '...' : 'Save'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingStatus(false)}
+                        className="px-2 py-1 rounded-lg border border-slate-300 text-xs text-slate-600"
+                      >
+                        Cancel
+                      </button>
+                    </form>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                      {c.recruitmentStatus || 'New'}
+                      {hasPerm('hiring.candidates.edit') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStatusInput(c.recruitmentStatus || 'New');
+                            setEditingStatus(true);
+                          }}
+                          title="Edit Recruitment Status"
+                          className="text-indigo-500 hover:text-indigo-800"
+                        >
+                          <Pencil className="h-3 w-3" />
+                        </button>
+                      )}
+                    </span>
+                  )}
                   {latestApp && (
                     <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-brand-50 text-brand-700 border border-brand-200">
                       {latestApp.jobTitle} · {latestApp.stage}
@@ -458,12 +624,46 @@ export const CandidateProfilePage: React.FC = () => {
                   <div className="font-medium text-slate-900">{c.phone || '—'}</div>
                 </div>
                 <div>
-                  <div className="text-xs text-slate-500">Location</div>
+                  <div className="text-xs text-slate-500">Current Location</div>
                   <div className="font-medium text-slate-900">{c.location || '—'}</div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-500">Native Location</div>
+                  <div className="font-medium text-slate-900">{c.nativeLocation || '—'}</div>
                 </div>
                 <div>
                   <div className="text-xs text-slate-500">Source</div>
                   <div className="font-medium text-slate-900">{c.source || '—'}</div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-500">Relevant Experience</div>
+                  <div className="font-medium text-slate-900">
+                    {c.relevantExperienceYears != null ? `${c.relevantExperienceYears} years` : '—'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-500">Total Experience</div>
+                  <div className="font-medium text-slate-900">
+                    {c.totalExperienceYears != null ? `${c.totalExperienceYears} years` : '—'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-500">Highest Qualification</div>
+                  <div className="font-medium text-slate-900">{c.highestEducation || '—'}</div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-500">Notice Period</div>
+                  <div className="font-medium text-slate-900">{c.noticePeriod || '—'}</div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-500">Date of Application</div>
+                  <div className="font-medium text-slate-900">
+                    {new Date(c.applicationDate || c.createdAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-500">Skills</div>
+                  <div className="font-medium text-slate-900">{c.skillsSummary || '—'}</div>
                 </div>
                 <div className="flex flex-wrap gap-3 items-center pt-1">
                   {c.linkedinUrl && (
@@ -488,7 +688,60 @@ export const CandidateProfilePage: React.FC = () => {
                   )}
                 </div>
               </div>
+              {c.screeningRemarks && (
+                <div className="rounded-xl bg-amber-50/70 border border-amber-200 p-3.5 text-xs">
+                  <div className="font-semibold text-amber-900 mb-1">HR Screening Remarks</div>
+                  <div className="text-amber-800 whitespace-pre-wrap">{c.screeningRemarks}</div>
+                </div>
+              )}
             </section>
+
+            {/* Custom Fields (shown only when present or visible definitions exist) */}
+            {(() => {
+              const visibleDefs = fieldDefinitions.filter((d) => d.visible);
+              const defKeySet = new Set(fieldDefinitions.map((d) => d.fieldName));
+              const items: Array<{ label: string; value: string }> = [];
+              for (const def of visibleDefs) {
+                const v = c.customFields?.[def.fieldName] ?? c.customFields?.[def.displayLabel];
+                if (v != null && String(v).trim() !== '') {
+                  items.push({ label: def.displayLabel, value: String(v) });
+                }
+              }
+              if (c.customFields) {
+                for (const [k, v] of Object.entries(c.customFields)) {
+                  if (!defKeySet.has(k) && v != null && String(v).trim() !== '') {
+                    items.push({ label: k, value: String(v) });
+                  }
+                }
+              }
+              if (items.length === 0) return null;
+              return (
+                <section className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                      <Tag className="h-4 w-4 text-brand-600" /> Custom Fields
+                    </h2>
+                    {hasPerm('hiring.candidates.edit') && (
+                      <button
+                        type="button"
+                        onClick={openEditModal}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        <Pencil className="h-3 w-3" /> Edit Custom Fields
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+                    {items.map((item) => (
+                      <div key={item.label} className="rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5">
+                        <div className="text-xs text-slate-500">{item.label}</div>
+                        <div className="font-medium text-slate-900 mt-0.5 break-words">{item.value}</div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              );
+            })()}
 
             {/* C. Professional Information */}
             <section className="bg-white rounded-2xl border border-slate-200 p-6 space-y-5">
@@ -606,8 +859,25 @@ export const CandidateProfilePage: React.FC = () => {
                 )}
               </div>
 
+              {c.resumeUrl && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50/50 p-3.5 text-xs">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-slate-800">External Resume Link</div>
+                    <div className="text-indigo-700 truncate max-w-md">{c.resumeUrl}</div>
+                  </div>
+                  <a
+                    href={c.resumeUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold hover:bg-indigo-700 shrink-0"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" /> Open Resume Link
+                  </a>
+                </div>
+              )}
+
               {detail.resumes.length === 0 ? (
-                <p className="text-sm text-slate-500 italic">No resume or documents uploaded yet.</p>
+                !c.resumeUrl && <p className="text-sm text-slate-500 italic">No resume or documents uploaded yet.</p>
               ) : (
                 <div className="space-y-2.5">
                   {detail.resumes.map((r) => (
@@ -827,100 +1097,397 @@ export const CandidateProfilePage: React.FC = () => {
       {/* Edit Modal */}
       {editOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 space-y-4">
-            <h3 className="text-lg font-bold text-slate-900">Edit Candidate Profile</h3>
-            <form onSubmit={(e) => void handleSaveEdit(e)} className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+          <form
+            onSubmit={(e) => void handleSaveEdit(e)}
+            className="bg-white rounded-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl border border-slate-200"
+          >
+            <div className="px-6 py-4 border-b border-slate-200 bg-slate-50 flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">Edit Candidate Profile</h3>
+              <button
+                type="button"
+                onClick={() => setEditOpen(false)}
+                className="text-xs font-semibold text-slate-500 hover:text-slate-700"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4 overflow-y-auto text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Full Name *</label>
+                  <input
+                    required
+                    value={editForm.fullName}
+                    onChange={(e) => setEditForm({ ...editForm, fullName: e.target.value })}
+                    placeholder="Full Name"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Email Address *</label>
+                  <input
+                    required
+                    type="email"
+                    value={editForm.email}
+                    onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
+                    placeholder="Email"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Mobile Number</label>
+                  <input
+                    value={editForm.phone}
+                    onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
+                    placeholder="+91 9876543210"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Current Designation</label>
+                  <input
+                    value={editForm.currentDesignation}
+                    onChange={(e) => setEditForm({ ...editForm, currentDesignation: e.target.value })}
+                    placeholder="e.g. Data Engineer"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Current Company</label>
+                  <input
+                    value={editForm.currentCompany}
+                    onChange={(e) => setEditForm({ ...editForm, currentCompany: e.target.value })}
+                    placeholder="e.g. TCS"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Highest Qualification</label>
+                  <input
+                    value={editForm.highestEducation}
+                    onChange={(e) => setEditForm({ ...editForm, highestEducation: e.target.value })}
+                    placeholder="e.g. B.Tech / MCA"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Current Location</label>
+                  <input
+                    value={editForm.location}
+                    onChange={(e) => setEditForm({ ...editForm, location: e.target.value })}
+                    placeholder="City, State"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Native Location</label>
+                  <input
+                    value={editForm.nativeLocation}
+                    onChange={(e) => setEditForm({ ...editForm, nativeLocation: e.target.value })}
+                    placeholder="City, State"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Total Experience (Years)</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={editForm.totalExperienceYears}
+                    onChange={(e) => setEditForm({ ...editForm, totalExperienceYears: e.target.value })}
+                    placeholder="e.g. 4"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Relevant Experience (Years)</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={editForm.relevantExperienceYears}
+                    onChange={(e) => setEditForm({ ...editForm, relevantExperienceYears: e.target.value })}
+                    placeholder="e.g. 3"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Current CTC</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={editForm.currentCtc}
+                    onChange={(e) => setEditForm({ ...editForm, currentCtc: e.target.value })}
+                    placeholder="Current CTC"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Expected CTC</label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    value={editForm.expectedCtc}
+                    onChange={(e) => setEditForm({ ...editForm, expectedCtc: e.target.value })}
+                    placeholder="Expected CTC"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Notice Period</label>
+                  <input
+                    value={editForm.noticePeriod}
+                    onChange={(e) => setEditForm({ ...editForm, noticePeriod: e.target.value })}
+                    placeholder="e.g. Immediate, 15 Days, 30 Days"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Source</label>
+                  <input
+                    value={editForm.source}
+                    onChange={(e) => setEditForm({ ...editForm, source: e.target.value })}
+                    placeholder="e.g. Naukri, Indeed, LinkedIn, Employee Referral"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Candidate Status</label>
+                  <input
+                    value={editForm.recruitmentStatus}
+                    onChange={(e) => setEditForm({ ...editForm, recruitmentStatus: e.target.value })}
+                    placeholder="e.g. New, Screening, Shortlisted, Interview Scheduled"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">LinkedIn URL</label>
+                  <input
+                    value={editForm.linkedinUrl}
+                    onChange={(e) => setEditForm({ ...editForm, linkedinUrl: e.target.value })}
+                    placeholder="https://linkedin.com/in/..."
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Portfolio / GitHub URL</label>
+                  <input
+                    value={editForm.portfolioUrl}
+                    onChange={(e) => setEditForm({ ...editForm, portfolioUrl: e.target.value })}
+                    placeholder="https://github.com/..."
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                  />
+                </div>
+              </div>
+
+              {/* Resume Upload & Link */}
+              <div className="border rounded-xl p-3.5 space-y-3 bg-slate-50/70">
+                <div className="font-semibold text-slate-800">Resume Upload &amp; Resume Link</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label className="block font-medium text-slate-600">
+                      Upload / Replace Resume (PDF, DOC, DOCX · Max 10 MB)
+                    </label>
+                    {primaryResume && !editResumeFile && (
+                      <div className="text-[11px] text-slate-500">
+                        Current file: <span className="font-medium text-slate-700">{primaryResume.fileName}</span>
+                      </div>
+                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 cursor-pointer font-medium text-slate-700">
+                        <Upload className="h-3.5 w-3.5" />
+                        {editResumeFile ? 'Replace File' : primaryResume ? 'Upload New Resume' : 'Choose Resume File'}
+                        <input
+                          type="file"
+                          accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            if (!file) return;
+                            const ext = file.name.toLowerCase();
+                            if (!ext.endsWith('.pdf') && !ext.endsWith('.doc') && !ext.endsWith('.docx')) {
+                              setToast({ type: 'error', text: 'Unsupported resume format. Please upload PDF, DOC, or DOCX.' });
+                              return;
+                            }
+                            if (file.size > 10 * 1024 * 1024) {
+                              setToast({ type: 'error', text: 'Resume file size must be 10 MB or smaller.' });
+                              return;
+                            }
+                            setEditResumeFile(file);
+                          }}
+                        />
+                      </label>
+                      {editResumeFile && (
+                        <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
+                          <span className="truncate max-w-[150px]">{editResumeFile.name}</span>
+                          <button
+                            type="button"
+                            onClick={() => setEditResumeFile(null)}
+                            className="text-rose-600 hover:text-rose-800 font-bold"
+                          >
+                            ×
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-600 mb-1">Resume Link (Google Drive, OneDrive, etc.)</label>
+                    <input
+                      type="url"
+                      value={editForm.resumeUrl}
+                      onChange={(e) => setEditForm({ ...editForm, resumeUrl: e.target.value })}
+                      placeholder="https://drive.google.com/..."
+                      className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Skills (comma-separated)</label>
                 <input
-                  required
-                  value={editForm.fullName}
-                  onChange={(e) => setEditForm({ ...editForm, fullName: e.target.value })}
-                  placeholder="Full Name *"
-                  className="rounded-lg border border-slate-300 px-3 py-2"
-                />
-                <input
-                  required
-                  type="email"
-                  value={editForm.email}
-                  onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
-                  placeholder="Email *"
-                  className="rounded-lg border border-slate-300 px-3 py-2"
-                />
-                <input
-                  value={editForm.phone}
-                  onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
-                  placeholder="Phone"
-                  className="rounded-lg border border-slate-300 px-3 py-2"
-                />
-                <input
-                  value={editForm.location}
-                  onChange={(e) => setEditForm({ ...editForm, location: e.target.value })}
-                  placeholder="Location"
-                  className="rounded-lg border border-slate-300 px-3 py-2"
-                />
-                <input
-                  value={editForm.currentDesignation}
-                  onChange={(e) => setEditForm({ ...editForm, currentDesignation: e.target.value })}
-                  placeholder="Current Designation"
-                  className="rounded-lg border border-slate-300 px-3 py-2"
-                />
-                <input
-                  value={editForm.currentCompany}
-                  onChange={(e) => setEditForm({ ...editForm, currentCompany: e.target.value })}
-                  placeholder="Current Company"
-                  className="rounded-lg border border-slate-300 px-3 py-2"
-                />
-                <input
-                  type="number"
-                  step="0.5"
-                  value={editForm.totalExperienceYears}
-                  onChange={(e) => setEditForm({ ...editForm, totalExperienceYears: e.target.value })}
-                  placeholder="Experience (years)"
-                  className="rounded-lg border border-slate-300 px-3 py-2"
-                />
-                <input
-                  value={editForm.noticePeriod}
-                  onChange={(e) => setEditForm({ ...editForm, noticePeriod: e.target.value })}
-                  placeholder="Notice Period"
-                  className="rounded-lg border border-slate-300 px-3 py-2"
-                />
-                <input
-                  value={editForm.highestEducation}
-                  onChange={(e) => setEditForm({ ...editForm, highestEducation: e.target.value })}
-                  placeholder="Highest Education"
-                  className="rounded-lg border border-slate-300 px-3 py-2"
+                  value={editForm.skillsSummary}
+                  onChange={(e) => setEditForm({ ...editForm, skillsSummary: e.target.value })}
+                  placeholder="Java, Spring Boot, React, SQL"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2"
                 />
               </div>
-              <input
-                value={editForm.skillsSummary}
-                onChange={(e) => setEditForm({ ...editForm, skillsSummary: e.target.value })}
-                placeholder="Skills (comma-separated)"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-              />
-              <textarea
-                rows={3}
-                value={editForm.summary}
-                onChange={(e) => setEditForm({ ...editForm, summary: e.target.value })}
-                placeholder="Professional Summary"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
-              />
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setEditOpen(false)}
-                  className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingEdit}
-                  className="px-4 py-2 rounded-lg bg-brand-600 text-white text-xs font-semibold disabled:opacity-50"
-                >
-                  {savingEdit ? 'Saving...' : 'Save Changes'}
-                </button>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Professional Summary</label>
+                <textarea
+                  rows={3}
+                  value={editForm.summary}
+                  onChange={(e) => setEditForm({ ...editForm, summary: e.target.value })}
+                  placeholder="Professional Summary"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                />
               </div>
-            </form>
+
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">HR Screening Remark</label>
+                <textarea
+                  rows={2}
+                  value={editForm.screeningRemarks}
+                  onChange={(e) => setEditForm({ ...editForm, screeningRemarks: e.target.value })}
+                  placeholder="HR Screening Remark"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                />
+              </div>
+
+              {/* Configured & Custom Fields Editor */}
+              {fieldDefinitions.length > 0 && (
+                <div className="border rounded-xl p-3.5 space-y-3 bg-indigo-50/40">
+                  <div className="font-semibold text-slate-800 flex items-center gap-1.5">
+                    <Columns3 className="h-3.5 w-3.5 text-brand-600" /> Configured Custom Fields
+                  </div>
+                  <DynamicCustomFieldsInputs
+                    definitions={fieldDefinitions}
+                    values={editDefinedFieldValues}
+                    onChange={setEditDefinedFieldValues}
+                  />
+                </div>
+              )}
+
+              <div className="border rounded-xl p-3.5 space-y-2.5 bg-slate-50/70">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-slate-800">Additional Custom Fields ({editCustomFields.length})</span>
+                  <button
+                    type="button"
+                    onClick={() => setEditCustomFields([...editCustomFields, { key: '', value: '' }])}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Add Custom Field
+                  </button>
+                </div>
+                {editCustomFields.length === 0 ? (
+                  <p className="text-[11px] text-slate-500">No custom fields added yet.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {editCustomFields.map((cf, idx) => (
+                      <div key={idx} className="flex items-center gap-2">
+                        <input
+                          value={cf.key}
+                          onChange={(e) => {
+                            const next = [...editCustomFields];
+                            next[idx] = { ...next[idx], key: e.target.value };
+                            setEditCustomFields(next);
+                          }}
+                          placeholder="Field Name"
+                          className="w-1/3 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                        />
+                        <input
+                          value={cf.value}
+                          onChange={(e) => {
+                            const next = [...editCustomFields];
+                            next[idx] = { ...next[idx], value: e.target.value };
+                            setEditCustomFields(next);
+                          }}
+                          placeholder="Field Value"
+                          className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setEditCustomFields(editCustomFields.filter((_, i) => i !== idx))}
+                          className="p-1.5 text-rose-600 hover:bg-rose-50 rounded-lg"
+                          title="Remove custom field"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditOpen(false)}
+                className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingEdit}
+                className="px-4 py-2 rounded-lg bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold disabled:opacity-50"
+              >
+                {savingEdit ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+      {/* Delete Confirmation Dialog */}
+      {deleteConfirmOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border border-slate-200">
+            <h3 className="text-lg font-bold text-slate-900">Delete Candidate?</h3>
+            <p className="text-sm text-slate-600 leading-relaxed">
+              Are you sure you want to delete this candidate? This action will remove the candidate from the active candidate records.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={deletingCandidate}
+                onClick={() => setDeleteConfirmOpen(false)}
+                className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deletingCandidate}
+                onClick={() => void handleDeleteCandidate()}
+                className="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-50"
+              >
+                {deletingCandidate ? 'Deleting...' : 'Delete Candidate'}
+              </button>
+            </div>
           </div>
         </div>
       )}

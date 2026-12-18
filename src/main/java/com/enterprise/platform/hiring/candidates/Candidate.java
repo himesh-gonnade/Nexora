@@ -74,11 +74,17 @@ public class Candidate extends BaseEntity {
     @Column(name = "location", length = 200)
     private String location;
 
+    @Column(name = "native_location", length = 200)
+    private String nativeLocation;
+
     @Column(name = "linkedin_url", length = 500)
     private String linkedinUrl;
 
     @Column(name = "portfolio_url", length = 500)
     private String portfolioUrl;
+
+    @Column(name = "resume_url", length = 1000)
+    private String resumeUrl;
 
     @Column(name = "previous_company", length = 200)
     private String previousCompany;
@@ -94,12 +100,18 @@ public class Candidate extends BaseEntity {
     @Column(name = "status", nullable = false, length = 40)
     private String status = "ACTIVE";
 
+    @Column(name = "recruitment_status", length = 100)
+    private String recruitmentStatus;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "assigned_recruiter_id")
     private User assignedRecruiter;
 
     @Column(name = "summary", columnDefinition = "TEXT")
     private String summary;
+
+    @Column(name = "screening_remarks", columnDefinition = "TEXT")
+    private String screeningRemarks;
 
     @Column(name = "custom_fields_json", columnDefinition = "TEXT")
     private String customFieldsJson;

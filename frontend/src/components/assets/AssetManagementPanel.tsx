@@ -13,6 +13,8 @@ import {
   Trash2,
   UserCheck,
   Wrench,
+  X,
+  ChevronRight,
 } from 'lucide-react';
 import { assetsApi } from '../../api/assetsApi';
 import { workforceApi } from '../../api/workforceApi';
@@ -27,6 +29,8 @@ import type {
   AssetItem,
   AssetMaintenanceItem,
   AssetStatus,
+  CategoryAvailability,
+  MaintenanceStatus,
   MaintenanceType,
 } from '../../types/assets';
 import type { WfEmployeeOption } from '../../types/workforce';
@@ -96,12 +100,24 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
   const [xferTargetEmpId, setXferTargetEmpId] = useState('');
   const [xferNotes, setXferNotes] = useState('');
 
-  // Maintenance Form
+  // Maintenance Form & Filters
+  const [mCategory, setMCategory] = useState<AssetCategory | ''>('');
   const [mAssetId, setMAssetId] = useState('');
   const [mType, setMType] = useState<MaintenanceType>('REPAIR');
   const [mIssue, setMIssue] = useState('');
   const [mVendor, setMVendor] = useState('');
   const [mCost, setMCost] = useState('0');
+  const [mFilterSearch, setMFilterSearch] = useState('');
+  const [mFilterCat, setMFilterCat] = useState<AssetCategory | ''>('');
+  const [mFilterStatus, setMFilterStatus] = useState<MaintenanceStatus | ''>('');
+
+  // Category Breakdown Detail Modal
+  const [selectedCategorySummary, setSelectedCategorySummary] = useState<CategoryAvailability | null>(null);
+  const [categoryAssets, setCategoryAssets] = useState<AssetItem[]>([]);
+  const [categoryModalLoading, setCategoryModalLoading] = useState(false);
+  const [catSearch, setCatSearch] = useState('');
+  const [catStatusFilter, setCatStatusFilter] = useState<AssetStatus | ''>('');
+  const [catSortBy, setCatSortBy] = useState<'code' | 'name' | 'status' | 'purchaseDate'>('code');
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -271,17 +287,36 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
     }
   };
 
+  const openCategoryBreakdown = async (catSummary: CategoryAvailability) => {
+    setSelectedCategorySummary(catSummary);
+    setCatSearch('');
+    setCatStatusFilter('');
+    setCatSortBy('code');
+    setCategoryModalLoading(true);
+    try {
+      const items = await assetsApi.listAssets({ category: catSummary.category });
+      setCategoryAssets(items);
+    } catch {
+      setCategoryAssets(assets.filter((a) => a.category === catSummary.category));
+    } finally {
+      setCategoryModalLoading(false);
+    }
+  };
+
   const handleCreateMaintenance = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!mAssetId || !mIssue.trim()) return;
+    const chosenAsset = assets.find((a) => a.id === mAssetId);
     try {
       await assetsApi.createMaintenance({
         assetId: mAssetId,
+        assetCategory: (mCategory as AssetCategory) || chosenAsset?.category,
         maintenanceType: mType,
         issueDescription: mIssue.trim(),
         vendor: mVendor.trim() || undefined,
         cost: Number(mCost) || 0,
       });
+      setMCategory('');
       setMAssetId('');
       setMIssue('');
       setMVendor('');
@@ -369,19 +404,32 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
                   const availPct = c.total > 0 ? Math.round((c.available / c.total) * 100) : 0;
                   const allocPct = c.total > 0 ? Math.round((c.allocated / c.total) * 100) : 0;
                   return (
-                    <div key={c.category} className="space-y-1">
-                      <div className="flex flex-wrap items-center justify-between text-xs">
-                        <span className="font-semibold text-slate-800">{formatStatusLabel(c.category)}</span>
+                    <button
+                      key={c.category}
+                      type="button"
+                      onClick={() => void openCategoryBreakdown(c)}
+                      className="w-full text-left rounded-xl border border-slate-200/80 hover:border-indigo-300 hover:bg-indigo-50/40 p-3 space-y-1.5 transition cursor-pointer group"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 group-hover:text-indigo-700">
+                          {formatStatusLabel(c.category)}
+                          <ChevronRight className="h-3.5 w-3.5 text-slate-400 group-hover:text-indigo-600 group-hover:translate-x-0.5 transition-transform" />
+                        </span>
                         <span className="text-slate-600">
                           Total: <strong>{c.total}</strong> · Available: <strong className="text-emerald-700">{c.available}</strong> · Allocated:{' '}
-                          <strong className="text-indigo-700">{c.allocated}</strong> · Maint: <strong>{c.maintenance}</strong>
+                          <strong className="text-indigo-700">{c.allocated}</strong> · Maint: <strong className="text-amber-700">{c.maintenance}</strong>
+                          {(c.damaged > 0 || c.retired > 0) && (
+                            <>
+                              {' '}· Damaged/Retired: <strong className="text-rose-700">{c.damaged + c.retired}</strong>
+                            </>
+                          )}
                         </span>
                       </div>
                       <div className="h-2.5 w-full rounded-full bg-slate-100 overflow-hidden flex">
                         <div className="bg-emerald-500 h-full" style={{ width: `${availPct}%` }} title={`Available: ${c.available}`} />
                         <div className="bg-indigo-500 h-full" style={{ width: `${allocPct}%` }} title={`Allocated: ${c.allocated}`} />
                       </div>
-                    </div>
+                    </button>
                   );
                 })}
               </div>
@@ -691,21 +739,66 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
           {canMaint && (
             <form onSubmit={(e) => void handleCreateMaintenance(e)} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 text-xs">
               <h3 className="text-sm font-bold text-slate-900">Log Asset Maintenance / Damage</h3>
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-                <select required value={mAssetId} onChange={(e) => setMAssetId(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2 bg-white">
-                  <option value="">Select Asset *</option>
-                  {assets.filter((a) => a.status !== 'ALLOCATED' && a.status !== 'RETIRED').map((a) => (
-                    <option key={a.id} value={a.id}>{a.assetCode} — {a.name}</option>
-                  ))}
-                </select>
-                <select value={mType} onChange={(e) => setMType(e.target.value as MaintenanceType)} className="rounded-lg border border-slate-300 px-3 py-2 bg-white">
-                  <option value="REPAIR">Repair</option>
-                  <option value="DAMAGE">Damage Report</option>
-                  <option value="PREVENTIVE">Preventive Maintenance</option>
-                  <option value="UPGRADE">Upgrade</option>
-                </select>
-                <input value={mVendor} onChange={(e) => setMVendor(e.target.value)} placeholder="Service Vendor" className="rounded-lg border border-slate-300 px-3 py-2" />
-                <input type="number" step="0.01" value={mCost} onChange={(e) => setMCost(e.target.value)} placeholder="Estimated Cost (₹)" className="rounded-lg border border-slate-300 px-3 py-2" />
+              <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Asset Category</label>
+                  <select
+                    value={mCategory}
+                    onChange={(e) => {
+                      const nextCat = e.target.value as AssetCategory | '';
+                      setMCategory(nextCat);
+                      if (nextCat && mAssetId) {
+                        const cur = assets.find((a) => a.id === mAssetId);
+                        if (cur && cur.category !== nextCat) setMAssetId('');
+                      }
+                    }}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white"
+                  >
+                    <option value="">All Categories</option>
+                    {Array.from(new Set([...CATEGORIES, ...assets.map((a) => a.category)])).map((c) => (
+                      <option key={c} value={c}>{formatStatusLabel(c)}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Asset *</label>
+                  <select
+                    required
+                    value={mAssetId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setMAssetId(nextId);
+                      const chosen = assets.find((a) => a.id === nextId);
+                      if (chosen) setMCategory(chosen.category);
+                    }}
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white"
+                  >
+                    <option value="">Select Asset *</option>
+                    {assets
+                      .filter((a) => a.status !== 'ALLOCATED' && a.status !== 'RETIRED')
+                      .filter((a) => !mCategory || a.category === mCategory)
+                      .map((a) => (
+                        <option key={a.id} value={a.id}>{a.assetCode} — {a.name}</option>
+                      ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Maintenance Type</label>
+                  <select value={mType} onChange={(e) => setMType(e.target.value as MaintenanceType)} className="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white">
+                    <option value="REPAIR">Repair</option>
+                    <option value="DAMAGE">Damage Report</option>
+                    <option value="PREVENTIVE">Preventive Maintenance</option>
+                    <option value="UPGRADE">Upgrade</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Service Vendor</label>
+                  <input value={mVendor} onChange={(e) => setMVendor(e.target.value)} placeholder="Service Vendor" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Estimated Cost (₹)</label>
+                  <input type="number" step="0.01" value={mCost} onChange={(e) => setMCost(e.target.value)} placeholder="Estimated Cost (₹)" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                </div>
               </div>
               <div className="flex gap-3">
                 <input required value={mIssue} onChange={(e) => setMIssue(e.target.value)} placeholder="Issue description *" className="flex-1 rounded-lg border border-slate-300 px-3 py-2" />
@@ -713,15 +806,69 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
               </div>
             </form>
           )}
+
+          {/* Maintenance Filters */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap gap-3 text-xs">
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="h-4 w-4 text-slate-400 absolute left-3 top-2.5" />
+              <input
+                value={mFilterSearch}
+                onChange={(e) => setMFilterSearch(e.target.value)}
+                placeholder="Search by Asset ID, name, issue, or vendor..."
+                className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-2"
+              />
+            </div>
+            <select
+              value={mFilterCat}
+              onChange={(e) => setMFilterCat(e.target.value as AssetCategory | '')}
+              className="rounded-lg border border-slate-300 px-3 py-2 bg-white"
+            >
+              <option value="">All Categories</option>
+              {Array.from(new Set([...CATEGORIES, ...assets.map((a) => a.category)])).map((c) => (
+                <option key={c} value={c}>{formatStatusLabel(c)}</option>
+              ))}
+            </select>
+            <select
+              value={mFilterStatus}
+              onChange={(e) => setMFilterStatus(e.target.value as MaintenanceStatus | '')}
+              className="rounded-lg border border-slate-300 px-3 py-2 bg-white"
+            >
+              <option value="">All Statuses</option>
+              <option value="OPEN">Open</option>
+              <option value="IN_PROGRESS">In Progress</option>
+              <option value="COMPLETED">Completed</option>
+              <option value="CANCELLED">Cancelled</option>
+            </select>
+          </div>
+
           <div className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100">
-            {maintenance.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-400">No maintenance records found.</div>
-            ) : (
-              maintenance.map((m) => (
+            {(() => {
+              const filteredMaint = maintenance.filter((m) => {
+                const resolvedCat = m.assetCategory || assets.find((a) => a.id === m.assetId)?.category;
+                if (mFilterCat && resolvedCat !== mFilterCat) return false;
+                if (mFilterStatus && m.status !== mFilterStatus) return false;
+                if (mFilterSearch.trim()) {
+                  const q = mFilterSearch.trim().toLowerCase();
+                  const hay = `${m.assetCode} ${m.assetName} ${m.issueDescription} ${m.vendor || ''}`.toLowerCase();
+                  if (!hay.includes(q)) return false;
+                }
+                return true;
+              });
+              if (filteredMaint.length === 0) {
+                return <div className="p-8 text-center text-sm text-slate-400">No maintenance records found matching your filters.</div>;
+              }
+              return filteredMaint.map((m) => {
+                const resolvedCat = m.assetCategory || assets.find((a) => a.id === m.assetId)?.category;
+                return (
                 <div key={m.id} className="p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
                   <div>
-                    <div className="font-semibold text-slate-900">
+                    <div className="flex flex-wrap items-center gap-2 font-semibold text-slate-900">
                       <span className="font-mono">{m.assetCode}</span> · {m.assetName} ({m.maintenanceType})
+                      {resolvedCat && (
+                        <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-semibold">
+                          {formatStatusLabel(resolvedCat)}
+                        </span>
+                      )}
                     </div>
                     <div className="text-slate-600 mt-0.5">{m.issueDescription}</div>
                     <div className="text-slate-400 mt-0.5">
@@ -754,8 +901,9 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
                     )}
                   </div>
                 </div>
-              ))
-            )}
+              );
+              });
+            })()}
           </div>
         </div>
       )}
@@ -888,6 +1036,186 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
                 <button type="submit" className="px-4 py-2 rounded-lg bg-indigo-600 text-white font-semibold">Confirm Transfer</button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Category Availability Breakdown Detail Modal */}
+      {selectedCategorySummary && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl w-full max-w-5xl max-h-[88vh] flex flex-col overflow-hidden shadow-xl border border-slate-200">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-slate-50">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  {formatStatusLabel(selectedCategorySummary.category)} — Category Breakdown
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Complete inventory, allocation, and maintenance details for this category
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedCategorySummary(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4 overflow-y-auto text-xs">
+              {/* Category KPI Summary */}
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                {[
+                  { label: 'Total Assets', value: selectedCategorySummary.total, cls: 'text-slate-900 bg-slate-50 border-slate-200' },
+                  { label: 'Available', value: selectedCategorySummary.available, cls: 'text-emerald-700 bg-emerald-50/70 border-emerald-200' },
+                  { label: 'Allocated', value: selectedCategorySummary.allocated, cls: 'text-indigo-700 bg-indigo-50/70 border-indigo-200' },
+                  { label: 'Maintenance', value: selectedCategorySummary.maintenance, cls: 'text-amber-700 bg-amber-50/70 border-amber-200' },
+                  { label: 'Damaged / Retired', value: selectedCategorySummary.damaged + selectedCategorySummary.retired, cls: 'text-rose-700 bg-rose-50/70 border-rose-200' },
+                ].map((k) => (
+                  <div key={k.label} className={`rounded-xl border p-3 ${k.cls}`}>
+                    <div className="text-[10px] font-semibold uppercase tracking-wider opacity-80">{k.label}</div>
+                    <div className="text-xl font-bold mt-0.5">{k.value}</div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Search, Filter & Sort Controls */}
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="relative flex-1 min-w-[200px]">
+                  <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-2.5" />
+                  <input
+                    value={catSearch}
+                    onChange={(e) => setCatSearch(e.target.value)}
+                    placeholder="Search by Asset ID, name, brand, model, serial, or employee..."
+                    className="w-full rounded-lg border border-slate-300 pl-8 pr-3 py-2"
+                  />
+                </div>
+                <select
+                  value={catStatusFilter}
+                  onChange={(e) => setCatStatusFilter(e.target.value as AssetStatus | '')}
+                  className="rounded-lg border border-slate-300 px-3 py-2 bg-white"
+                >
+                  <option value="">All Statuses</option>
+                  {STATUSES.map((s) => (
+                    <option key={s} value={s}>{formatStatusLabel(s)}</option>
+                  ))}
+                </select>
+                <select
+                  value={catSortBy}
+                  onChange={(e) => setCatSortBy(e.target.value as 'code' | 'name' | 'status' | 'purchaseDate')}
+                  className="rounded-lg border border-slate-300 px-3 py-2 bg-white"
+                >
+                  <option value="code">Sort: Asset ID</option>
+                  <option value="name">Sort: Asset Name</option>
+                  <option value="status">Sort: Status</option>
+                  <option value="purchaseDate">Sort: Purchase Date</option>
+                </select>
+              </div>
+
+              {/* Individual Assets Table */}
+              {categoryModalLoading ? (
+                <div className="py-10 text-center text-slate-500">Loading category assets...</div>
+              ) : (() => {
+                const filtered = categoryAssets
+                  .filter((a) => !catStatusFilter || a.status === catStatusFilter)
+                  .filter((a) => {
+                    if (!catSearch.trim()) return true;
+                    const q = catSearch.trim().toLowerCase();
+                    const hay = `${a.assetCode} ${a.name} ${a.brand || ''} ${a.model || ''} ${a.serialNumber || ''} ${a.allocatedToName || ''}`.toLowerCase();
+                    return hay.includes(q);
+                  })
+                  .sort((a, b) => {
+                    if (catSortBy === 'name') return a.name.localeCompare(b.name);
+                    if (catSortBy === 'status') return a.status.localeCompare(b.status);
+                    if (catSortBy === 'purchaseDate') return (b.purchaseDate || '').localeCompare(a.purchaseDate || '');
+                    return a.assetCode.localeCompare(b.assetCode);
+                  });
+
+                if (filtered.length === 0) {
+                  return <div className="py-10 text-center text-slate-400 border border-dashed border-slate-200 rounded-xl">No assets found in this category matching your filters.</div>;
+                }
+
+                return (
+                  <div className="border border-slate-200 rounded-xl overflow-x-auto">
+                    <table className="w-full min-w-[760px] text-left border-collapse">
+                      <thead>
+                        <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                          <th className="px-3 py-2.5">Asset ID &amp; Name</th>
+                          <th className="px-3 py-2.5">Brand / Model / Serial</th>
+                          <th className="px-3 py-2.5">Status &amp; Availability</th>
+                          <th className="px-3 py-2.5">Assigned Employee</th>
+                          <th className="px-3 py-2.5">Purchase / Alloc Date</th>
+                          <th className="px-3 py-2.5">Maintenance Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {filtered.map((a) => {
+                          const activeMaint = maintenance.find((m) => m.assetId === a.id && (m.status === 'OPEN' || m.status === 'IN_PROGRESS'));
+                          return (
+                            <tr key={a.id} className="hover:bg-slate-50/60">
+                              <td className="px-3 py-2.5">
+                                <div className="font-mono font-semibold text-slate-800">{a.assetCode}</div>
+                                <div className="font-medium text-slate-900">{a.name}</div>
+                                <div className="text-[10px] text-slate-400">{formatStatusLabel(a.category)}</div>
+                              </td>
+                              <td className="px-3 py-2.5 text-slate-600">
+                                <div>{[a.brand, a.model].filter(Boolean).join(' ') || '—'}</div>
+                                <div className="font-mono text-[10px] text-slate-400">SN: {a.serialNumber || '—'}</div>
+                              </td>
+                              <td className="px-3 py-2.5">
+                                <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-semibold ${getStatusBadgeClass(a.status)}`}>
+                                  {formatStatusLabel(a.status)}
+                                </span>
+                                <div className="text-[10px] text-slate-400 mt-0.5">
+                                  {a.status === 'AVAILABLE' ? 'Ready for allocation' : `Cond: ${formatStatusLabel(a.condition)}`}
+                                </div>
+                              </td>
+                              <td className="px-3 py-2.5">
+                                {a.allocatedToName ? (
+                                  <div>
+                                    <div className="font-medium text-slate-800">{a.allocatedToName}</div>
+                                    {a.allocatedToEmployeeId && <div className="font-mono text-[10px] text-slate-400">{a.allocatedToEmployeeId}</div>}
+                                  </div>
+                                ) : (
+                                  <span className="text-slate-400">—</span>
+                                )}
+                              </td>
+                              <td className="px-3 py-2.5 text-slate-600 whitespace-nowrap">
+                                <div>Pur: {a.purchaseDate || '—'}</div>
+                                {a.allocationDate && <div className="text-[10px] text-indigo-600">Alloc: {a.allocationDate}</div>}
+                              </td>
+                              <td className="px-3 py-2.5">
+                                {activeMaint ? (
+                                  <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-semibold ${getStatusBadgeClass(activeMaint.status)}`}>
+                                    {formatStatusLabel(activeMaint.status)} ({activeMaint.maintenanceType})
+                                  </span>
+                                ) : a.status === 'UNDER_MAINTENANCE' ? (
+                                  <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-100 text-amber-800">
+                                    Under Maintenance
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-400">—</span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              })()}
+            </div>
+
+            <div className="px-6 py-3 border-t border-slate-200 bg-slate-50 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setSelectedCategorySummary(null)}
+                className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50"
+              >
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { ClipboardCheck, CheckCircle2, XCircle, RotateCcw } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ClipboardCheck, CheckCircle2, XCircle, RotateCcw, Search, FilterX } from 'lucide-react';
 import { workforceApi } from '../../api/workforceApi';
-import type { WfWorkReport, WorkEntryStatus } from '../../types/workforce';
+import type { WfEmployeeOption, WfProject, WfWorkReport, WorkEntryStatus } from '../../types/workforce';
 import { formatDurationHM, formatStatusLabel, getStatusBadgeClass } from '../onboarding/onboardingUtils';
 
 interface Props {
@@ -11,7 +11,18 @@ interface Props {
 
 export const WorkforceReportsPanel: React.FC<Props> = ({ hasPerm, onNotify }) => {
   const [reports, setReports] = useState<WfWorkReport[]>([]);
+  const [employees, setEmployees] = useState<WfEmployeeOption[]>([]);
+  const [projects, setProjects] = useState<WfProject[]>([]);
+
+  // Filters
   const [statusFilter, setStatusFilter] = useState('');
+  const [employeeFilter, setEmployeeFilter] = useState('');
+  const [employeeSearch, setEmployeeSearch] = useState('');
+  const [projectFilter, setProjectFilter] = useState('');
+  const [durationFilter, setDurationFilter] = useState<'' | 'FULL_DAY' | 'HALF_DAY'>('');
+  const [dayPreset, setDayPreset] = useState<'' | 'TODAY' | 'YESTERDAY' | 'THIS_WEEK' | 'THIS_MONTH' | 'CUSTOM'>('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
   const [loading, setLoading] = useState(true);
 
   const [reviewModal, setReviewModal] = useState<{ entryId: string; mode: 'REJECTED' | 'CORRECTION_REQUESTED' } | null>(null);
@@ -24,21 +35,100 @@ export const WorkforceReportsPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
 
   const canReview = hasPerm('workforce.reports.review');
 
+  useEffect(() => {
+    Promise.all([
+      workforceApi.listEmployees().catch(() => [] as WfEmployeeOption[]),
+      workforceApi.listProjects().catch(() => [] as WfProject[]),
+    ]).then(([emps, projs]) => {
+      setEmployees(emps);
+      setProjects(projs);
+    });
+  }, []);
+
+  const applyDayPreset = (preset: '' | 'TODAY' | 'YESTERDAY' | 'THIS_WEEK' | 'THIS_MONTH' | 'CUSTOM') => {
+    setDayPreset(preset);
+    const now = new Date();
+    const toIso = (d: Date) => {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    };
+    if (preset === '') {
+      setFromDate('');
+      setToDate('');
+    } else if (preset === 'TODAY') {
+      const iso = toIso(now);
+      setFromDate(iso);
+      setToDate(iso);
+    } else if (preset === 'YESTERDAY') {
+      const y = new Date(now);
+      y.setDate(now.getDate() - 1);
+      const iso = toIso(y);
+      setFromDate(iso);
+      setToDate(iso);
+    } else if (preset === 'THIS_WEEK') {
+      const start = new Date(now);
+      const day = start.getDay();
+      const diff = day === 0 ? 6 : day - 1;
+      start.setDate(now.getDate() - diff);
+      setFromDate(toIso(start));
+      setToDate(toIso(now));
+    } else if (preset === 'THIS_MONTH') {
+      const start = new Date(now.getFullYear(), now.getMonth(), 1);
+      setFromDate(toIso(start));
+      setToDate(toIso(now));
+    }
+  };
+
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const list = await workforceApi.listReports();
+      const list = await workforceApi.listReports({
+        from: fromDate || undefined,
+        to: toDate || undefined,
+        membershipId: employeeFilter || undefined,
+        projectId: projectFilter || undefined,
+        status: statusFilter || undefined,
+        durationType: durationFilter || undefined,
+      });
       setReports(list);
     } catch {
       onNotify('error', 'Failed to load daily work reports');
     } finally {
       setLoading(false);
     }
-  }, [onNotify]);
+  }, [fromDate, toDate, employeeFilter, projectFilter, statusFilter, durationFilter, onNotify]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  const clearFilters = () => {
+    setStatusFilter('');
+    setEmployeeFilter('');
+    setEmployeeSearch('');
+    setProjectFilter('');
+    setDurationFilter('');
+    setDayPreset('');
+    setFromDate('');
+    setToDate('');
+  };
+
+  const filteredEmployees = useMemo(() => {
+    const q = employeeSearch.trim().toLowerCase();
+    if (!q) return employees;
+    return employees.filter(
+      (e) =>
+        e.fullName.toLowerCase().includes(q) ||
+        (e.employeeId || '').toLowerCase().includes(q) ||
+        (e.email || '').toLowerCase().includes(q)
+    );
+  }, [employees, employeeSearch]);
+
+  const hasActiveFilters = Boolean(
+    statusFilter || employeeFilter || projectFilter || durationFilter || fromDate || toDate
+  );
 
   const handleReview = async (entryId: string, status: WorkEntryStatus, feedback?: string) => {
     try {
@@ -76,7 +166,7 @@ export const WorkforceReportsPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
     }
   };
 
-  const filtered = reports.filter((r) => !statusFilter || r.status === statusFilter);
+  const filtered = reports;
 
   return (
     <div className="space-y-5">
@@ -89,14 +179,141 @@ export const WorkforceReportsPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
             Only approved work reports contribute to attendance and hourly payroll calculations.
           </p>
         </div>
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs bg-white">
-          <option value="">All Statuses</option>
-          <option value="SUBMITTED">Submitted</option>
-          <option value="APPROVED">Approved</option>
-          <option value="CORRECTION_REQUESTED">Correction Requested</option>
-          <option value="REJECTED">Rejected</option>
-          <option value="DRAFT">Draft</option>
-        </select>
+        <div className="flex items-center gap-2 text-xs text-slate-600">
+          <span>
+            Showing <strong>{filtered.length}</strong> report{filtered.length === 1 ? '' : 's'}
+          </span>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-semibold"
+            >
+              <FilterX className="h-3.5 w-3.5" /> Clear Filters
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Filters Bar */}
+      <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          {/* Searchable Employee Filter */}
+          <div className="space-y-1">
+            <label className="block text-[11px] font-semibold text-slate-600">Employee</label>
+            <div className="relative">
+              <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-2" />
+              <input
+                value={employeeSearch}
+                onChange={(e) => setEmployeeSearch(e.target.value)}
+                placeholder="Search employee..."
+                className="w-full rounded-lg border border-slate-200 pl-8 pr-2.5 py-1.5 mb-1"
+              />
+            </div>
+            <select
+              value={employeeFilter}
+              onChange={(e) => setEmployeeFilter(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 bg-white"
+            >
+              <option value="">All Employees</option>
+              {filteredEmployees.map((e) => (
+                <option key={e.membershipId} value={e.membershipId}>
+                  {e.fullName} {e.employeeId ? `(${e.employeeId})` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Project Filter */}
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Project</label>
+            <select
+              value={projectFilter}
+              onChange={(e) => setProjectFilter(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 bg-white"
+            >
+              <option value="">All Projects</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Reporting Day Preset + Date Range */}
+          <div className="space-y-1.5">
+            <label className="block text-[11px] font-semibold text-slate-600">Reporting Day</label>
+            <select
+              value={dayPreset}
+              onChange={(e) => applyDayPreset(e.target.value as typeof dayPreset)}
+              className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 bg-white"
+            >
+              <option value="">All Dates</option>
+              <option value="TODAY">Today</option>
+              <option value="YESTERDAY">Yesterday</option>
+              <option value="THIS_WEEK">This Week</option>
+              <option value="THIS_MONTH">This Month</option>
+              <option value="CUSTOM">Custom Date Range</option>
+            </select>
+            <div className="grid grid-cols-2 gap-1.5">
+              <input
+                type="date"
+                aria-label="From Date"
+                value={fromDate}
+                onChange={(e) => {
+                  setDayPreset('CUSTOM');
+                  setFromDate(e.target.value);
+                }}
+                className="w-full rounded-lg border border-slate-200 px-2 py-1"
+                title="From Date"
+              />
+              <input
+                type="date"
+                aria-label="To Date"
+                value={toDate}
+                min={fromDate || undefined}
+                onChange={(e) => {
+                  setDayPreset('CUSTOM');
+                  setToDate(e.target.value);
+                }}
+                className="w-full rounded-lg border border-slate-200 px-2 py-1"
+                title="To Date"
+              />
+            </div>
+          </div>
+
+          {/* Work Duration Filter */}
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Work Duration</label>
+            <select
+              value={durationFilter}
+              onChange={(e) => setDurationFilter(e.target.value as '' | 'FULL_DAY' | 'HALF_DAY')}
+              className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 bg-white"
+            >
+              <option value="">All Durations</option>
+              <option value="FULL_DAY">Full Day</option>
+              <option value="HALF_DAY">Half Day</option>
+            </select>
+          </div>
+
+          {/* Status Filter */}
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-600 mb-1">Status</label>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="w-full rounded-lg border border-slate-200 px-2.5 py-1.5 bg-white"
+            >
+              <option value="">All Statuses</option>
+              <option value="SUBMITTED">Submitted</option>
+              <option value="APPROVED">Approved</option>
+              <option value="CORRECTION_REQUESTED">Correction Requested</option>
+              <option value="REJECTED">Rejected</option>
+              <option value="DRAFT">Draft</option>
+            </select>
+          </div>
+        </div>
       </div>
 
       {loading ? (

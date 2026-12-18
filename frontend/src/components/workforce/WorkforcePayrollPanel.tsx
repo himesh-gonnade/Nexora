@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Wallet, Calculator, Play, Lock, Download, Plus, CheckCircle2, CreditCard, PauseCircle, ExternalLink } from 'lucide-react';
+import { Wallet, Calculator, Play, Lock, Download, Plus, CheckCircle2, CreditCard, PauseCircle, ExternalLink, FlaskConical, X, AlertCircle } from 'lucide-react';
 import { workforceApi } from '../../api/workforceApi';
 import type {
   CompensationModel,
@@ -38,6 +38,76 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
   const [fModel, setFModel] = useState<CompensationModel>('MONTHLY_FIXED');
   const [fExpr, setFExpr] = useState('BASIC_SALARY + INCENTIVES + BONUS - DEDUCTIONS');
   const [previewResult, setPreviewResult] = useState<string>('');
+
+  // Formula Testing Modal
+  const [testingFormula, setTestingFormula] = useState<{ name: string; expression: string; roundingRule?: string } | null>(null);
+  const [testVars, setTestVars] = useState<Record<string, string>>({});
+  const [testFieldErrors, setTestFieldErrors] = useState<Record<string, string>>({});
+  const [testLoading, setTestLoading] = useState(false);
+  const [testOutcome, setTestOutcome] = useState<{ valid: boolean; result?: number; message?: string } | null>(null);
+
+  const extractFormulaVariables = useCallback((expr: string): string[] => {
+    const reserved = new Set(['IF', 'MIN', 'MAX', 'ROUND']);
+    const matches = expr.toUpperCase().match(/[A-Z_][A-Z0-9_]*/g) || [];
+    const seen = new Set<string>();
+    const ordered: string[] = [];
+    for (const token of matches) {
+      if (!reserved.has(token) && !seen.has(token)) {
+        seen.add(token);
+        ordered.push(token);
+      }
+    }
+    return ordered;
+  }, []);
+
+  const openTestModal = (name: string, expression: string, roundingRule?: string) => {
+    const vars = extractFormulaVariables(expression);
+    const initial: Record<string, string> = {};
+    vars.forEach((v) => {
+      initial[v] = '';
+    });
+    setTestingFormula({ name, expression, roundingRule });
+    setTestVars(initial);
+    setTestFieldErrors({});
+    setTestOutcome(null);
+  };
+
+  const handleRunFormulaTest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!testingFormula) return;
+    const vars = extractFormulaVariables(testingFormula.expression);
+    const errs: Record<string, string> = {};
+    const numericMap: Record<string, number> = {};
+    for (const v of vars) {
+      const raw = (testVars[v] ?? '').trim();
+      if (!raw) {
+        errs[v] = 'Value is required';
+        continue;
+      }
+      const num = Number(raw);
+      if (!Number.isFinite(num)) {
+        errs[v] = 'Enter a valid number';
+        continue;
+      }
+      numericMap[v] = num;
+    }
+    setTestFieldErrors(errs);
+    if (Object.keys(errs).length > 0) {
+      setTestOutcome({ valid: false, message: 'Please provide valid numerical values for all required formula variables.' });
+      return;
+    }
+    setTestLoading(true);
+    setTestOutcome(null);
+    try {
+      const res = await workforceApi.previewFormula(testingFormula.expression, numericMap);
+      setTestOutcome(res);
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setTestOutcome({ valid: false, message: msg || 'Failed to evaluate formula' });
+    } finally {
+      setTestLoading(false);
+    }
+  };
 
   // Dynamic Compensation Form
   const [cEmp, setCEmp] = useState('');
@@ -776,6 +846,9 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
               </div>
               <div className="flex flex-wrap items-center gap-3">
                 <button type="button" onClick={() => void handlePreview()} className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white font-medium hover:bg-slate-50">Validate &amp; Preview</button>
+                <button type="button" onClick={() => openTestModal(fName.trim() || 'Draft Formula', fExpr)} className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 font-medium hover:bg-indigo-100">
+                  <FlaskConical className="h-3.5 w-3.5" /> Test Formula
+                </button>
                 <button type="submit" className="px-4 py-2 rounded-lg bg-indigo-600 text-white font-medium hover:bg-indigo-700">Save Structure</button>
                 {previewResult && <span className={`font-medium ${previewResult.startsWith('Valid') ? 'text-emerald-700' : 'text-rose-600'}`}>{previewResult}</span>}
               </div>
@@ -783,15 +856,134 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
           )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {structures.map((s) => (
-              <div key={s.id} className="bg-white rounded-xl border border-slate-200 p-4 space-y-2 text-xs">
-                <div className="flex items-center justify-between">
+              <div key={s.id} className="bg-white rounded-xl border border-slate-200 p-4 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-sm text-slate-900">{s.name}</span>
-                  <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700">v{s.currentVersion} · {formatStatusLabel(s.compensationModel)}</span>
+                  <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 shrink-0">v{s.currentVersion} · {formatStatusLabel(s.compensationModel)}</span>
                 </div>
-                <div className="font-mono text-[11px] bg-slate-50 border border-slate-200 rounded p-2">{s.formulaExpression}</div>
+                <div className="font-mono text-[11px] bg-slate-50 border border-slate-200 rounded p-2 break-all">{s.formulaExpression}</div>
+                <div className="flex items-center justify-end pt-1">
+                  <button
+                    type="button"
+                    onClick={() => openTestModal(s.name, s.formulaExpression, s.roundingRule)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 font-semibold hover:bg-indigo-100 transition"
+                  >
+                    <FlaskConical className="h-3.5 w-3.5" /> Test Formula
+                  </button>
+                </div>
               </div>
             ))}
           </div>
+
+          {testingFormula && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-xl w-full max-w-lg overflow-hidden">
+                <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 bg-slate-50">
+                  <div className="flex items-center gap-2">
+                    <FlaskConical className="h-4 w-4 text-indigo-600" />
+                    <h4 className="font-bold text-sm text-slate-900">Test Salary Formula — {testingFormula.name}</h4>
+                  </div>
+                  <button type="button" onClick={() => setTestingFormula(null)} className="text-slate-400 hover:text-slate-600">
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <form onSubmit={(e) => void handleRunFormulaTest(e)} className="p-5 space-y-4 text-xs">
+                  <div>
+                    <div className="text-[11px] font-semibold uppercase text-slate-500 mb-1">Configured Expression</div>
+                    <div className="font-mono text-[11px] bg-slate-50 border border-slate-200 rounded-lg p-2.5 text-slate-800 break-all">
+                      {testingFormula.expression}
+                    </div>
+                  </div>
+
+                  {extractFormulaVariables(testingFormula.expression).length === 0 ? (
+                    <p className="text-slate-500">This formula does not reference any variables. Click Calculate / Test to evaluate it.</p>
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="text-[11px] font-semibold uppercase text-slate-500">Enter Sample Variable Values</div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {extractFormulaVariables(testingFormula.expression).map((v) => (
+                          <div key={v}>
+                            <label className="block font-semibold text-slate-700 mb-1">
+                              {formatStatusLabel(v)} <span className="font-mono text-[10px] text-slate-400">({v})</span> *
+                            </label>
+                            <input
+                              type="number"
+                              step="any"
+                              value={testVars[v] ?? ''}
+                              onChange={(e) => {
+                                setTestVars((prev) => ({ ...prev, [v]: e.target.value }));
+                                if (testFieldErrors[v]) {
+                                  setTestFieldErrors((prev) => {
+                                    const next = { ...prev };
+                                    delete next[v];
+                                    return next;
+                                  });
+                                }
+                              }}
+                              placeholder="0"
+                              className={`w-full rounded-lg border px-3 py-2 text-xs ${
+                                testFieldErrors[v] ? 'border-rose-400 bg-rose-50/40 focus:ring-rose-200' : 'border-slate-300'
+                              }`}
+                            />
+                            {testFieldErrors[v] && <div className="text-[11px] text-rose-600 mt-0.5">{testFieldErrors[v]}</div>}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {testOutcome && (
+                    <div
+                      className={`rounded-xl border p-3.5 flex items-start gap-2.5 ${
+                        testOutcome.valid
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+                          : 'bg-rose-50 border-rose-200 text-rose-900'
+                      }`}
+                    >
+                      {testOutcome.valid ? (
+                        <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
+                      ) : (
+                        <AlertCircle className="h-4 w-4 text-rose-600 shrink-0 mt-0.5" />
+                      )}
+                      <div>
+                        {testOutcome.valid ? (
+                          <>
+                            <div className="font-semibold">Formula Valid — Calculated Salary Output</div>
+                            <div className="text-lg font-bold text-emerald-700 mt-0.5">
+                              ₹{(testOutcome.result ?? 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="font-semibold">Formula Evaluation Error</div>
+                            <div className="mt-0.5">{testOutcome.message}</div>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => setTestingFormula(null)}
+                      className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold hover:bg-slate-50"
+                    >
+                      Close
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={testLoading}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold disabled:opacity-60"
+                    >
+                      <Calculator className="h-3.5 w-3.5" />
+                      {testLoading ? 'Calculating...' : 'Calculate / Test'}
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

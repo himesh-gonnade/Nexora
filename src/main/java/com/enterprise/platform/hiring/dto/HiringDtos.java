@@ -121,6 +121,7 @@ public class HiringDtos {
         private Instant publishedAt;
         private Instant createdAt;
         private long applicationCount;
+        private long newApplications;
         private long newApplicationsToday;
         private Map<ApplicationStage, Long> stageCounts;
         private List<ApplicationFormField> applicationFormFields;

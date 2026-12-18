@@ -119,8 +119,22 @@ export const workforceApi = {
     (await apiClient.patch(`/api/v1/workforce/milestones/${milestoneId}/status?status=${status}`)).data.data,
 
   // Work Reports
-  listReports: async (from?: string, to?: string) => {
-    const qs = from && to ? `?from=${from}&to=${to}` : '';
+  listReports: async (filters?: {
+    from?: string;
+    to?: string;
+    membershipId?: string;
+    projectId?: string;
+    status?: string;
+    durationType?: string;
+  }) => {
+    const q = new URLSearchParams();
+    if (filters?.from) q.set('from', filters.from);
+    if (filters?.to) q.set('to', filters.to);
+    if (filters?.membershipId) q.set('membershipId', filters.membershipId);
+    if (filters?.projectId) q.set('projectId', filters.projectId);
+    if (filters?.status) q.set('status', filters.status);
+    if (filters?.durationType) q.set('durationType', filters.durationType);
+    const qs = q.toString() ? `?${q.toString()}` : '';
     return (await apiClient.get<ApiResponse<WfWorkReport[]>>(`/api/v1/workforce/reports${qs}`)).data.data;
   },
   reviewEntry: async (entryId: string, status: WorkEntryStatus, feedback?: string) =>

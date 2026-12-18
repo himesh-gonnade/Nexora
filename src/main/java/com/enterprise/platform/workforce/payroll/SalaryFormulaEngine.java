@@ -17,6 +17,8 @@ public final class SalaryFormulaEngine {
     public static final Set<String> ALLOWED_VARIABLES = Set.of(
             "BASIC_SALARY",
             "MONTHLY_SALARY",
+            "HRA",
+            "ALLOWANCES",
             "DAILY_RATE",
             "HOURLY_RATE",
             "TOTAL_SCHEDULED_DAYS",

@@ -284,14 +284,14 @@ export const JobDetailsPage: React.FC = () => {
                   </button>
                   <button
                     type="button"
-                    onClick={() => navigate(`/dashboard/hr?tab=hiring.applications&jobId=${job.id}&appliedDate=today`)}
+                    onClick={() => navigate(`/dashboard/hr?tab=hiring.applications&jobId=${job.id}&stages=APPLIED`)}
                     className="group text-left bg-emerald-50/70 hover:bg-emerald-100/80 border border-emerald-200 rounded-xl px-4 py-3 transition cursor-pointer"
                   >
                     <div className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700 group-hover:underline">
-                      New Applications Today →
+                      New Applications →
                     </div>
                     <div className="text-2xl font-bold text-emerald-900 mt-0.5">
-                      {job.newApplicationsToday ?? 0}
+                      {job.newApplications ?? job.newApplicationsToday ?? 0}
                     </div>
                   </button>
                 </div>

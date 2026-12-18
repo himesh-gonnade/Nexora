@@ -51,6 +51,8 @@ public class CandidateManagementService {
     private final CandidateActivityLogRepository activityLogRepository;
     private final CandidateImportJobRepository importJobRepository;
     private final CandidateImportRowRepository importRowRepository;
+    private final CandidateFieldDefinitionRepository fieldDefinitionRepository;
+    private final CandidateTableConfigRepository tableConfigRepository;
 
     private final JobOpeningRepository jobOpeningRepository;
     private final JobApplicationRepository jobApplicationRepository;
@@ -231,14 +233,18 @@ public class CandidateManagementService {
                 .highestEducation(trimOrNull(request.getHighestEducation()))
                 .specialization(trimOrNull(request.getSpecialization()))
                 .location(trimOrNull(request.getLocation()))
+                .nativeLocation(trimOrNull(request.getNativeLocation()))
                 .linkedinUrl(trimOrNull(request.getLinkedinUrl()))
                 .portfolioUrl(trimOrNull(request.getPortfolioUrl()))
+                .resumeUrl(validateResumeUrl(request.getResumeUrl()))
                 .previousCompany(trimOrNull(request.getPreviousCompany()))
                 .employmentType(trimOrNull(request.getEmploymentType()))
-                .source(request.getSource() != null && !request.getSource().isBlank() ? request.getSource().trim().toUpperCase(Locale.ROOT) : "MANUAL")
+                .source(request.getSource() != null && !request.getSource().isBlank() ? request.getSource().trim() : "Manual Entry")
                 .status("ACTIVE")
+                .recruitmentStatus(request.getRecruitmentStatus() != null && !request.getRecruitmentStatus().isBlank() ? request.getRecruitmentStatus().trim() : "New")
                 .assignedRecruiter(recruiter)
                 .summary(trimOrNull(request.getSummary()))
+                .screeningRemarks(trimOrNull(request.getScreeningRemarks()))
                 .customFieldsJson(request.getCustomFields() != null ? toJson(request.getCustomFields()) : null)
                 .createdBy(actorUser)
                 .updatedBy(actorUser)
@@ -356,11 +362,24 @@ public class CandidateManagementService {
         c.setHighestEducation(trimOrNull(request.getHighestEducation()));
         c.setSpecialization(trimOrNull(request.getSpecialization()));
         c.setLocation(trimOrNull(request.getLocation()));
+        c.setNativeLocation(trimOrNull(request.getNativeLocation()));
         c.setLinkedinUrl(trimOrNull(request.getLinkedinUrl()));
         c.setPortfolioUrl(trimOrNull(request.getPortfolioUrl()));
+        if (request.getResumeUrl() != null) {
+            c.setResumeUrl(validateResumeUrl(request.getResumeUrl()));
+        }
         c.setPreviousCompany(trimOrNull(request.getPreviousCompany()));
         c.setEmploymentType(trimOrNull(request.getEmploymentType()));
+        if (request.getSource() != null && !request.getSource().isBlank()) {
+            c.setSource(request.getSource().trim());
+        }
+        if (request.getRecruitmentStatus() != null) {
+            c.setRecruitmentStatus(request.getRecruitmentStatus().isBlank() ? "New" : request.getRecruitmentStatus().trim());
+        }
         c.setSummary(trimOrNull(request.getSummary()));
+        if (request.getScreeningRemarks() != null) {
+            c.setScreeningRemarks(trimOrNull(request.getScreeningRemarks()));
+        }
         if (request.getCustomFields() != null) {
             c.setCustomFieldsJson(request.getCustomFields().isEmpty() ? null : toJson(request.getCustomFields()));
         }
@@ -387,8 +406,149 @@ public class CandidateManagementService {
                 .orElseThrow(() -> ApiException.notFound("Candidate not found"));
         c.setStatus("ARCHIVED");
         Candidate saved = candidateRepository.save(c);
-        logCandidateActivity(c.getCompany(), saved, actor, "CANDIDATE_ARCHIVED", "Archived candidate record");
+        logCandidateActivity(c.getCompany(), saved, actor, "CANDIDATE_DELETED", "Deleted/archived candidate record");
         return toDto(saved);
+    }
+
+    @Transactional
+    public CandidateDto updateCandidateStatus(UUID candidateId, String recruitmentStatus, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        Candidate c = candidateRepository.findByIdAndCompanyId(candidateId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Candidate not found"));
+        String nextStatus = (recruitmentStatus == null || recruitmentStatus.isBlank()) ? "New" : recruitmentStatus.trim();
+        String prevStatus = c.getRecruitmentStatus() != null ? c.getRecruitmentStatus() : "New";
+        c.setRecruitmentStatus(nextStatus);
+        c.setUpdatedBy(userRepository.findById(actor.getId()).orElse(null));
+        Candidate saved = candidateRepository.save(c);
+        logCandidateActivity(c.getCompany(), saved, actor, "CANDIDATE_STATUS_UPDATED",
+                "Updated recruitment status from '" + prevStatus + "' to '" + nextStatus + "'");
+        return toDto(saved);
+    }
+
+    @Transactional(readOnly = true)
+    public List<CandidateFieldDefinitionDto> listFieldDefinitions() {
+        UUID companyId = TenantContext.requireCompanyId();
+        return fieldDefinitionRepository.findAllByCompanyIdAndDeletedFalseOrderByDisplayOrderAscCreatedAtAsc(companyId)
+                .stream()
+                .map(this::toFieldDefDto)
+                .toList();
+    }
+
+    @Transactional
+    public CandidateFieldDefinitionDto createFieldDefinition(SaveCandidateFieldDefinitionRequest req, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        Company company = companyRepository.findById(companyId)
+                .orElseThrow(() -> ApiException.notFound("Company not found"));
+        String rawName = (req.getFieldName() != null && !req.getFieldName().isBlank())
+                ? req.getFieldName().trim()
+                : req.getDisplayLabel().trim().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "_").replaceAll("^_+|_+$", "");
+        if (rawName.isBlank()) {
+            throw ApiException.badRequest("Valid field name is required");
+        }
+        if (fieldDefinitionRepository.existsByCompanyIdAndFieldNameIgnoreCaseAndDeletedFalse(companyId, rawName)) {
+            throw ApiException.conflict("A custom field with name '" + rawName + "' already exists");
+        }
+        User actorUser = userRepository.findById(actor.getId()).orElse(null);
+        int nextOrder = req.getDisplayOrder() != null ? req.getDisplayOrder()
+                : fieldDefinitionRepository.findAllByCompanyIdAndDeletedFalseOrderByDisplayOrderAscCreatedAtAsc(companyId).size();
+        CandidateFieldDefinition saved = fieldDefinitionRepository.save(CandidateFieldDefinition.builder()
+                .company(company)
+                .fieldName(rawName)
+                .displayLabel(req.getDisplayLabel().trim())
+                .fieldType(req.getFieldType() != null && !req.getFieldType().isBlank() ? req.getFieldType().trim().toUpperCase(Locale.ROOT) : "TEXT")
+                .required(req.isRequired())
+                .defaultValue(trimOrNull(req.getDefaultValue()))
+                .optionsJson(req.getOptions() != null ? toJson(req.getOptions()) : null)
+                .visible(req.getVisible() == null || req.getVisible())
+                .displayOrder(nextOrder)
+                .deleted(false)
+                .createdBy(actorUser)
+                .build());
+        return toFieldDefDto(saved);
+    }
+
+    @Transactional
+    public CandidateFieldDefinitionDto updateFieldDefinition(UUID fieldId, SaveCandidateFieldDefinitionRequest req, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        CandidateFieldDefinition def = fieldDefinitionRepository.findByIdAndCompanyIdAndDeletedFalse(fieldId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Field definition not found"));
+        def.setDisplayLabel(req.getDisplayLabel().trim());
+        if (req.getFieldType() != null && !req.getFieldType().isBlank()) {
+            def.setFieldType(req.getFieldType().trim().toUpperCase(Locale.ROOT));
+        }
+        def.setRequired(req.isRequired());
+        def.setDefaultValue(trimOrNull(req.getDefaultValue()));
+        if (req.getOptions() != null) {
+            def.setOptionsJson(toJson(req.getOptions()));
+        }
+        if (req.getVisible() != null) {
+            def.setVisible(req.getVisible());
+        }
+        if (req.getDisplayOrder() != null) {
+            def.setDisplayOrder(req.getDisplayOrder());
+        }
+        return toFieldDefDto(fieldDefinitionRepository.save(def));
+    }
+
+    @Transactional
+    public void deleteFieldDefinition(UUID fieldId, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        CandidateFieldDefinition def = fieldDefinitionRepository.findByIdAndCompanyIdAndDeletedFalse(fieldId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Field definition not found"));
+        def.setDeleted(true);
+        def.setVisible(false);
+        fieldDefinitionRepository.save(def);
+    }
+
+    @Transactional(readOnly = true)
+    public List<CandidateTableColumnDto> getTableConfig(UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        return tableConfigRepository.findByCompanyIdAndUserId(companyId, actor.getId())
+                .map(cfg -> {
+                    try {
+                        return objectMapper.readValue(cfg.getColumnsJson(), new TypeReference<List<CandidateTableColumnDto>>() {});
+                    } catch (Exception e) {
+                        return List.<CandidateTableColumnDto>of();
+                    }
+                })
+                .orElse(List.of());
+    }
+
+    @Transactional
+    public List<CandidateTableColumnDto> saveTableConfig(SaveCandidateTableConfigRequest req, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        Company company = companyRepository.findById(companyId)
+                .orElseThrow(() -> ApiException.notFound("Company not found"));
+        User user = userRepository.findById(actor.getId())
+                .orElseThrow(() -> ApiException.notFound("User not found"));
+        CandidateTableConfig cfg = tableConfigRepository.findByCompanyIdAndUserId(companyId, actor.getId())
+                .orElseGet(() -> CandidateTableConfig.builder().company(company).user(user).build());
+        cfg.setColumnsJson(toJson(req.getColumns()));
+        tableConfigRepository.save(cfg);
+        return req.getColumns();
+    }
+
+    private CandidateFieldDefinitionDto toFieldDefDto(CandidateFieldDefinition def) {
+        List<String> opts = List.of();
+        if (def.getOptionsJson() != null && !def.getOptionsJson().isBlank()) {
+            try {
+                opts = objectMapper.readValue(def.getOptionsJson(), new TypeReference<>() {});
+            } catch (Exception ignored) {
+                opts = List.of();
+            }
+        }
+        return CandidateFieldDefinitionDto.builder()
+                .id(def.getId())
+                .fieldName(def.getFieldName())
+                .displayLabel(def.getDisplayLabel())
+                .fieldType(def.getFieldType())
+                .required(def.isRequired())
+                .defaultValue(def.getDefaultValue())
+                .options(opts)
+                .visible(def.isVisible())
+                .displayOrder(def.getDisplayOrder())
+                .createdAt(def.getCreatedAt())
+                .build();
     }
 
     @Transactional
@@ -1031,7 +1191,24 @@ public class CandidateManagementService {
                 .stream().map(CandidateTag::getTagName).toList();
         List<UUID> poolIds = talentPoolCandidateRepository.findAllByCandidateIdAndCompanyId(c.getId(), companyId)
                 .stream().map(tpc -> tpc.getTalentPool().getId()).toList();
-        int appCount = findApplicationsForCandidate(c, companyId).size();
+        List<JobApplication> apps = findApplicationsForCandidate(c, companyId).stream()
+                .sorted(Comparator.comparing(JobApplication::getAppliedAt, Comparator.nullsLast(Comparator.reverseOrder())))
+                .toList();
+        int appCount = apps.size();
+        Instant applicationDate = apps.stream()
+                .map(JobApplication::getAppliedAt)
+                .filter(Objects::nonNull)
+                .max(Comparator.naturalOrder())
+                .orElse(c.getCreatedAt());
+        String resolvedRemarks = c.getScreeningRemarks();
+        if (resolvedRemarks == null || resolvedRemarks.isBlank()) {
+            resolvedRemarks = apps.stream()
+                    .map(JobApplication::getHrNotes)
+                    .filter(s -> s != null && !s.isBlank())
+                    .findFirst()
+                    .orElse(null);
+        }
+        String recruitmentStatus = resolveRecruitmentStatus(c, apps);
 
         return CandidateDto.builder()
                 .id(c.getId())
@@ -1052,15 +1229,20 @@ public class CandidateManagementService {
                 .highestEducation(c.getHighestEducation())
                 .specialization(c.getSpecialization())
                 .location(c.getLocation())
+                .nativeLocation(c.getNativeLocation())
                 .linkedinUrl(c.getLinkedinUrl())
                 .portfolioUrl(c.getPortfolioUrl())
+                .resumeUrl(c.getResumeUrl())
                 .previousCompany(c.getPreviousCompany())
                 .employmentType(c.getEmploymentType())
                 .source(c.getSource())
                 .status(c.getStatus())
+                .recruitmentStatus(recruitmentStatus)
                 .assignedRecruiterId(c.getAssignedRecruiter() != null ? c.getAssignedRecruiter().getId() : null)
                 .assignedRecruiterName(c.getAssignedRecruiter() != null ? c.getAssignedRecruiter().getFullName() : null)
                 .summary(c.getSummary())
+                .screeningRemarks(resolvedRemarks)
+                .applicationDate(applicationDate)
                 .customFields(fromJsonMap(c.getCustomFieldsJson()))
                 .hasResume(primaryResume != null)
                 .primaryResumeId(primaryResume != null ? primaryResume.getId() : null)
@@ -1072,6 +1254,41 @@ public class CandidateManagementService {
                 .talentPoolIds(poolIds)
                 .applicationCount(appCount)
                 .build();
+    }
+
+    private String validateResumeUrl(String rawUrl) {
+        String trimmed = trimOrNull(rawUrl);
+        if (trimmed == null) return null;
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+            throw ApiException.badRequest("Resume URL must start with http:// or https://");
+        }
+        return trimmed;
+    }
+
+    private String resolveRecruitmentStatus(Candidate c, List<JobApplication> apps) {
+        if (c.getRecruitmentStatus() != null && !c.getRecruitmentStatus().isBlank()) {
+            return c.getRecruitmentStatus().trim();
+        }
+        if (!apps.isEmpty()) {
+            JobApplication latest = apps.get(0);
+            if (latest.getStage() != null) {
+                return switch (latest.getStage()) {
+                    case APPLIED -> (latest.getHrNotes() != null && !latest.getHrNotes().isBlank()) ? "Under Review" : "New";
+                    case SCREENING -> "Screening";
+                    case INTERVIEW -> "Interview Scheduled";
+                    case SELECTED -> "Selected";
+                    case OFFERED -> "Offer Released";
+                    case HIRED -> "Hired";
+                    case REJECTED -> "Rejected";
+                };
+            }
+        }
+        String raw = c.getStatus();
+        if (raw == null || raw.isBlank() || "ACTIVE".equalsIgnoreCase(raw.trim())) {
+            return "New";
+        }
+        return raw.trim();
     }
 
     private TalentPoolDto toPoolDto(TalentPool tp, UUID companyId) {

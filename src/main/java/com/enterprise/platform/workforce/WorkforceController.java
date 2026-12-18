@@ -12,6 +12,7 @@ import com.enterprise.platform.workforce.model.WorkforceEnums.AttendanceStatus;
 import com.enterprise.platform.workforce.model.WorkforceEnums.MilestoneStatus;
 import com.enterprise.platform.workforce.model.WorkforceEnums.ProjectTaskStatus;
 import com.enterprise.platform.workforce.model.WorkforceEnums.WorkPriority;
+import com.enterprise.platform.workforce.model.WorkforceEnums.WorkReportStatus;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.enterprise.platform.workforce.payroll.SalaryFormulaEngine;
 import com.enterprise.platform.workforce.service.WorkforceAttendanceService;
@@ -248,8 +249,12 @@ public class WorkforceController {
     @PreAuthorize("hasAnyAuthority('workforce.reports.review','workforce.attendance.view')")
     public ResponseEntity<ApiResponse<List<WorkReportDto>>> listReportsForReview(
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
-        return ResponseEntity.ok(ApiResponse.ok(reportService.listReportsForReview(from, to)));
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required = false) UUID membershipId,
+            @RequestParam(required = false) UUID projectId,
+            @RequestParam(required = false) WorkReportStatus status,
+            @RequestParam(required = false) String durationType) {
+        return ResponseEntity.ok(ApiResponse.ok(reportService.listReportsForReview(from, to, membershipId, projectId, status, durationType)));
     }
 
     @PostMapping("/reports/entries/{entryId}/review")
