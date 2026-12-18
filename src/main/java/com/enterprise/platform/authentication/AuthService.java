@@ -232,6 +232,20 @@ public class AuthService {
         }
     }
 
+    @Transactional
+    public CurrentUserResponse updateCurrentUserProfile(UserPrincipal principal, String fullName, String phone) {
+        User user = userRepository.findById(principal.getId())
+                .orElseThrow(() -> ApiException.notFound("User not found"));
+        if (fullName != null && !fullName.isBlank()) {
+            user.setFullName(fullName.trim());
+        }
+        if (phone != null) {
+            user.setPhone(phone.isBlank() ? null : phone.trim());
+        }
+        userRepository.save(user);
+        return getCurrentUser(principal);
+    }
+
     @Transactional(readOnly = true)
     public CurrentUserResponse getCurrentUser(UserPrincipal principal) {
         User user = userRepository.findById(principal.getId())

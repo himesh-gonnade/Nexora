@@ -135,6 +135,32 @@ public class AssetController {
         return ResponseEntity.ok(ApiResponse.ok(assetService.listAllocations(membershipId, activeOnly)));
     }
 
+    @GetMapping("/my-allocations")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<List<AssetAllocationDto>>> listMyAllocations(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.ok(assetService.listMyAllocations(principal)));
+    }
+
+    @PostMapping("/my-allocations/{allocationId}/request-return")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<ApiResponse<AssetAllocationDto>> requestMyAssetReturn(
+            @PathVariable UUID allocationId,
+            @RequestBody(required = false) RequestAssetReturnRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.ok("Asset return requested", assetService.requestMyAssetReturn(allocationId, req, principal)));
+    }
+
+    @PostMapping("/allocations/{allocationId}/reject-return")
+    @PreAuthorize("hasAnyAuthority('assets.allocate','assets.manage')")
+    public ResponseEntity<ApiResponse<AssetAllocationDto>> rejectReturnRequest(
+            @PathVariable UUID allocationId,
+            @RequestBody(required = false) Map<String, String> body,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        String reason = body != null ? body.get("reason") : null;
+        return ResponseEntity.ok(ApiResponse.ok("Return request rejected", assetService.rejectReturnRequest(allocationId, reason, principal)));
+    }
+
     @PostMapping("/allocations")
     @PreAuthorize("hasAuthority('assets.allocate')")
     public ResponseEntity<ApiResponse<AssetAllocationDto>> allocateAsset(

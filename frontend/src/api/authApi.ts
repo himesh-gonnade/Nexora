@@ -45,6 +45,11 @@ export const authApi = {
     return res.data.data;
   },
 
+  updateMe: async (payload: { fullName?: string; phone?: string }): Promise<CurrentUser> => {
+    const res = await apiClient.put<ApiResponse<CurrentUser>>('/api/v1/auth/me', payload);
+    return res.data.data;
+  },
+
   validateActivationToken: async (token: string) => {
     const res = await apiClient.get<
       ApiResponse<{

@@ -3,6 +3,7 @@ package com.enterprise.platform.hiring.candidates;
 import com.enterprise.platform.common.BaseEntity;
 import com.enterprise.platform.company.Company;
 import com.enterprise.platform.user.User;
+import java.time.Instant;
 import jakarta.persistence.*;
 import lombok.*;
 
@@ -115,6 +116,9 @@ public class Candidate extends BaseEntity {
 
     @Column(name = "custom_fields_json", columnDefinition = "TEXT")
     private String customFieldsJson;
+
+    @Column(name = "application_date")
+    private Instant applicationDate;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "created_by")

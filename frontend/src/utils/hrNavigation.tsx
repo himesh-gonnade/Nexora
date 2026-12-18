@@ -15,6 +15,7 @@ import {
   ClipboardCheck,
   CalendarCheck2,
   Wallet,
+  User,
 } from 'lucide-react';
 import type { NavItem } from '../components/AppShell';
 import type { CompanyModule } from '../types/platform';
@@ -29,7 +30,24 @@ export function buildHrNavItems(
       label: 'Dashboard',
       icon: <LayoutDashboard className="h-4 w-4" />,
     },
+    {
+      id: 'employee.profile',
+      label: 'Profile',
+      icon: <User className="h-4 w-4" />,
+    },
   ];
+
+  // Employee Allocated Assets below Profile
+  if (
+    (hasPerm('onboarding.self.view') || hasPerm('workforce.self.access')) &&
+    (enabledModules.has('ASSET_MANAGEMENT') || enabledModules.has('ONBOARDING'))
+  ) {
+    items.push({
+      id: 'employee.assets',
+      label: 'Allocated Assets',
+      icon: <Laptop className="h-4 w-4" />,
+    });
+  }
 
   if (enabledModules.has('HIRING')) {
     const hiringChildren = [];

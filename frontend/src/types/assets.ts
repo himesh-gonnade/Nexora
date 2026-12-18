@@ -12,7 +12,7 @@ export type AssetCategory =
 
 export type AssetCondition = 'NEW' | 'GOOD' | 'FAIR' | 'DAMAGED';
 export type AssetStatus = 'AVAILABLE' | 'RESERVED' | 'ALLOCATED' | 'UNDER_MAINTENANCE' | 'DAMAGED' | 'RETIRED';
-export type AllocationStatus = 'RESERVED' | 'ACTIVE' | 'RETURNED' | 'TRANSFERRED' | 'CANCELLED';
+export type AllocationStatus = 'RESERVED' | 'ACTIVE' | 'RETURN_REQUESTED' | 'RETURNED' | 'TRANSFERRED' | 'CANCELLED';
 export type MaintenanceType = 'REPAIR' | 'PREVENTIVE' | 'DAMAGE' | 'UPGRADE';
 export type MaintenanceStatus = 'OPEN' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
 
@@ -87,6 +87,10 @@ export interface AssetAllocationItem {
   conditionAtReturn?: AssetCondition;
   allocationNotes?: string;
   returnNotes?: string;
+  assetCondition?: AssetCondition;
+  returnRequestedAt?: string;
+  returnRequestCondition?: AssetCondition;
+  returnRequestNotes?: string;
   allocatedByName?: string;
   createdAt: string;
 }

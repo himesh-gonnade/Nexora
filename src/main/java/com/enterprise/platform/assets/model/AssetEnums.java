@@ -16,7 +16,7 @@ public final class AssetEnums {
     }
 
     public enum AllocationStatus {
-        RESERVED, ACTIVE, RETURNED, TRANSFERRED, CANCELLED
+        RESERVED, ACTIVE, RETURN_REQUESTED, RETURNED, TRANSFERRED, CANCELLED
     }
 
     public enum MaintenanceType {

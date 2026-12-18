@@ -51,6 +51,8 @@ export const WorkforceAttendancePanel: React.FC<Props> = ({ hasPerm, onNotify })
   const [activeConfigTab, setActiveConfigTab] = useState<'none' | 'policy' | 'holidays' | 'leaves'>('none');
   const [hDate, setHDate] = useState('');
   const [hName, setHName] = useState('');
+  const [hOptional, setHOptional] = useState(false);
+  const [savingHoliday, setSavingHoliday] = useState(false);
   const [lEmp, setLEmp] = useState('');
   const [lStart, setLStart] = useState('');
   const [lEnd, setLEnd] = useState('');
@@ -152,17 +154,57 @@ export const WorkforceAttendancePanel: React.FC<Props> = ({ hasPerm, onNotify })
     }
   };
 
+  const extractErrorMessage = (err: unknown, fallback: string): string => {
+    const resp = (err as { response?: { data?: { message?: string; errors?: Record<string, string> } } })?.response?.data;
+    if (resp?.errors && typeof resp.errors === 'object') {
+      const firstErr = Object.values(resp.errors).find(Boolean);
+      if (firstErr) return firstErr;
+    }
+    return resp?.message || fallback;
+  };
+
   const handleAddHoliday = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!hDate || !hName.trim()) return;
+    const cleanName = hName.trim();
+    if (!hDate) {
+      onNotify('error', 'Please select a holiday date');
+      return;
+    }
+    if (!cleanName) {
+      onNotify('error', 'Please enter a holiday name');
+      return;
+    }
+    if (cleanName.length > 150) {
+      onNotify('error', 'Holiday name must be 150 characters or less');
+      return;
+    }
+    setSavingHoliday(true);
     try {
-      await workforceApi.saveHoliday({ holidayDate: hDate, name: hName.trim() });
+      const saved = await workforceApi.saveHoliday({ holidayDate: hDate, name: cleanName, optional: hOptional });
+      setHolidays((prev) => {
+        const filtered = prev.filter((item) => item.id !== saved.id && item.holidayDate !== saved.holidayDate);
+        return [...filtered, saved].sort((a, b) => a.holidayDate.localeCompare(b.holidayDate));
+      });
       setHDate('');
       setHName('');
-      onNotify('success', 'Holiday saved');
-      await load();
-    } catch {
-      onNotify('error', 'Failed to save holiday');
+      setHOptional(false);
+      onNotify('success', `Holiday "${saved.name}" saved for ${saved.holidayDate}`);
+      void load();
+    } catch (err: unknown) {
+      onNotify('error', extractErrorMessage(err, 'Failed to save holiday'));
+    } finally {
+      setSavingHoliday(false);
+    }
+  };
+
+  const handleDeleteHoliday = async (holiday: WfHoliday) => {
+    try {
+      await workforceApi.deleteHoliday(holiday.id);
+      setHolidays((prev) => prev.filter((h) => h.id !== holiday.id));
+      onNotify('success', `Holiday "${holiday.name}" removed`);
+      void load();
+    } catch (err: unknown) {
+      onNotify('error', extractErrorMessage(err, 'Failed to delete holiday'));
     }
   };
 
@@ -304,19 +346,34 @@ export const WorkforceAttendancePanel: React.FC<Props> = ({ hasPerm, onNotify })
 
       {activeConfigTab === 'holidays' && (
         <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4 text-xs">
-          <form onSubmit={(e) => void handleAddHoliday(e)} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <form onSubmit={(e) => void handleAddHoliday(e)} className="grid grid-cols-1 sm:grid-cols-4 gap-2 items-center">
             <input required type="date" value={hDate} onChange={(e) => setHDate(e.target.value)} className="rounded-lg border border-slate-200 px-2.5 py-1.5" />
-            <input required value={hName} onChange={(e) => setHName(e.target.value)} placeholder="Holiday name (e.g. Republic Day)" className="rounded-lg border border-slate-200 px-2.5 py-1.5" />
-            <button type="submit" className="px-4 py-1.5 rounded-lg bg-indigo-600 text-white font-medium">Add Holiday</button>
+            <input required maxLength={150} value={hName} onChange={(e) => setHName(e.target.value)} placeholder="Holiday name (e.g. Republic Day)" className="rounded-lg border border-slate-200 px-2.5 py-1.5" />
+            <label className="inline-flex items-center gap-2 text-slate-700 px-2 py-1.5">
+              <input type="checkbox" checked={hOptional} onChange={(e) => setHOptional(e.target.checked)} />
+              <span>Optional holiday</span>
+            </label>
+            <button type="submit" disabled={savingHoliday} className="px-4 py-1.5 rounded-lg bg-indigo-600 text-white font-medium hover:bg-indigo-700 disabled:opacity-50">
+              {savingHoliday ? 'Saving...' : 'Add Holiday'}
+            </button>
           </form>
-          <div className="divide-y divide-slate-100">
-            {holidays.map((h) => (
-              <div key={h.id} className="py-2 flex items-center justify-between">
-                <span><strong className="font-mono">{h.holidayDate}</strong> · {h.name}</span>
-                <button type="button" onClick={() => void workforceApi.deleteHoliday(h.id).then(load)} className="text-rose-600 hover:text-rose-800"><Trash2 className="h-3.5 w-3.5" /></button>
-              </div>
-            ))}
-          </div>
+          {holidays.length === 0 ? (
+            <div className="text-slate-500 py-2">No holidays configured yet.</div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {holidays.map((h) => (
+                <div key={h.id} className="py-2 flex items-center justify-between">
+                  <span className="flex items-center gap-2">
+                    <strong className="font-mono">{h.holidayDate}</strong> · {h.name}
+                    {h.optional && <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-medium">Optional</span>}
+                  </span>
+                  <button type="button" onClick={() => void handleDeleteHoliday(h)} className="text-rose-600 hover:text-rose-800" title="Delete holiday">
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

@@ -19,6 +19,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -101,6 +102,20 @@ public class AuthController {
     ) {
         CurrentUserResponse response = authService.getCurrentUser(principal);
         return ResponseEntity.ok(ApiResponse.ok(response));
+    }
+
+    @PutMapping("/me")
+    @Operation(summary = "Update current authenticated user's own profile details")
+    public ResponseEntity<ApiResponse<CurrentUserResponse>> updateMe(
+            @RequestBody java.util.Map<String, String> body,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        CurrentUserResponse response = authService.updateCurrentUserProfile(
+                principal,
+                body != null ? body.get("fullName") : null,
+                body != null ? body.get("phone") : null
+        );
+        return ResponseEntity.ok(ApiResponse.ok("Profile updated", response));
     }
 
     private String resolveClientIp(HttpServletRequest request) {

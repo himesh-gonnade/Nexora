@@ -27,6 +27,8 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.*;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -240,6 +242,9 @@ public class CandidateManagementService {
                 .previousCompany(trimOrNull(request.getPreviousCompany()))
                 .employmentType(trimOrNull(request.getEmploymentType()))
                 .source(request.getSource() != null && !request.getSource().isBlank() ? request.getSource().trim() : "Manual Entry")
+                .applicationDate(request.getApplicationDate() != null
+                        ? request.getApplicationDate().atTime(12, 0).toInstant(ZoneOffset.UTC)
+                        : Instant.now())
                 .status("ACTIVE")
                 .recruitmentStatus(request.getRecruitmentStatus() != null && !request.getRecruitmentStatus().isBlank() ? request.getRecruitmentStatus().trim() : "New")
                 .assignedRecruiter(recruiter)
@@ -372,6 +377,9 @@ public class CandidateManagementService {
         c.setEmploymentType(trimOrNull(request.getEmploymentType()));
         if (request.getSource() != null && !request.getSource().isBlank()) {
             c.setSource(request.getSource().trim());
+        }
+        if (request.getApplicationDate() != null) {
+            c.setApplicationDate(request.getApplicationDate().atTime(12, 0).toInstant(ZoneOffset.UTC));
         }
         if (request.getRecruitmentStatus() != null) {
             c.setRecruitmentStatus(request.getRecruitmentStatus().isBlank() ? "New" : request.getRecruitmentStatus().trim());
@@ -1177,6 +1185,7 @@ public class CandidateManagementService {
             case "fullName" -> Comparator.comparing(Candidate::getFullName, String.CASE_INSENSITIVE_ORDER);
             case "totalExperienceYears" -> Comparator.comparing(c -> Optional.ofNullable(c.getTotalExperienceYears()).orElse(-1.0));
             case "expectedCtc" -> Comparator.comparing(c -> Optional.ofNullable(c.getExpectedCtc()).orElse(-1.0));
+            case "applicationDate" -> Comparator.comparing(c -> Optional.ofNullable(c.getApplicationDate()).orElse(c.getCreatedAt()));
             default -> Comparator.comparing(Candidate::getCreatedAt);
         };
         return "asc".equalsIgnoreCase(sortDir) ? comp : comp.reversed();
@@ -1195,11 +1204,13 @@ public class CandidateManagementService {
                 .sorted(Comparator.comparing(JobApplication::getAppliedAt, Comparator.nullsLast(Comparator.reverseOrder())))
                 .toList();
         int appCount = apps.size();
-        Instant applicationDate = apps.stream()
-                .map(JobApplication::getAppliedAt)
-                .filter(Objects::nonNull)
-                .max(Comparator.naturalOrder())
-                .orElse(c.getCreatedAt());
+        Instant applicationDate = c.getApplicationDate() != null
+                ? c.getApplicationDate()
+                : apps.stream()
+                        .map(JobApplication::getAppliedAt)
+                        .filter(Objects::nonNull)
+                        .max(Comparator.naturalOrder())
+                        .orElse(c.getCreatedAt());
         String resolvedRemarks = c.getScreeningRemarks();
         if (resolvedRemarks == null || resolvedRemarks.isBlank()) {
             resolvedRemarks = apps.stream()

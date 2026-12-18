@@ -10,6 +10,7 @@ import com.enterprise.platform.user.User;
 import jakarta.persistence.*;
 import lombok.*;
 
+import java.time.Instant;
 import java.time.LocalDate;
 
 @Entity
@@ -59,6 +60,19 @@ public class AssetAllocation extends BaseEntity {
 
     @Column(name = "return_notes", columnDefinition = "TEXT")
     private String returnNotes;
+
+    @Column(name = "return_requested_at")
+    private Instant returnRequestedAt;
+
+    @Column(name = "return_requested_by")
+    private java.util.UUID returnRequestedBy;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "return_request_condition", length = 40)
+    private AssetCondition returnRequestCondition;
+
+    @Column(name = "return_request_notes", columnDefinition = "TEXT")
+    private String returnRequestNotes;
 
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "allocated_by")

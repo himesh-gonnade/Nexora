@@ -33,12 +33,15 @@ import type {
   SelfServiceOnboarding,
 } from '../../types/platform';
 import { formatStatusLabel, getStatusBadgeClass, triggerBlobDownload } from './onboardingUtils';
+import { isProfileSection } from '../employee/EmployeeProfilePanel';
+import type { OrientationSession, TrainingAssignment } from '../../types/platform';
 
 interface Props {
   onNotify: (type: 'success' | 'error', text: string) => void;
+  onNavigateTab?: (tab: string) => void;
 }
 
-export const CandidateOnboardingPanel: React.FC<Props> = ({ onNotify }) => {
+export const CandidateOnboardingPanel: React.FC<Props> = ({ onNotify, onNavigateTab }) => {
   const [items, setItems] = useState<SelfServiceOnboarding[]>([]);
   const [stages, setStages] = useState<OnboardingStageConfig[]>([]);
   const [formResponses, setFormResponses] = useState<OnboardingFormFieldResponse[]>([]);
@@ -65,6 +68,8 @@ export const CandidateOnboardingPanel: React.FC<Props> = ({ onNotify }) => {
   const [changeReason, setChangeReason] = useState('');
   const [bankChangeRequests, setBankChangeRequests] = useState<BankChangeRequest[]>([]);
   const [bankHistory, setBankHistory] = useState<BankVerificationHistoryItem[]>([]);
+  const [selectedOrientation, setSelectedOrientation] = useState<OrientationSession | null>(null);
+  const [selectedTraining, setSelectedTraining] = useState<TrainingAssignment | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -155,14 +160,15 @@ export const CandidateOnboardingPanel: React.FC<Props> = ({ onNotify }) => {
   }, [current, activeStage]);
 
   const stageFormSections = useMemo(() => {
-    const filtered = activeStage
+    const filtered = (activeStage
       ? formResponses.filter(
           (f) =>
             f.stageId === activeStage.id ||
             f.stageCode === activeStage.code ||
             (!f.stageId && !f.stageCode && activeStage.sortOrder === 1)
         )
-      : formResponses;
+      : formResponses
+    ).filter((f) => !isProfileSection(f.sectionName));
     const seenKeys = new Set<string>();
     const grouped = new Map<string, OnboardingFormFieldResponse[]>();
     filtered.forEach((f) => {
@@ -682,6 +688,25 @@ export const CandidateOnboardingPanel: React.FC<Props> = ({ onNotify }) => {
           </div>
         </div>
 
+        {/* Notice: Profile sections live in the dedicated Profile module */}
+        <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-indigo-900">
+          <div className="flex items-center gap-2">
+            <UserCheck className="h-4 w-4 text-indigo-600 shrink-0" />
+            <span>
+              Your <strong>Personal Information</strong>, <strong>Employee Information</strong>, and <strong>Previous Employment Details</strong> are managed in your dedicated <strong>Profile</strong> module.
+            </span>
+          </div>
+          {onNavigateTab && (
+            <button
+              type="button"
+              onClick={() => onNavigateTab('employee.profile')}
+              className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold shrink-0"
+            >
+              Open Profile
+            </button>
+          )}
+        </div>
+
         {/* Employee Information Forms (Action Buttons at the Bottom) */}
         {stageFormSections.length > 0 && (
           <form
@@ -1167,17 +1192,18 @@ export const CandidateOnboardingPanel: React.FC<Props> = ({ onNotify }) => {
                     typeof session.meetingLink === 'string' &&
                     /^https?:\/\//i.test(session.meetingLink.trim());
                   return (
-                    <div key={session.id} className="p-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                    <div
+                      key={session.id}
+                      onClick={() => setSelectedOrientation(session)}
+                      className="p-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs cursor-pointer hover:bg-slate-50/80 transition"
+                    >
                       <div className="space-y-1">
-                        <div className="font-semibold text-slate-900 text-sm">{session.title}</div>
+                        <div className="font-semibold text-indigo-700 text-sm hover:underline">{session.title}</div>
                         <div className="text-slate-500">
                           {formatStatusLabel(session.sessionType)}
                           {session.scheduledAt ? ` · ${new Date(session.scheduledAt).toLocaleString()}` : ''}
                           {session.coordinatorName ? ` · Coordinator: ${session.coordinatorName}` : ''}
                         </div>
-                        {session.meetingLink && !isUrl && (
-                          <div className="text-slate-600">Location / Details: {session.meetingLink}</div>
-                        )}
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${getStatusBadgeClass(session.status)}`}>
@@ -1188,6 +1214,7 @@ export const CandidateOnboardingPanel: React.FC<Props> = ({ onNotify }) => {
                             href={session.meetingLink.trim()}
                             target="_blank"
                             rel="noreferrer"
+                            onClick={(e) => e.stopPropagation()}
                             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold hover:bg-indigo-700"
                           >
                             Join Session <ExternalLink className="h-3 w-3" />
@@ -1213,15 +1240,16 @@ export const CandidateOnboardingPanel: React.FC<Props> = ({ onNotify }) => {
                     typeof tr.materialUrl === 'string' &&
                     /^https?:\/\//i.test(tr.materialUrl.trim());
                   return (
-                    <div key={tr.id} className="p-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                    <div
+                      key={tr.id}
+                      onClick={() => setSelectedTraining(tr)}
+                      className="p-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs cursor-pointer hover:bg-slate-50/80 transition"
+                    >
                       <div className="space-y-1">
-                        <div className="font-semibold text-slate-900 text-sm">{tr.title}</div>
+                        <div className="font-semibold text-indigo-700 text-sm hover:underline">{tr.title}</div>
                         <div className="text-slate-500">
                           {tr.dueDate ? `Due: ${tr.dueDate}` : 'No due date'}
                         </div>
-                        {tr.materialUrl && !isUrl && (
-                          <div className="text-slate-600">Material: {tr.materialUrl}</div>
-                        )}
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${getStatusBadgeClass(tr.status)}`}>
@@ -1232,6 +1260,7 @@ export const CandidateOnboardingPanel: React.FC<Props> = ({ onNotify }) => {
                             href={tr.materialUrl.trim()}
                             target="_blank"
                             rel="noreferrer"
+                            onClick={(e) => e.stopPropagation()}
                             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-semibold hover:bg-indigo-700"
                           >
                             Open Material <ExternalLink className="h-3 w-3" />
@@ -1245,6 +1274,83 @@ export const CandidateOnboardingPanel: React.FC<Props> = ({ onNotify }) => {
             </div>
           )}
         </div>
+
+        {/* Clickable Orientation Session Details Modal */}
+        {selectedOrientation && (
+          <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" onClick={() => setSelectedOrientation(null)}>
+            <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-5 space-y-3 shadow-xl text-xs" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center justify-between border-b pb-2.5">
+                <h4 className="text-sm font-bold text-slate-900">{selectedOrientation.title}</h4>
+                <button type="button" onClick={() => setSelectedOrientation(null)} className="text-slate-500 hover:text-slate-800">Close</button>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div><span className="text-slate-500 block">Type</span><strong>{formatStatusLabel(selectedOrientation.sessionType)}</strong></div>
+                <div><span className="text-slate-500 block">Status</span><strong>{formatStatusLabel(selectedOrientation.status)}</strong></div>
+                <div><span className="text-slate-500 block">Scheduled At</span><strong>{selectedOrientation.scheduledAt ? new Date(selectedOrientation.scheduledAt).toLocaleString() : '—'}</strong></div>
+                <div><span className="text-slate-500 block">Coordinator</span><strong>{selectedOrientation.coordinatorName || '—'}</strong></div>
+              </div>
+              {selectedOrientation.meetingLink && (
+                <div className="rounded-lg bg-slate-50 border border-slate-200 p-3">
+                  <span className="text-slate-500 block mb-1">Meeting Link / Location</span>
+                  {/^https?:\/\//i.test(selectedOrientation.meetingLink.trim()) ? (
+                    <a
+                      href={selectedOrientation.meetingLink.trim()}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-indigo-600 font-semibold hover:underline"
+                    >
+                      {selectedOrientation.meetingLink.trim()} <ExternalLink className="h-3 w-3" />
+                    </a>
+                  ) : (
+                    <strong>{selectedOrientation.meetingLink}</strong>
+                  )}
+                </div>
+              )}
+              {selectedOrientation.feedback && (
+                <div className="rounded-lg bg-slate-50 border border-slate-200 p-3">
+                  <span className="text-slate-500 block mb-1">Feedback / Notes</span>
+                  <p className="text-slate-700">{selectedOrientation.feedback}</p>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Clickable Training Module Details Modal */}
+        {selectedTraining && (
+          <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" onClick={() => setSelectedTraining(null)}>
+            <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-5 space-y-3 shadow-xl text-xs" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center justify-between border-b pb-2.5">
+                <h4 className="text-sm font-bold text-slate-900">{selectedTraining.title}</h4>
+                <button type="button" onClick={() => setSelectedTraining(null)} className="text-slate-500 hover:text-slate-800">Close</button>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div><span className="text-slate-500 block">Status</span><strong>{formatStatusLabel(selectedTraining.status)}</strong></div>
+                <div><span className="text-slate-500 block">Due Date</span><strong>{selectedTraining.dueDate || 'No due date'}</strong></div>
+                {selectedTraining.completedAt && (
+                  <div className="col-span-2"><span className="text-slate-500 block">Completed At</span><strong>{new Date(selectedTraining.completedAt).toLocaleString()}</strong></div>
+                )}
+              </div>
+              {selectedTraining.materialUrl && (
+                <div className="rounded-lg bg-slate-50 border border-slate-200 p-3">
+                  <span className="text-slate-500 block mb-1">Training Material</span>
+                  {/^https?:\/\//i.test(selectedTraining.materialUrl.trim()) ? (
+                    <a
+                      href={selectedTraining.materialUrl.trim()}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-indigo-600 font-semibold hover:underline"
+                    >
+                      Open Material <ExternalLink className="h-3 w-3" />
+                    </a>
+                  ) : (
+                    <strong>{selectedTraining.materialUrl}</strong>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

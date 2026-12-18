@@ -108,8 +108,18 @@ public final class AssetDtos {
         private AssetCondition conditionAtReturn;
         private String allocationNotes;
         private String returnNotes;
+        private AssetCondition assetCondition;
+        private Instant returnRequestedAt;
+        private AssetCondition returnRequestCondition;
+        private String returnRequestNotes;
         private String allocatedByName;
         private Instant createdAt;
+    }
+
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class RequestAssetReturnRequest {
+        private AssetCondition conditionAtReturn;
+        private String returnNotes;
     }
 
     @Data @NoArgsConstructor @AllArgsConstructor

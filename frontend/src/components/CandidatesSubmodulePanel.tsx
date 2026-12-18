@@ -37,6 +37,7 @@ import {
   mergeCandidateTableColumns,
 } from './candidates/CustomizeTableModal';
 import { DynamicCustomFieldsInputs } from './candidates/DynamicCustomFieldsInputs';
+import { CANDIDATE_SOURCE_OPTIONS, CandidateSourceSelect } from './candidates/CandidateSourceSelect';
 import { triggerBlobDownload } from './onboarding/onboardingUtils';
 import type {
   CandidateDetail,
@@ -180,6 +181,7 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
     location: '',
     nativeLocation: '',
     source: '',
+    applicationDate: '',
     recruitmentStatus: '',
     linkedinUrl: '',
     portfolioUrl: '',
@@ -289,7 +291,10 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
 
   const openAddModal = () => {
     setEditingCandidateId(null);
-    setForm(emptyForm);
+    setForm({
+      ...emptyForm,
+      applicationDate: new Date().toISOString().slice(0, 10),
+    });
     setFormProjects([]);
     setFormCustomFields([]);
     const defaults: Record<string, string> = {};
@@ -321,6 +326,7 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
       location: c.location || '',
       nativeLocation: c.nativeLocation || '',
       source: c.source || '',
+      applicationDate: (c.applicationDate || c.createdAt || '').slice(0, 10),
       recruitmentStatus: c.recruitmentStatus || 'New',
       linkedinUrl: c.linkedinUrl || '',
       portfolioUrl: c.portfolioUrl || '',
@@ -365,7 +371,7 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
       const k = cf.key.trim();
       const v = cf.value.trim();
       if (!k && v) {
-        onNotify('error', 'Please enter a Field Name for every custom field value.');
+        onNotify('error', 'Please enter a Custom Field Name for every Field Information entry.');
         return;
       }
       if (k) {
@@ -393,6 +399,10 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
         return;
       }
     }
+    if (!form.source.trim()) {
+      onNotify('error', 'Please select a candidate Source.');
+      return;
+    }
     const payload = {
       fullName: form.fullName,
       email: form.email,
@@ -409,7 +419,8 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
       highestEducation: form.highestEducation || undefined,
       location: form.location || undefined,
       nativeLocation: form.nativeLocation || undefined,
-      source: form.source.trim() || (formResumeFile || form.stagedResumeToken ? 'Resume Upload' : 'Manual Entry'),
+      source: form.source.trim(),
+      applicationDate: form.applicationDate || undefined,
       recruitmentStatus: form.recruitmentStatus.trim() || 'New',
       linkedinUrl: form.linkedinUrl || undefined,
       portfolioUrl: form.portfolioUrl || undefined,
@@ -433,7 +444,7 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
       } else {
         const created = await platformApi.createCandidateRecord({
           ...payload,
-          source: form.source.trim() || (formResumeFile || form.stagedResumeToken ? 'Resume Upload' : 'Manual Entry'),
+          source: form.source.trim(),
           stagedResumeToken: form.stagedResumeToken || undefined,
         });
         savedCandidateId = created.id;
@@ -711,6 +722,9 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
                 <input type="number" value={fMaxExpCtc} onChange={(e) => setFMaxExpCtc(e.target.value)} placeholder="Max Expected CTC" className="rounded border border-slate-300 px-2.5 py-1.5" />
                 <select value={fSource} onChange={(e) => setFSource(e.target.value)} className="rounded border border-slate-300 px-2.5 py-1.5 bg-white">
                   <option value="">All Sources</option>
+                  {CANDIDATE_SOURCE_OPTIONS.map((opt) => (
+                    <option key={opt} value={opt}>{opt}</option>
+                  ))}
                   <option value="MANUAL">Manual</option>
                   <option value="RESUME_UPLOAD">Resume Upload</option>
                   <option value="BULK_IMPORT_CSV">CSV Import</option>
@@ -1421,19 +1435,37 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
               <input value={form.noticePeriod} onChange={(e) => setForm({ ...form, noticePeriod: e.target.value })} placeholder="Notice Period (e.g. Immediate, 30 Days)" className="rounded-lg border border-slate-300 px-3 py-1.5" />
               <input value={form.highestEducation} onChange={(e) => setForm({ ...form, highestEducation: e.target.value })} placeholder="Highest Education" className="rounded-lg border border-slate-300 px-3 py-1.5" />
               <input value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} placeholder="Current Location" className="rounded-lg border border-slate-300 px-3 py-1.5" />
-              <input value={form.nativeLocation} onChange={(e) => setForm({ ...form, nativeLocation: e.target.value })} placeholder="Native Location" className="rounded-lg border border-slate-300 px-3 py-1.5" />
-              <input
-                value={form.source}
-                onChange={(e) => setForm({ ...form, source: e.target.value })}
-                placeholder="Source (e.g. Naukri, Indeed, LinkedIn, Referral)"
-                className="rounded-lg border border-slate-300 px-3 py-1.5"
-              />
-              <input
-                value={form.recruitmentStatus}
-                onChange={(e) => setForm({ ...form, recruitmentStatus: e.target.value })}
-                placeholder="Candidate Status (e.g. New, Screening, Shortlisted)"
-                className="rounded-lg border border-slate-300 px-3 py-1.5"
-              />
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">Native Location</label>
+                <input value={form.nativeLocation} onChange={(e) => setForm({ ...form, nativeLocation: e.target.value })} placeholder="Native Location" className="w-full rounded-lg border border-slate-300 px-3 py-1.5" />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">Source *</label>
+                <CandidateSourceSelect
+                  value={form.source}
+                  onChange={(nextSource) => setForm({ ...form, source: nextSource })}
+                  required
+                  className="w-full rounded-lg border border-slate-300 px-3 py-1.5 bg-white text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">Date of Application</label>
+                <input
+                  type="date"
+                  value={form.applicationDate}
+                  onChange={(e) => setForm({ ...form, applicationDate: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-600 mb-1">Candidate Status</label>
+                <input
+                  value={form.recruitmentStatus}
+                  onChange={(e) => setForm({ ...form, recruitmentStatus: e.target.value })}
+                  placeholder="e.g. New, Screening, Shortlisted"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
+                />
+              </div>
               <input value={form.linkedinUrl} onChange={(e) => setForm({ ...form, linkedinUrl: e.target.value })} placeholder="LinkedIn URL" className="rounded-lg border border-slate-300 px-3 py-1.5" />
               <input value={form.portfolioUrl} onChange={(e) => setForm({ ...form, portfolioUrl: e.target.value })} placeholder="Portfolio / GitHub URL" className="rounded-lg border border-slate-300 px-3 py-1.5 sm:col-span-2" />
             </div>
@@ -1614,19 +1646,29 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
             {/* Custom Fields Section */}
             <div className="border rounded-lg p-3 space-y-2.5 bg-slate-50/70">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-slate-800">Additional Custom Fields ({formCustomFields.length})</span>
+                <div>
+                  <span className="text-xs font-semibold text-slate-800">Additional Custom Fields ({formCustomFields.length})</span>
+                  <p className="text-[11px] text-slate-500 mt-0.5">
+                    Add extra details such as Courses, Certifications, Visa Availability, Languages Known, Hobbies, or Notice Period.
+                  </p>
+                </div>
                 <button
                   type="button"
                   onClick={() => setFormCustomFields([...formCustomFields, { key: '', value: '' }])}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 shrink-0"
                 >
                   <Plus className="h-3.5 w-3.5" /> Add Custom Field
                 </button>
               </div>
               {formCustomFields.length === 0 ? (
-                <p className="text-[11px] text-slate-500">Need extra information (e.g. Visa Status, Certifications, Referral Name)? Click &ldquo;Add Custom Field&rdquo;.</p>
+                <p className="text-[11px] text-slate-500">Click &ldquo;Add Custom Field&rdquo; to record additional candidate details.</p>
               ) : (
                 <div className="space-y-2">
+                  <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-600 px-0.5">
+                    <span className="w-1/3">Custom Field Name</span>
+                    <span className="flex-1">Field Information of Candidate</span>
+                    <span className="w-7" />
+                  </div>
                   {formCustomFields.map((cf, idx) => (
                     <div key={idx} className="flex items-center gap-2">
                       <input
@@ -1636,7 +1678,7 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
                           next[idx] = { ...next[idx], key: e.target.value };
                           setFormCustomFields(next);
                         }}
-                        placeholder="Field Name (e.g. Certification)"
+                        placeholder="e.g. Courses, Certifications, Visa Availability"
                         className="w-1/3 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs"
                       />
                       <input
@@ -1646,7 +1688,7 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
                           next[idx] = { ...next[idx], value: e.target.value };
                           setFormCustomFields(next);
                         }}
-                        placeholder="Field Value"
+                        placeholder="Enter the relevant information of candidate"
                         className="flex-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-xs"
                       />
                       <button

@@ -74,6 +74,18 @@ export const assetsApi = {
     return (await apiClient.get<ApiResponse<AssetAllocationItem[]>>(`/api/v1/assets/allocations${qs}`)).data.data;
   },
 
+  listMyAllocations: async () =>
+    (await apiClient.get<ApiResponse<AssetAllocationItem[]>>('/api/v1/assets/my-allocations')).data.data,
+
+  requestMyAssetReturn: async (
+    allocationId: string,
+    payload: { conditionAtReturn?: AssetCondition; returnNotes?: string }
+  ) =>
+    (await apiClient.post<ApiResponse<AssetAllocationItem>>(`/api/v1/assets/my-allocations/${allocationId}/request-return`, payload)).data.data,
+
+  rejectReturnRequest: async (allocationId: string, reason?: string) =>
+    (await apiClient.post<ApiResponse<AssetAllocationItem>>(`/api/v1/assets/allocations/${allocationId}/reject-return`, { reason })).data.data,
+
   allocateAsset: async (payload: {
     assetId: string;
     membershipId: string;

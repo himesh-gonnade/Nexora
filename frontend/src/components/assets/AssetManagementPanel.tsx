@@ -660,19 +660,37 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right space-x-2">
-                      {canAllocate && (al.status === 'ACTIVE' || al.status === 'RESERVED') && (
+                      {canAllocate && (al.status === 'ACTIVE' || al.status === 'RESERVED' || al.status === 'RETURN_REQUESTED') && (
                         <>
                           <button
                             type="button"
                             onClick={() => {
                               setReturningAlloc(al);
-                              setRetCond(al.conditionAtAllocation || 'GOOD');
+                              setRetCond(al.returnRequestCondition || al.conditionAtAllocation || 'GOOD');
+                              setRetNotes(al.returnRequestNotes || '');
                               setRetRequiresMaintenance(false);
                             }}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-emerald-200 bg-emerald-50 text-emerald-700 font-semibold"
                           >
-                            <RotateCcw className="h-3 w-3" /> Return
+                            <RotateCcw className="h-3 w-3" /> {al.status === 'RETURN_REQUESTED' ? 'Verify & Return' : 'Return'}
                           </button>
+                          {al.status === 'RETURN_REQUESTED' && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void assetsApi
+                                  .rejectReturnRequest(al.id)
+                                  .then(() => {
+                                    onNotify('success', 'Return request declined');
+                                    return loadAll();
+                                  })
+                                  .catch(() => onNotify('error', 'Failed to decline return request'))
+                              }
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-rose-200 bg-rose-50 text-rose-700 font-semibold"
+                            >
+                              Decline
+                            </button>
+                          )}
                           {al.status === 'ACTIVE' && al.membershipId && (
                             <button
                               type="button"

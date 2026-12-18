@@ -283,8 +283,11 @@ public final class WorkforceDtos {
 
     @Data @NoArgsConstructor @AllArgsConstructor
     public static class SaveHolidayRequest {
-        @NotNull private LocalDate holidayDate;
-        @NotBlank private String name;
+        @NotNull(message = "Holiday date is required")
+        private LocalDate holidayDate;
+        @NotBlank(message = "Holiday name is required")
+        @jakarta.validation.constraints.Size(max = 150, message = "Holiday name must be 150 characters or less")
+        private String name;
         private boolean optional;
     }
 

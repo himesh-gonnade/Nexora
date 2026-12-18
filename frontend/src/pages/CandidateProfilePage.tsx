@@ -28,6 +28,7 @@ import {
 import { useNavigate, useParams } from 'react-router-dom';
 import { platformApi } from '../api/platformApi';
 import { DynamicCustomFieldsInputs } from '../components/candidates/DynamicCustomFieldsInputs';
+import { CandidateSourceSelect } from '../components/candidates/CandidateSourceSelect';
 import { HrWorkspaceShell } from '../components/HrWorkspaceShell';
 import { useAuth } from '../context/AuthContext';
 import { CandidateDetail, CandidateFieldDefinition, JobOpening } from '../types/platform';
@@ -90,7 +91,8 @@ export const CandidateProfilePage: React.FC = () => {
     highestEducation: '',
     location: '',
     nativeLocation: '',
-    source: 'MANUAL',
+    source: '',
+    applicationDate: '',
     recruitmentStatus: 'New',
     noticePeriod: '',
     currentCtc: '',
@@ -193,6 +195,7 @@ export const CandidateProfilePage: React.FC = () => {
       location: c.location || '',
       nativeLocation: c.nativeLocation || '',
       source: c.source || '',
+      applicationDate: (c.applicationDate || c.createdAt || '').slice(0, 10),
       recruitmentStatus: c.recruitmentStatus || 'New',
       noticePeriod: c.noticePeriod || '',
       currentCtc: c.currentCtc != null ? String(c.currentCtc) : '',
@@ -246,7 +249,7 @@ export const CandidateProfilePage: React.FC = () => {
       const k = cf.key.trim();
       const v = cf.value.trim();
       if (!k && v) {
-        setToast({ type: 'error', text: 'Please enter a Field Name for every custom field value.' });
+        setToast({ type: 'error', text: 'Please enter a Custom Field Name for every Field Information entry.' });
         return;
       }
       if (k) {
@@ -272,6 +275,7 @@ export const CandidateProfilePage: React.FC = () => {
         location: editForm.location.trim() || undefined,
         nativeLocation: editForm.nativeLocation.trim() || undefined,
         source: editForm.source.trim() || undefined,
+        applicationDate: editForm.applicationDate || undefined,
         recruitmentStatus: editForm.recruitmentStatus.trim() || 'New',
         noticePeriod: editForm.noticePeriod.trim() || undefined,
         currentCtc: editForm.currentCtc ? Number(editForm.currentCtc) : undefined,
@@ -1243,11 +1247,20 @@ export const CandidateProfilePage: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Source</label>
-                  <input
+                  <label className="block font-semibold text-slate-700 mb-1">Source *</label>
+                  <CandidateSourceSelect
                     value={editForm.source}
-                    onChange={(e) => setEditForm({ ...editForm, source: e.target.value })}
-                    placeholder="e.g. Naukri, Indeed, LinkedIn, Employee Referral"
+                    onChange={(nextSource) => setEditForm({ ...editForm, source: nextSource })}
+                    required
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Date of Application</label>
+                  <input
+                    type="date"
+                    value={editForm.applicationDate}
+                    onChange={(e) => setEditForm({ ...editForm, applicationDate: e.target.value })}
                     className="w-full rounded-lg border border-slate-300 px-3 py-2"
                   />
                 </div>
@@ -1393,11 +1406,16 @@ export const CandidateProfilePage: React.FC = () => {
 
               <div className="border rounded-xl p-3.5 space-y-2.5 bg-slate-50/70">
                 <div className="flex items-center justify-between">
-                  <span className="font-semibold text-slate-800">Additional Custom Fields ({editCustomFields.length})</span>
+                  <div>
+                    <span className="font-semibold text-slate-800">Additional Custom Fields ({editCustomFields.length})</span>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Examples: Courses, Certifications, Visa Availability, Languages Known, Hobbies, Notice Period.
+                    </p>
+                  </div>
                   <button
                     type="button"
                     onClick={() => setEditCustomFields([...editCustomFields, { key: '', value: '' }])}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white font-medium text-slate-700 hover:bg-slate-50"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white font-medium text-slate-700 hover:bg-slate-50 shrink-0"
                   >
                     <Plus className="h-3.5 w-3.5" /> Add Custom Field
                   </button>
@@ -1406,6 +1424,11 @@ export const CandidateProfilePage: React.FC = () => {
                   <p className="text-[11px] text-slate-500">No custom fields added yet.</p>
                 ) : (
                   <div className="space-y-2">
+                    <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-600 px-0.5">
+                      <span className="w-1/3">Custom Field Name</span>
+                      <span className="flex-1">Field Information of Candidate</span>
+                      <span className="w-7" />
+                    </div>
                     {editCustomFields.map((cf, idx) => (
                       <div key={idx} className="flex items-center gap-2">
                         <input
@@ -1415,7 +1438,7 @@ export const CandidateProfilePage: React.FC = () => {
                             next[idx] = { ...next[idx], key: e.target.value };
                             setEditCustomFields(next);
                           }}
-                          placeholder="Field Name"
+                          placeholder="e.g. Courses, Certifications, Visa Availability"
                           className="w-1/3 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
                         />
                         <input
@@ -1425,7 +1448,7 @@ export const CandidateProfilePage: React.FC = () => {
                             next[idx] = { ...next[idx], value: e.target.value };
                             setEditCustomFields(next);
                           }}
-                          placeholder="Field Value"
+                          placeholder="Enter the relevant information of candidate"
                           className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
                         />
                         <button

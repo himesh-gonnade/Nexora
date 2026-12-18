@@ -25,6 +25,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.*;
 
@@ -436,7 +437,9 @@ public class AssetService {
         UUID companyId = TenantContext.requireCompanyId();
         AssetAllocation alloc = allocationRepository.findByIdAndCompanyId(allocationId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Allocation not found"));
-        if (alloc.getStatus() != AllocationStatus.ACTIVE && alloc.getStatus() != AllocationStatus.RESERVED) {
+        if (alloc.getStatus() != AllocationStatus.ACTIVE
+                && alloc.getStatus() != AllocationStatus.RESERVED
+                && alloc.getStatus() != AllocationStatus.RETURN_REQUESTED) {
             throw ApiException.badRequest("This allocation is already closed");
         }
         Asset asset = assetRepository.findByIdAndCompanyIdForUpdate(alloc.getAsset().getId(), companyId)
@@ -444,10 +447,13 @@ public class AssetService {
         User actorUser = userRepository.findById(actor.getId()).orElse(null);
 
         AssetCondition returnCond = req != null && req.getConditionAtReturn() != null
-                ? req.getConditionAtReturn() : asset.getCondition();
+                ? req.getConditionAtReturn()
+                : (alloc.getReturnRequestCondition() != null ? alloc.getReturnRequestCondition() : asset.getCondition());
         boolean needsMaintenance = req != null && Boolean.TRUE.equals(req.getRequiresMaintenance());
         LocalDate returnDate = req != null && req.getReturnDate() != null ? req.getReturnDate() : LocalDate.now();
-        String returnNotes = req != null ? req.getReturnNotes() : null;
+        String returnNotes = req != null && req.getReturnNotes() != null
+                ? req.getReturnNotes()
+                : alloc.getReturnRequestNotes();
 
         alloc.setStatus(AllocationStatus.RETURNED);
         alloc.setActualReturnDate(returnDate);
@@ -545,9 +551,79 @@ public class AssetService {
                 ? allocationRepository.findAllByCompanyIdAndMembershipIdOrderByCreatedAtDesc(companyId, membershipId)
                 : allocationRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
         return list.stream()
-                .filter(a -> !activeOnly || a.getStatus() == AllocationStatus.ACTIVE)
+                .filter(a -> !activeOnly || a.getStatus() == AllocationStatus.ACTIVE || a.getStatus() == AllocationStatus.RETURN_REQUESTED)
                 .map(this::toAllocationDto)
                 .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<AssetAllocationDto> listMyAllocations(UserPrincipal principal) {
+        UUID companyId = TenantContext.requireCompanyId();
+        return allocationRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId).stream()
+                .filter(al -> isOwnedByPrincipal(al, principal.getId()))
+                .map(this::toAllocationDto)
+                .toList();
+    }
+
+    @Transactional
+    public AssetAllocationDto requestMyAssetReturn(UUID allocationId, RequestAssetReturnRequest req, UserPrincipal principal) {
+        UUID companyId = TenantContext.requireCompanyId();
+        AssetAllocation alloc = allocationRepository.findByIdAndCompanyId(allocationId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Allocation not found"));
+        if (!isOwnedByPrincipal(alloc, principal.getId())) {
+            throw ApiException.forbidden("You can only request return for assets allocated to you");
+        }
+        if (alloc.getStatus() != AllocationStatus.ACTIVE) {
+            throw ApiException.badRequest("Only active asset allocations can be requested for return");
+        }
+        alloc.setStatus(AllocationStatus.RETURN_REQUESTED);
+        alloc.setReturnRequestedAt(Instant.now());
+        alloc.setReturnRequestedBy(principal.getId());
+        alloc.setReturnRequestCondition(req != null && req.getConditionAtReturn() != null
+                ? req.getConditionAtReturn()
+                : alloc.getAsset().getCondition());
+        alloc.setReturnRequestNotes(req != null && req.getReturnNotes() != null && !req.getReturnNotes().isBlank()
+                ? req.getReturnNotes().trim()
+                : null);
+        AssetAllocation saved = allocationRepository.save(alloc);
+
+        User actorUser = userRepository.findById(principal.getId()).orElse(null);
+        recordHistory(alloc.getAsset(), alloc.getMembership(), actorUser, "RETURN_REQUESTED",
+                "Employee initiated return request for " + alloc.getAsset().getAssetCode()
+                        + (saved.getReturnRequestNotes() != null ? ": " + saved.getReturnRequestNotes() : ""));
+        auditService.log(companyId, principal.getId(), principal.getEmail(),
+                "ASSET_RETURN_REQUESTED", "ASSET_ALLOCATION", saved.getId().toString(),
+                "Return requested for " + alloc.getAsset().getAssetCode(), null);
+        return toAllocationDto(saved);
+    }
+
+    @Transactional
+    public AssetAllocationDto rejectReturnRequest(UUID allocationId, String reason, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        AssetAllocation alloc = allocationRepository.findByIdAndCompanyId(allocationId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Allocation not found"));
+        if (alloc.getStatus() != AllocationStatus.RETURN_REQUESTED) {
+            throw ApiException.badRequest("This allocation does not have a pending return request");
+        }
+        alloc.setStatus(AllocationStatus.ACTIVE);
+        if (reason != null && !reason.isBlank()) {
+            alloc.setReturnNotes("Return request declined: " + reason.trim());
+        }
+        AssetAllocation saved = allocationRepository.save(alloc);
+        User actorUser = userRepository.findById(actor.getId()).orElse(null);
+        recordHistory(alloc.getAsset(), alloc.getMembership(), actorUser, "RETURN_REJECTED",
+                "Return request declined for " + alloc.getAsset().getAssetCode()
+                        + (reason != null && !reason.isBlank() ? ": " + reason.trim() : ""));
+        return toAllocationDto(saved);
+    }
+
+    private boolean isOwnedByPrincipal(AssetAllocation al, UUID userId) {
+        if (al.getMembership() != null && al.getMembership().getUser() != null
+                && userId.equals(al.getMembership().getUser().getId())) {
+            return true;
+        }
+        return al.getOnboarding() != null && al.getOnboarding().getCandidateUser() != null
+                && userId.equals(al.getOnboarding().getCandidateUser().getId());
     }
 
     @Transactional(readOnly = true)
@@ -725,6 +801,10 @@ public class AssetService {
                 .conditionAtReturn(al.getConditionAtReturn())
                 .allocationNotes(al.getAllocationNotes())
                 .returnNotes(al.getReturnNotes())
+                .assetCondition(al.getAsset().getCondition())
+                .returnRequestedAt(al.getReturnRequestedAt())
+                .returnRequestCondition(al.getReturnRequestCondition())
+                .returnRequestNotes(al.getReturnRequestNotes())
                 .allocatedByName(al.getAllocatedBy() != null ? al.getAllocatedBy().getFullName() : null)
                 .createdAt(al.getCreatedAt())
                 .build();

@@ -92,13 +92,37 @@ public class WorkforceAttendanceService {
     @Transactional
     public HolidayDto saveHoliday(SaveHolidayRequest req) {
         UUID companyId = TenantContext.requireCompanyId();
+        if (req.getHolidayDate() == null) {
+            throw ApiException.badRequest("Holiday date is required");
+        }
+        String cleanName = req.getName() != null ? req.getName().trim() : "";
+        if (cleanName.isBlank()) {
+            throw ApiException.badRequest("Holiday name is required");
+        }
+        if (cleanName.length() > 150) {
+            throw ApiException.badRequest("Holiday name must be 150 characters or less");
+        }
         Company company = companyRepository.findById(companyId).orElseThrow(() -> ApiException.notFound("Company not found"));
         WfHoliday h = holidayRepository.findByCompanyIdAndHolidayDate(companyId, req.getHolidayDate())
                 .orElseGet(() -> WfHoliday.builder().company(company).holidayDate(req.getHolidayDate()).build());
-        h.setName(req.getName().trim());
+        h.setName(cleanName);
         h.setOptional(req.isOptional());
-        WfHoliday saved = holidayRepository.save(h);
-        return HolidayDto.builder().id(saved.getId()).holidayDate(saved.getHolidayDate()).name(saved.getName()).optional(saved.isOptional()).build();
+        WfHoliday saved = holidayRepository.saveAndFlush(h);
+
+        // Immediately reflect holiday in attendance records for active employees (non-overridden)
+        List<CompanyMembership> members = membershipRepository.findAllByCompanyId(companyId);
+        for (CompanyMembership m : members) {
+            if (m.getStatus() == com.enterprise.platform.company.MembershipStatus.ACTIVE) {
+                recalculateForEmployeeDate(companyId, m, saved.getHolidayDate());
+            }
+        }
+
+        return HolidayDto.builder()
+                .id(saved.getId())
+                .holidayDate(saved.getHolidayDate())
+                .name(saved.getName())
+                .optional(saved.isOptional())
+                .build();
     }
 
     @Transactional
@@ -106,7 +130,16 @@ public class WorkforceAttendanceService {
         UUID companyId = TenantContext.requireCompanyId();
         WfHoliday h = holidayRepository.findByIdAndCompanyId(holidayId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Holiday not found"));
+        LocalDate date = h.getHolidayDate();
         holidayRepository.delete(h);
+        holidayRepository.flush();
+
+        List<CompanyMembership> members = membershipRepository.findAllByCompanyId(companyId);
+        for (CompanyMembership m : members) {
+            if (m.getStatus() == com.enterprise.platform.company.MembershipStatus.ACTIVE) {
+                recalculateForEmployeeDate(companyId, m, date);
+            }
+        }
     }
 
     @Transactional(readOnly = true)

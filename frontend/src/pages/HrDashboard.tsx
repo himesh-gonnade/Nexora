@@ -2,10 +2,14 @@ import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useStat
 import { useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
+  Calendar,
+  ExternalLink,
+  GraduationCap,
   Layers,
 } from 'lucide-react';
 import { AppShell, type NavItem, type ToastMessage } from '../components/AppShell';
 import { platformApi } from '../api/platformApi';
+import { orientationTrainingApi, type OrientationTrainingSessionItem } from '../api/orientationTrainingApi';
 import { useAuth } from '../context/AuthContext';
 import { buildHrNavItems } from '../utils/hrNavigation';
 
@@ -57,6 +61,18 @@ const AssetManagementPanel = lazy(() =>
 const WorkforceSelfServicePanel = lazy(() =>
   import('../components/workforce/WorkforceSelfServicePanel').then((m) => ({ default: m.WorkforceSelfServicePanel }))
 );
+const EmployeeProfilePanel = lazy(() =>
+  import('../components/employee/EmployeeProfilePanel').then((m) => ({ default: m.EmployeeProfilePanel }))
+);
+const EmployeeAllocatedAssetsPanel = lazy(() =>
+  import('../components/employee/EmployeeAllocatedAssetsPanel').then((m) => ({ default: m.EmployeeAllocatedAssetsPanel }))
+);
+const EmployeeOrientationTrainingPanel = lazy(() =>
+  import('../components/employee/EmployeeOrientationTrainingPanel').then((m) => ({ default: m.EmployeeOrientationTrainingPanel }))
+);
+const HrOrientationTrainingPanel = lazy(() =>
+  import('../components/hr/HrOrientationTrainingPanel').then((m) => ({ default: m.HrOrientationTrainingPanel }))
+);
 
 const PanelFallback: React.FC = () => (
   <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">
@@ -86,6 +102,7 @@ export const HrDashboard: React.FC = () => {
   const [interviews, setInterviews] = useState<Interview[]>([]);
   const [offers, setOffers] = useState<OfferLetter[]>([]);
   const [onboardings, setOnboardings] = useState<OnboardingRecord[]>([]);
+  const [mySessions, setMySessions] = useState<OrientationTrainingSessionItem[]>([]);
 
   const notify = useCallback((type: 'success' | 'error', text: string) => {
     setToast({ type, text });
@@ -160,6 +177,10 @@ export const HrDashboard: React.FC = () => {
         setOnboardings(await platformApi.listOnboardings());
       } else {
         setOnboardings([]);
+      }
+
+      if (hasPerm('onboarding.self.view') || hasPerm('workforce.self.access')) {
+        orientationTrainingApi.listMySessions().then(setMySessions).catch(() => setMySessions([]));
       }
     } catch {
       setJobsError('Failed to load workspace job openings. Please try again.');
@@ -297,6 +318,55 @@ export const HrDashboard: React.FC = () => {
             )}
           </div>
 
+          {mySessions.filter((s) => s.status === 'UPCOMING').length > 0 && (
+            <div className="bg-white p-5 rounded-xl border border-indigo-200 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                  <GraduationCap className="h-4 w-4 text-indigo-600" />
+                  Upcoming Orientation &amp; Training Sessions ({mySessions.filter((s) => s.status === 'UPCOMING').length})
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('onboarding.my')}
+                  className="text-xs font-semibold text-indigo-600 hover:underline inline-flex items-center gap-1"
+                >
+                  Open My Onboarding <ArrowRight className="h-3 w-3" />
+                </button>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {mySessions
+                  .filter((s) => s.status === 'UPCOMING')
+                  .slice(0, 4)
+                  .map((s) => {
+                    const rawLink = s.meetingLink?.trim() || '';
+                    const href = rawLink ? (/^https?:\/\//i.test(rawLink) ? rawLink : `https://${rawLink}`) : '';
+                    return (
+                      <div key={s.id} className="rounded-lg border border-slate-200 bg-slate-50/60 p-3 text-xs flex items-center justify-between gap-3">
+                        <div className="space-y-0.5 min-w-0">
+                          <div className="font-semibold text-slate-900 truncate">{s.title}</div>
+                          <div className="text-slate-600 flex items-center gap-2">
+                            <Calendar className="h-3 w-3 text-indigo-500 shrink-0" />
+                            <span>{s.sessionDate} · {s.startTime.slice(0, 5)}–{s.endTime.slice(0, 5)}</span>
+                          </div>
+                          <div className="text-slate-500 truncate">Trainer: {s.trainerName}</div>
+                        </div>
+                        {href && (
+                          <a
+                            href={href}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-indigo-600 text-white font-semibold shrink-0 hover:bg-indigo-700"
+                          >
+                            Join <ExternalLink className="h-3 w-3" />
+                          </a>
+                        )}
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
+
           <div>
             <h2 className="text-base font-semibold text-slate-900 mb-3 flex items-center gap-2">
               <Layers className="h-4 w-4 text-brand-600" /> Your Assigned Modules
@@ -433,10 +503,32 @@ export const HrDashboard: React.FC = () => {
         </Suspense>
       )}
 
+      {/* Employee Self-Service: Profile, Allocated Assets, Orientation & Training */}
+      {activeTab === 'employee.profile' && (
+        <Suspense fallback={<PanelFallback />}>
+          <EmployeeProfilePanel hasPerm={hasPerm} onNotify={notify} />
+        </Suspense>
+      )}
+      {activeTab === 'employee.assets' && (
+        <Suspense fallback={<PanelFallback />}>
+          <EmployeeAllocatedAssetsPanel onNotify={notify} />
+        </Suspense>
+      )}
+      {activeTab === 'employee.orientation' && (
+        <Suspense fallback={<PanelFallback />}>
+          <EmployeeOrientationTrainingPanel onNotify={notify} />
+        </Suspense>
+      )}
+      {activeTab === 'hr.orientation' && (
+        <Suspense fallback={<PanelFallback />}>
+          <HrOrientationTrainingPanel hasPerm={hasPerm} onNotify={notify} />
+        </Suspense>
+      )}
+
       {/* 2. Employee Self-Service Onboarding */}
       {!isTabModuleDisabled && activeTab === 'onboarding.my' && (
         <Suspense fallback={<PanelFallback />}>
-          <CandidateOnboardingPanel onNotify={notify} />
+          <CandidateOnboardingPanel onNotify={notify} onNavigateTab={setActiveTab} />
         </Suspense>
       )}
 

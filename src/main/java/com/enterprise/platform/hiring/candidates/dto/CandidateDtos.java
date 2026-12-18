@@ -216,6 +216,7 @@ public class CandidateDtos {
         private String previousCompany;
         private String employmentType;
         private String source;
+        private LocalDate applicationDate;
         private String recruitmentStatus;
         private UUID assignedRecruiterId;
         private String summary;
