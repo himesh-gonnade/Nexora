@@ -1,5 +1,16 @@
-import React, { useState } from 'react';
-import { Building2, LogOut, Menu, X, CheckCircle2, AlertCircle, ChevronDown, ChevronRight } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  Building2,
+  LogOut,
+  Menu,
+  X,
+  CheckCircle2,
+  AlertCircle,
+  ChevronDown,
+  ChevronRight,
+  PanelLeftClose,
+  PanelLeftOpen,
+} from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
@@ -46,7 +57,22 @@ export const AppShell: React.FC<AppShellProps> = ({
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('nexora_sidebar_collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [expandedModules, setExpandedModules] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('nexora_sidebar_collapsed', String(collapsed));
+    } catch {
+      // ignore storage errors
+    }
+  }, [collapsed]);
 
   const handleLogout = async () => {
     await logout();
@@ -63,7 +89,7 @@ export const AppShell: React.FC<AppShellProps> = ({
     });
   };
 
-  const renderNavItems = (closeMobile?: () => void) => {
+  const renderNavItems = (closeMobile?: () => void, isCollapsed = false) => {
     let lastSection: string | undefined;
     return navItems.map((item) => {
       const showSectionHeader = item.section && item.section !== lastSection;
@@ -75,33 +101,59 @@ export const AppShell: React.FC<AppShellProps> = ({
 
       return (
         <div key={item.id} className="space-y-1">
-          {showSectionHeader && (
-            <div className="px-3 pt-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-              {item.section}
-            </div>
-          )}
+          {showSectionHeader &&
+            (isCollapsed ? (
+              <div className="my-2 border-t border-slate-800" />
+            ) : (
+              <div className="px-3 pt-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400 truncate">
+                {item.section}
+              </div>
+            ))}
 
           {hasChildren ? (
             <>
               <button
-                onClick={() => toggleModule(item.id, item.children![0]?.id)}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition ${
+                type="button"
+                title={isCollapsed ? item.label : undefined}
+                aria-label={item.label}
+                onClick={() => {
+                  if (isCollapsed) {
+                    setCollapsed(false);
+                    setExpandedModules((prev) => ({ ...prev, [item.id]: true }));
+                    if (!isChildActive && item.children![0]?.id) {
+                      onTabChange(item.children![0].id);
+                    }
+                  } else {
+                    toggleModule(item.id, item.children![0]?.id);
+                  }
+                }}
+                className={`w-full flex items-center ${
+                  isCollapsed ? 'justify-center px-2 py-2.5' : 'justify-between px-3 py-2.5'
+                } rounded-lg text-sm font-medium transition ${
                   isChildActive
-                    ? 'bg-slate-800 text-white'
+                    ? isCollapsed
+                      ? 'bg-brand-600 text-white shadow-sm'
+                      : 'bg-slate-800 text-white'
                     : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                 }`}
               >
-                <span className="flex items-center gap-2.5">
-                  {item.icon}
-                  <span>{item.label}</span>
+                <span className={`flex items-center ${isCollapsed ? 'justify-center' : 'gap-2.5 min-w-0'}`}>
+                  <span className="shrink-0">{item.icon}</span>
+                  {!isCollapsed && <span className="truncate">{item.label}</span>}
                 </span>
-                {isExpanded ? <ChevronDown className="h-4 w-4 text-slate-400" /> : <ChevronRight className="h-4 w-4 text-slate-400" />}
+                {!isCollapsed &&
+                  (isExpanded ? (
+                    <ChevronDown className="h-4 w-4 text-slate-400 shrink-0" />
+                  ) : (
+                    <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" />
+                  ))}
               </button>
 
-              {isExpanded && (
+              {!isCollapsed && isExpanded && (
                 <div className="ml-4 pl-3 border-l border-slate-700/80 space-y-1">
                   {item.children!.map((sub) => (
                     <button
+                      type="button"
                       key={sub.id}
                       onClick={() => {
                         onTabChange(sub.id);
@@ -113,8 +165,8 @@ export const AppShell: React.FC<AppShellProps> = ({
                           : 'text-slate-300 hover:bg-slate-800 hover:text-white'
                       }`}
                     >
-                      {sub.icon}
-                      <span>{sub.label}</span>
+                      <span className="shrink-0">{sub.icon}</span>
+                      <span className="truncate">{sub.label}</span>
                     </button>
                   ))}
                 </div>
@@ -122,18 +174,23 @@ export const AppShell: React.FC<AppShellProps> = ({
             </>
           ) : (
             <button
+              type="button"
+              title={isCollapsed ? item.label : undefined}
+              aria-label={item.label}
               onClick={() => {
                 onTabChange(item.id);
                 closeMobile?.();
               }}
-              className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm font-medium transition ${
+              className={`w-full flex items-center ${
+                isCollapsed ? 'justify-center px-2 py-2.5' : 'gap-2.5 px-3 py-2.5'
+              } rounded-lg text-sm font-medium transition ${
                 activeTab === item.id
                   ? 'bg-brand-600 text-white shadow-sm'
                   : 'text-slate-300 hover:bg-slate-800 hover:text-white'
               }`}
             >
-              {item.icon}
-              <span>{item.label}</span>
+              <span className="shrink-0">{item.icon}</span>
+              {!isCollapsed && <span className="truncate">{item.label}</span>}
             </button>
           )}
         </div>
@@ -143,27 +200,66 @@ export const AppShell: React.FC<AppShellProps> = ({
 
   return (
     <div className="h-screen overflow-hidden flex bg-slate-50">
-      {/* Sidebar Desktop (compact on smaller laptops, full on lg+) */}
-      <aside className="w-56 lg:w-64 h-full bg-slate-900 text-slate-100 hidden md:flex flex-col shrink-0">
-        <div className="p-5 shrink-0 flex items-center gap-3 border-b border-slate-800">
-          <div className="h-9 w-9 rounded-lg bg-brand-600 flex items-center justify-center">
-            <Building2 className="h-5 w-5 text-white" />
+      {/* Sidebar Desktop (collapsible) */}
+      <aside
+        className={`${
+          collapsed ? 'w-[68px]' : 'w-56 lg:w-64'
+        } h-full bg-slate-900 text-slate-100 hidden md:flex flex-col shrink-0 transition-all duration-200 ease-in-out`}
+      >
+        <div
+          className={`${
+            collapsed ? 'px-3 py-4 justify-center' : 'p-5 justify-between'
+          } shrink-0 flex items-center gap-2 border-b border-slate-800`}
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-9 w-9 rounded-lg bg-brand-600 flex items-center justify-center shrink-0">
+              <Building2 className="h-5 w-5 text-white" />
+            </div>
+            {!collapsed && (
+              <div className="min-w-0">
+                <div className="font-bold text-sm tracking-tight truncate">Nexora SaaS</div>
+                <div className="text-[11px] text-slate-400 truncate">{user?.userType}</div>
+              </div>
+            )}
           </div>
-          <div>
-            <div className="font-bold text-sm tracking-tight">Nexora SaaS</div>
-            <div className="text-[11px] text-slate-400">{user?.userType}</div>
-          </div>
+          {!collapsed && (
+            <button
+              type="button"
+              onClick={() => setCollapsed(true)}
+              title="Collapse sidebar"
+              aria-label="Collapse sidebar"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition shrink-0"
+            >
+              <PanelLeftClose className="h-4 w-4" />
+            </button>
+          )}
         </div>
 
-        <nav className="flex-1 min-h-0 p-3 space-y-1 overflow-y-auto no-scrollbar">{renderNavItems()}</nav>
+        <nav className="flex-1 min-h-0 p-3 space-y-1 overflow-y-auto no-scrollbar">
+          {renderNavItems(undefined, collapsed)}
+        </nav>
 
-        <div className="p-4 shrink-0 border-t border-slate-800">
+        <div className={`${collapsed ? 'p-3' : 'p-4'} shrink-0 border-t border-slate-800 space-y-2`}>
+          {collapsed && (
+            <button
+              type="button"
+              onClick={() => setCollapsed(false)}
+              title="Expand sidebar"
+              aria-label="Expand sidebar"
+              className="w-full flex items-center justify-center rounded-lg bg-slate-800/70 hover:bg-slate-700 py-2 text-slate-200 transition"
+            >
+              <PanelLeftOpen className="h-4 w-4" />
+            </button>
+          )}
           <button
+            type="button"
+            title={collapsed ? 'Sign Out' : undefined}
+            aria-label="Sign Out"
             onClick={() => void handleLogout()}
             className="w-full flex items-center justify-center gap-2 rounded-lg bg-slate-800 hover:bg-slate-700 py-2 text-xs font-medium text-slate-200 transition"
           >
-            <LogOut className="h-4 w-4" />
-            Sign Out
+            <LogOut className="h-4 w-4 shrink-0" />
+            {!collapsed && <span>Sign Out</span>}
           </button>
         </div>
       </aside>
@@ -220,6 +316,15 @@ export const AppShell: React.FC<AppShellProps> = ({
               className="md:hidden p-2 rounded-lg border border-slate-200 text-slate-600 shrink-0"
             >
               <Menu className="h-5 w-5" />
+            </button>
+            <button
+              type="button"
+              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              onClick={() => setCollapsed((c) => !c)}
+              className="hidden md:inline-flex p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition shrink-0"
+            >
+              {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
             </button>
             <div className="min-w-0">
               <h1 className="text-sm sm:text-base md:text-lg font-semibold text-slate-900 truncate">{title}</h1>

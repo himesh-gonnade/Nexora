@@ -174,6 +174,23 @@ public class WorkforceController {
                 .body(ApiResponse.ok("Independent task created", projectService.createIndependentTasks(req, attachment, principal)));
     }
 
+    @GetMapping("/tasks/overview")
+    @PreAuthorize("hasAnyAuthority('workforce.projects.view','workforce.projects.manage','workforce.self.access')")
+    public ResponseEntity<ApiResponse<TaskOverviewDto>> getTaskOverview(
+            @AuthenticationPrincipal UserPrincipal principal) {
+        boolean canManage = hasAuth(principal, "workforce.projects.manage") || hasAuth(principal, "workforce.projects.view");
+        return ResponseEntity.ok(ApiResponse.ok(projectService.getTaskOverview(principal, canManage)));
+    }
+
+    @GetMapping("/tasks/{taskId}/reports")
+    @PreAuthorize("hasAnyAuthority('workforce.projects.view','workforce.projects.manage','workforce.reports.review','workforce.self.access')")
+    public ResponseEntity<ApiResponse<List<WorkReportEntryDto>>> listTaskReports(
+            @PathVariable UUID taskId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        boolean canManage = hasAuth(principal, "workforce.projects.manage") || hasAuth(principal, "workforce.reports.review") || hasAuth(principal, "workforce.projects.view");
+        return ResponseEntity.ok(ApiResponse.ok(projectService.listTaskReports(taskId, principal, canManage)));
+    }
+
     @GetMapping("/tasks/{taskId}/attachment")
     @PreAuthorize("hasAnyAuthority('workforce.projects.view','workforce.projects.manage','workforce.self.access')")
     public ResponseEntity<byte[]> downloadTaskAttachment(@PathVariable UUID taskId) {
@@ -301,6 +318,12 @@ public class WorkforceController {
         return ResponseEntity.ok(ApiResponse.ok("Holiday saved", attendanceService.saveHoliday(req)));
     }
 
+    @PostMapping("/attendance/holidays/{holidayId}/cancel")
+    @PreAuthorize("hasAuthority('workforce.attendance.manage')")
+    public ResponseEntity<ApiResponse<HolidayDto>> cancelHoliday(@PathVariable UUID holidayId) {
+        return ResponseEntity.ok(ApiResponse.ok("Holiday cancelled", attendanceService.cancelHoliday(holidayId)));
+    }
+
     @DeleteMapping("/attendance/holidays/{holidayId}")
     @PreAuthorize("hasAuthority('workforce.attendance.manage')")
     public ResponseEntity<ApiResponse<Void>> deleteHoliday(@PathVariable UUID holidayId) {
@@ -319,6 +342,46 @@ public class WorkforceController {
     public ResponseEntity<ApiResponse<LeaveDto>> saveLeave(
             @Valid @RequestBody SaveLeaveRequest req, @AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(ApiResponse.ok("Leave recorded", attendanceService.saveLeave(req, principal)));
+    }
+
+    @GetMapping("/attendance/leaves/me")
+    @PreAuthorize("hasAnyAuthority('workforce.self.access','workforce.attendance.view','workforce.attendance.manage')")
+    public ResponseEntity<ApiResponse<List<LeaveDto>>> listMyLeaves(@AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.ok(attendanceService.listMyLeaves(principal)));
+    }
+
+    @GetMapping("/attendance/leaves/balances")
+    @PreAuthorize("hasAnyAuthority('workforce.self.access','workforce.attendance.view','workforce.attendance.manage')")
+    public ResponseEntity<ApiResponse<List<LeaveBalanceDto>>> getMyLeaveBalances(
+            @RequestParam(required = false) Integer year,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.ok(attendanceService.getMyLeaveBalances(principal, year)));
+    }
+
+    @PostMapping("/attendance/leaves/apply")
+    @PreAuthorize("hasAnyAuthority('workforce.self.access','workforce.attendance.view','workforce.attendance.manage')")
+    public ResponseEntity<ApiResponse<LeaveDto>> applyLeave(
+            @Valid @RequestBody ApplyLeaveRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Leave application submitted", attendanceService.applyLeave(req, principal)));
+    }
+
+    @PostMapping("/attendance/leaves/{leaveId}/cancel")
+    @PreAuthorize("hasAnyAuthority('workforce.self.access','workforce.attendance.view','workforce.attendance.manage')")
+    public ResponseEntity<ApiResponse<LeaveDto>> cancelMyLeave(
+            @PathVariable UUID leaveId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.ok("Leave request cancelled", attendanceService.cancelMyLeave(leaveId, principal)));
+    }
+
+    @PostMapping("/attendance/leaves/{leaveId}/review")
+    @PreAuthorize("hasAuthority('workforce.attendance.manage')")
+    public ResponseEntity<ApiResponse<LeaveDto>> reviewLeave(
+            @PathVariable UUID leaveId,
+            @Valid @RequestBody ReviewLeaveRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.ok("Leave application reviewed", attendanceService.reviewLeave(leaveId, req, principal)));
     }
 
     @GetMapping("/attendance")

@@ -77,4 +77,14 @@ public class WfProjectTask extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "created_by")
     private User createdBy;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "reviewed_by")
+    private User reviewedBy;
+
+    @Column(name = "reviewed_at")
+    private java.time.Instant reviewedAt;
+
+    @Column(name = "completed_at")
+    private java.time.Instant completedAt;
 }

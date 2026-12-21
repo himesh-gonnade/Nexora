@@ -17,9 +17,11 @@ public final class TabularFileHelper {
 
     public static final List<String> TEMPLATE_HEADERS = List.of(
             "Full Name", "Email", "Phone", "Current Company", "Current Designation",
-            "Total Experience", "Skills", "Current CTC", "Expected CTC", "Notice Period",
-            "Highest Education", "Location", "LinkedIn URL", "Portfolio URL",
-            "Previous Company", "Employment Type"
+            "Total Experience", "Relevant Experience", "Skills", "Current CTC", "Expected CTC",
+            "Notice Period", "Highest Education", "Location", "Native Location",
+            "Source", "Application Date", "Recruitment Status",
+            "LinkedIn URL", "Portfolio URL", "Resume URL",
+            "Previous Company", "Employment Type", "Screening Remarks", "Summary"
     );
 
     private TabularFileHelper() {}
@@ -48,16 +50,24 @@ public final class TabularFileHelper {
                 case "currentcompany", "company", "employer" -> "currentCompany";
                 case "currentdesignation", "designation", "role", "title", "jobtitle" -> "currentDesignation";
                 case "totalexperience", "experience", "expyears", "yearsofexperience" -> "totalExperienceYears";
+                case "relevantexperience", "relevantexpyears" -> "relevantExperienceYears";
                 case "skills", "skill", "keyskills", "technicalskills" -> "skillsSummary";
                 case "currentctc", "currentsalary" -> "currentCtc";
                 case "expectedctc", "expectedsalary" -> "expectedCtc";
                 case "noticeperiod", "notice" -> "noticePeriod";
                 case "highesteducation", "education", "qualification", "degree" -> "highestEducation";
                 case "location", "city" -> "location";
+                case "nativelocation", "hometown" -> "nativeLocation";
+                case "source", "candidatesource" -> "source";
+                case "applicationdate", "applieddate" -> "applicationDate";
+                case "recruitmentstatus", "status" -> "recruitmentStatus";
                 case "linkedinurl", "linkedin" -> "linkedinUrl";
                 case "portfoliourl", "portfolio", "github" -> "portfolioUrl";
+                case "resumeurl", "resumelink" -> "resumeUrl";
                 case "previouscompany", "prevcompany" -> "previousCompany";
                 case "employmenttype", "jobtype" -> "employmentType";
+                case "screeningremarks", "remarks" -> "screeningRemarks";
+                case "summary", "professionalsummary" -> "summary";
                 default -> "";
             };
             mapping.put(h, target);
@@ -68,8 +78,8 @@ public final class TabularFileHelper {
     public static byte[] generateSampleCsv() {
         StringBuilder sb = new StringBuilder();
         sb.append(String.join(",", TEMPLATE_HEADERS)).append('\n');
-        sb.append("Jane Doe,jane.doe@example.com,+1-555-0101,Acme Corp,Senior Backend Engineer,5.5,\"Java, Spring Boot, PostgreSQL\",120000,145000,30 days,B.Tech Computer Science,Remote,https://linkedin.com/in/janedoe,https://github.com/janedoe,TechStart Inc,FULL_TIME\n");
-        sb.append("Alex Kumar,alex.kumar@example.com,+91-9876543210,CloudScale Systems,Staff DevOps Engineer,8,\"Kubernetes, Terraform, AWS, Python\",2400000,3000000,60 days,M.Tech Information Technology,Bengaluru,https://linkedin.com/in/alexkumar,,StartupHub,FULL_TIME\n");
+        sb.append("Jane Doe,jane.doe@example.com,+1-555-0101,Acme Corp,Senior Backend Engineer,5.5,4.5,\"Java, Spring Boot, PostgreSQL\",120000,145000,30 days,B.Tech Computer Science,Remote,Austin,LinkedIn,2026-12-01,New,https://linkedin.com/in/janedoe,https://github.com/janedoe,https://example.com/resumes/janedoe.pdf,TechStart Inc,FULL_TIME,Strong microservices background,Experienced Java backend engineer\n");
+        sb.append("Alex Kumar,alex.kumar@example.com,+91-9876543210,CloudScale Systems,Staff DevOps Engineer,8.0,6.5,\"Kubernetes, Terraform, AWS, Python\",2400000,3000000,60 days,M.Tech Information Technology,Bengaluru,Chennai,Referral,2026-12-05,Screening,https://linkedin.com/in/alexkumar,,https://example.com/resumes/alexkumar.pdf,StartupHub,FULL_TIME,Good cloud architecture skills,Staff SRE and cloud platform lead\n");
         return sb.toString().getBytes(StandardCharsets.UTF_8);
     }
 
@@ -77,9 +87,11 @@ public final class TabularFileHelper {
         List<List<String>> rows = List.of(
                 TEMPLATE_HEADERS,
                 List.of("Jane Doe", "jane.doe@example.com", "+1-555-0101", "Acme Corp", "Senior Backend Engineer",
-                        "5.5", "Java, Spring Boot, PostgreSQL", "120000", "145000", "30 days",
-                        "B.Tech Computer Science", "Remote", "https://linkedin.com/in/janedoe",
-                        "https://github.com/janedoe", "TechStart Inc", "FULL_TIME")
+                        "5.5", "4.5", "Java, Spring Boot, PostgreSQL", "120000", "145000", "30 days",
+                        "B.Tech Computer Science", "Remote", "Austin", "LinkedIn", "2026-12-01", "New",
+                        "https://linkedin.com/in/janedoe", "https://github.com/janedoe",
+                        "https://example.com/resumes/janedoe.pdf", "TechStart Inc", "FULL_TIME",
+                        "Strong microservices background", "Experienced Java backend engineer")
         );
         try (ByteArrayOutputStream baos = new ByteArrayOutputStream();
              ZipOutputStream zos = new ZipOutputStream(baos)) {

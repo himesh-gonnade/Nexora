@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   UserCheck,
+  UserPlus,
   Briefcase,
   Mail,
   Shield,
@@ -12,14 +13,17 @@ import {
   FileText,
   Download,
   AlertCircle,
+  X,
 } from 'lucide-react';
 import { platformApi } from '../api/platformApi';
+import { ScrollableTableWrapper } from './common/ScrollableTableWrapper';
 import { triggerBlobDownload } from './onboarding/onboardingUtils';
 import type {
   CompanyUser,
   ConversionCandidateSummary,
   ConvertCandidateResult,
   Department,
+  EligibleCandidateForConversion,
   Permission,
   Role,
 } from '../types/platform';
@@ -57,9 +61,16 @@ export const EmployeeConversionPanel: React.FC<Props> = ({
   const [statusFilter, setStatusFilter] = useState('ALL');
 
   const [selected, setSelected] = useState<ConversionCandidateSummary | null>(null);
+  const [directCandidateId, setDirectCandidateId] = useState<string | null>(null);
   const [conversionResult, setConversionResult] = useState<ConvertCandidateResult | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  // Add Selected Candidate Modal
+  const [addCandidateModalOpen, setAddCandidateModalOpen] = useState(false);
+  const [eligibleCandidates, setEligibleCandidates] = useState<EligibleCandidateForConversion[]>([]);
+  const [loadingEligible, setLoadingEligible] = useState(false);
+  const [eligibleSearch, setEligibleSearch] = useState('');
 
   // Conversion Form State
   const [fullName, setFullName] = useState('');
@@ -145,11 +156,68 @@ export const EmployeeConversionPanel: React.FC<Props> = ({
     });
   }, [candidates, search, statusFilter]);
 
+  const openAddCandidateModal = async () => {
+    setAddCandidateModalOpen(true);
+    setLoadingEligible(true);
+    setEligibleSearch('');
+    try {
+      const list = await platformApi.listEligibleCandidatesForConversion();
+      setEligibleCandidates(list);
+    } catch {
+      onNotify('error', 'Failed to load eligible candidates from Candidate Module');
+    } finally {
+      setLoadingEligible(false);
+    }
+  };
+
+  const selectDirectCandidate = (cand: EligibleCandidateForConversion) => {
+    if (cand.alreadyConverted) {
+      onNotify('error', 'This candidate has already been converted to an employee.');
+      return;
+    }
+    if (!cand.offerAccepted) {
+      onNotify('error', 'Candidate must be Selected / Offer Accepted before conversion.');
+      return;
+    }
+    setDirectCandidateId(cand.offerId ? null : cand.candidateId);
+    const summary: ConversionCandidateSummary = {
+      offerId: cand.offerId || '',
+      applicationId: cand.applicationId || '',
+      jobId: '',
+      jobTitle: cand.appliedPosition || '',
+      candidateUserId: '',
+      candidateRecordId: cand.candidateId,
+      fullName: cand.fullName,
+      personalEmail: cand.email,
+      phone: cand.phone,
+      address: cand.location,
+      skills: cand.skills,
+      experienceYears: cand.experienceYears,
+      highestEducation: cand.highestEducation,
+      linkedinUrl: cand.linkedinUrl,
+      hasResume: false,
+      offeredDesignation: cand.appliedPosition || 'Employee',
+      offeredCtc: 'As per offer',
+      joiningDate: new Date().toISOString().slice(0, 10),
+      offerSentAt: new Date().toISOString(),
+      suggestedEmployeeId: '',
+      conversionStatus: 'PENDING_ACCOUNT_CREATION',
+      recruitmentStatus: cand.recruitmentStatus || 'Selected',
+      accountActivationStatus: 'NOT_CREATED',
+      onboardingStatus: 'NOT_STARTED',
+      employmentStatus: 'CANDIDATE',
+      departmentId: cand.departmentId,
+      departmentName: cand.departmentName,
+    };
+    setAddCandidateModalOpen(false);
+    openConversionForm(summary);
+  };
+
   const handleConfirmConvert = async () => {
     if (!selected) return;
     setSubmitting(true);
     try {
-      const res = await platformApi.convertCandidateToEmployee(selected.offerId, {
+      const payload = {
         fullName: fullName.trim() || undefined,
         phone: phone.trim() || undefined,
         address: address.trim() || undefined,
@@ -163,9 +231,13 @@ export const EmployeeConversionPanel: React.FC<Props> = ({
         roleIds: selectedRoleIds,
         extraPermissionIds: extraPermissionIds.length > 0 ? extraPermissionIds : undefined,
         reportingManagerId: reportingManagerId || undefined,
-      });
+      };
+      const res = directCandidateId
+        ? await platformApi.convertDirectCandidate(directCandidateId, payload)
+        : await platformApi.convertCandidateToEmployee(selected.offerId, payload);
       setConversionResult(res);
       setConfirmOpen(false);
+      setDirectCandidateId(null);
       onNotify('success', `Employee account ${res.employeeId} created and activation link sent!`);
       await Promise.all([loadData(), onRefreshHiring()]);
     } catch (err: unknown) {
@@ -211,6 +283,7 @@ export const EmployeeConversionPanel: React.FC<Props> = ({
               type="button"
               onClick={() => {
                 setSelected(null);
+                setDirectCandidateId(null);
                 setConversionResult(null);
               }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50"
@@ -768,6 +841,15 @@ export const EmployeeConversionPanel: React.FC<Props> = ({
             placeholder="Search candidate, email, ID..."
             className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs w-56"
           />
+          {hasPerm('hiring.conversion.manage') && (
+            <button
+              type="button"
+              onClick={() => void openAddCandidateModal()}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-brand-600 text-white text-xs font-semibold hover:bg-brand-700"
+            >
+              <UserPlus className="h-3.5 w-3.5" /> Add Selected Candidate
+            </button>
+          )}
         </div>
       </div>
 
@@ -784,7 +866,7 @@ export const EmployeeConversionPanel: React.FC<Props> = ({
           </p>
         </div>
       ) : (
-        <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+        <ScrollableTableWrapper className="bg-white rounded-xl border border-slate-200">
           <table className="w-full text-left text-xs">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase">
               <tr>
@@ -844,6 +926,88 @@ export const EmployeeConversionPanel: React.FC<Props> = ({
               ))}
             </tbody>
           </table>
+        </ScrollableTableWrapper>
+      )}
+
+      {/* Add Selected Candidate from Candidate Module Modal */}
+      {addCandidateModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" onClick={() => setAddCandidateModalOpen(false)}>
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-3xl w-full max-h-[85vh] flex flex-col shadow-xl overflow-hidden" onClick={(e) => e.stopPropagation()}>
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Add Selected Candidate from Candidate Module</h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Select an eligible candidate (Selected / Offer Accepted) to initiate employee conversion and onboarding.
+                </p>
+              </div>
+              <button type="button" onClick={() => setAddCandidateModalOpen(false)} className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-4 border-b border-slate-100 bg-slate-50">
+              <input
+                value={eligibleSearch}
+                onChange={(e) => setEligibleSearch(e.target.value)}
+                placeholder="Search by candidate name, email, position, or department..."
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+              />
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 space-y-2">
+              {loadingEligible ? (
+                <div className="py-10 text-center text-xs text-slate-500">Loading eligible candidates...</div>
+              ) : (
+                (() => {
+                  const q = eligibleSearch.trim().toLowerCase();
+                  const filteredEligible = eligibleCandidates.filter((c) => {
+                    if (!q) return true;
+                    return (
+                      c.fullName.toLowerCase().includes(q) ||
+                      c.email.toLowerCase().includes(q) ||
+                      (c.appliedPosition || '').toLowerCase().includes(q) ||
+                      (c.departmentName || '').toLowerCase().includes(q)
+                    );
+                  });
+                  if (filteredEligible.length === 0) {
+                    return (
+                      <div className="py-10 text-center text-xs text-slate-500">
+                        No eligible selected candidates found in the Candidate Module. Mark a candidate&apos;s recruitment status as &ldquo;Selected&rdquo; or &ldquo;Offer Accepted&rdquo; first.
+                      </div>
+                    );
+                  }
+                  return filteredEligible.map((cand) => (
+                    <div key={cand.candidateId} className="p-3.5 rounded-xl border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70">
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-sm text-slate-900">{cand.fullName}</span>
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold">
+                            {cand.recruitmentStatus || 'Selected'}
+                          </span>
+                          {cand.alreadyConverted && (
+                            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-semibold">
+                              Already Converted
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs text-slate-500">{cand.email}{cand.phone ? ` · ${cand.phone}` : ''}</div>
+                        <div className="text-xs text-slate-600">
+                          Position: <strong>{cand.appliedPosition || 'Not specified'}</strong>
+                          {cand.departmentName ? ` · Dept: ${cand.departmentName}` : ''}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={cand.alreadyConverted}
+                        onClick={() => selectDirectCandidate(cand)}
+                        className="shrink-0 px-3.5 py-2 rounded-lg bg-brand-600 text-white text-xs font-semibold hover:bg-brand-700 disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        {cand.alreadyConverted ? 'Converted' : 'Select & Convert'}
+                      </button>
+                    </div>
+                  ));
+                })()
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>

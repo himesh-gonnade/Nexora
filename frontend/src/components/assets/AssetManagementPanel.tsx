@@ -17,6 +17,7 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { assetsApi } from '../../api/assetsApi';
+import { ScrollableTableWrapper } from '../common/ScrollableTableWrapper';
 import { workforceApi } from '../../api/workforceApi';
 import { formatStatusLabel, getStatusBadgeClass } from '../onboarding/onboardingUtils';
 import { ASSET_CATEGORIES, CategoryAssetSelector } from './CategoryAssetSelector';
@@ -471,7 +472,7 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
             </select>
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+          <ScrollableTableWrapper className="bg-white rounded-2xl border border-slate-200">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 border-b border-slate-200 uppercase text-slate-500">
                 <tr>
@@ -566,7 +567,7 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
                 )}
               </tbody>
             </table>
-          </div>
+          </ScrollableTableWrapper>
         </div>
       )}
 
@@ -621,7 +622,7 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
             </form>
           )}
 
-          <div className="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+          <ScrollableTableWrapper className="bg-white rounded-2xl border border-slate-200">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 border-b border-slate-200 uppercase text-slate-500">
                 <tr>
@@ -707,7 +708,7 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollableTableWrapper>
         </div>
       )}
 

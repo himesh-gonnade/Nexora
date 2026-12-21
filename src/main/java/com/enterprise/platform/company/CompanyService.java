@@ -129,6 +129,36 @@ public class CompanyService {
     }
 
     @Transactional
+    public CompanyResponse updateCompany(UUID companyId, UpdateCompanyProfileRequest request, UserPrincipal actor) {
+        return updateOwnCompanyProfile(companyId, request, actor);
+    }
+
+    @Transactional
+    public CompanyResponse deleteOrDeactivateCompany(UUID companyId, UserPrincipal actor) {
+        Company company = companyRepository.findById(companyId)
+                .orElseThrow(() -> ApiException.notFound("Company not found"));
+
+        long memberCount = membershipRepository.findAllByCompanyId(companyId).size();
+        // Preserve historical records when any tenant users/business data exist
+        company.setStatus(CompanyStatus.INACTIVE);
+        Company saved = companyRepository.save(company);
+
+        auditService.log(
+                saved.getId(),
+                actor.getId(),
+                actor.getEmail(),
+                "COMPANY_DEACTIVATED",
+                "COMPANY",
+                saved.getId().toString(),
+                memberCount > 0
+                        ? "Deactivated company (preserved historical records for " + memberCount + " members)"
+                        : "Deactivated company",
+                null
+        );
+        return toResponse(saved);
+    }
+
+    @Transactional
     public CompanyResponse updateOwnCompanyProfile(UUID companyId, UpdateCompanyProfileRequest request, UserPrincipal actor) {
         Company company = companyRepository.findById(companyId)
                 .orElseThrow(() -> ApiException.notFound("Company not found"));
@@ -227,6 +257,63 @@ public class CompanyService {
     }
 
     @Transactional
+    public CompanyAdminResponse updateCompanyAdmin(
+            UUID companyId,
+            UUID membershipId,
+            UpdateCompanyAdminRequest request,
+            UserPrincipal actor
+    ) {
+        CompanyMembership membership = membershipRepository.findByIdAndCompanyId(membershipId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Company Admin membership not found"));
+
+        boolean isAdmin = membership.getRoles().stream().anyMatch(r -> "COMPANY_ADMIN".equals(r.getCode()));
+        if (!isAdmin) {
+            throw ApiException.badRequest("Membership does not hold the COMPANY_ADMIN role");
+        }
+
+        User user = membership.getUser();
+        String newEmail = request.getEmail().trim().toLowerCase(Locale.ROOT);
+        userRepository.findByEmailIgnoreCase(newEmail).ifPresent(existing -> {
+            if (!existing.getId().equals(user.getId())) {
+                throw ApiException.conflict("Email is already in use by another account");
+            }
+        });
+
+        user.setFullName(request.getFullName().trim());
+        user.setEmail(newEmail);
+        user.setPhone(request.getPhone() != null && !request.getPhone().isBlank() ? request.getPhone().trim() : null);
+        userRepository.save(user);
+
+        if (request.getStatus() != null) {
+            membership.setStatus(request.getStatus());
+            membershipRepository.save(membership);
+        }
+
+        auditService.log(
+                companyId,
+                actor.getId(),
+                actor.getEmail(),
+                "COMPANY_ADMIN_UPDATED",
+                "COMPANY_MEMBERSHIP",
+                membership.getId().toString(),
+                "Updated Company Admin: " + user.getEmail(),
+                null
+        );
+
+        return CompanyAdminResponse.builder()
+                .membershipId(membership.getId())
+                .userId(user.getId())
+                .companyId(membership.getCompany().getId())
+                .companyName(membership.getCompany().getName())
+                .fullName(user.getFullName())
+                .email(user.getEmail())
+                .phone(user.getPhone())
+                .status(membership.getStatus())
+                .joinedAt(membership.getJoinedAt())
+                .build();
+    }
+
+    @Transactional
     public void deleteCompanyAdmin(UUID companyId, UUID membershipId, UserPrincipal actor) {
         CompanyMembership membership = membershipRepository.findByIdAndCompanyId(membershipId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Company Admin membership not found"));
@@ -297,6 +384,13 @@ public class CompanyService {
     }
 
     private CompanyResponse toResponse(Company c) {
+        List<CompanyMembership> members = membershipRepository.findAllByCompanyId(c.getId());
+        long adminCount = members.stream()
+                .filter(m -> m.getRoles().stream().anyMatch(r -> "COMPANY_ADMIN".equals(r.getCode())))
+                .count();
+        long enabledModuleCount = companyModuleRepository.findAllByCompanyIdWithModule(c.getId()).stream()
+                .filter(CompanyModule::isEnabled)
+                .count();
         return CompanyResponse.builder()
                 .id(c.getId())
                 .name(c.getName())
@@ -307,6 +401,9 @@ public class CompanyService {
                 .size(c.getSize())
                 .createdAt(c.getCreatedAt())
                 .updatedAt(c.getUpdatedAt())
+                .memberCount(members.size())
+                .adminCount(adminCount)
+                .enabledModuleCount(enabledModuleCount)
                 .build();
     }
 }

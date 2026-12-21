@@ -25,4 +25,18 @@ public class WfHoliday extends BaseEntity {
     @Column(name = "optional", nullable = false)
     @Builder.Default
     private boolean optional = false;
+
+    @Column(name = "description", columnDefinition = "TEXT")
+    private String description;
+
+    @Column(name = "holiday_type", nullable = false, length = 40)
+    @Builder.Default
+    private String holidayType = "PUBLIC";
+
+    @Column(name = "status", nullable = false, length = 30)
+    @Builder.Default
+    private String status = "ACTIVE";
+
+    @Column(name = "applicable_department_ids", columnDefinition = "TEXT")
+    private String applicableDepartmentIds;
 }

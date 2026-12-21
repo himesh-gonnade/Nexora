@@ -29,6 +29,7 @@ public interface JobApplicationRepository extends JpaRepository<JobApplication, 
     List<JobApplication> findAllByCompanyIdOrderByAppliedAtDesc(UUID companyId);
     Optional<JobApplication> findByIdAndCompanyId(UUID id, UUID companyId);
     List<JobApplication> findAllByCandidateIdOrderByAppliedAtDesc(UUID candidateId);
+    List<JobApplication> findAllByCandidateRecordIdAndCompanyIdOrderByAppliedAtDesc(UUID candidateRecordId, UUID companyId);
     List<JobApplication> findAllByJobId(UUID jobId);
     boolean existsByJobIdAndCandidateId(UUID jobId, UUID candidateId);
 

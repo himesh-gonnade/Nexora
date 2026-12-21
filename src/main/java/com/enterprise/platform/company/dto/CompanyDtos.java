@@ -73,6 +73,22 @@ public class CompanyDtos {
     }
 
     @Data
+    public static class UpdateCompanyAdminRequest {
+        @NotBlank(message = "Full name is required")
+        @Size(min = 2, max = 150)
+        private String fullName;
+
+        @NotBlank(message = "Email is required")
+        @jakarta.validation.constraints.Email
+        private String email;
+
+        @Size(max = 50)
+        private String phone;
+
+        private com.enterprise.platform.company.MembershipStatus status;
+    }
+
+    @Data
     @Builder
     @NoArgsConstructor
     @AllArgsConstructor
@@ -86,6 +102,9 @@ public class CompanyDtos {
         private String size;
         private Instant createdAt;
         private Instant updatedAt;
+        private long memberCount;
+        private long adminCount;
+        private long enabledModuleCount;
     }
 
     @Data

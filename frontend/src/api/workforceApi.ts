@@ -18,6 +18,7 @@ import type {
   WfEmployeeSelfDashboard,
   WfHoliday,
   WfLeave,
+  WfLeaveBalance,
   WfPayrollPeriod,
   WfPayrollRecord,
   WfProject,
@@ -25,8 +26,10 @@ import type {
   WfProjectDocument,
   WfProjectTask,
   WfSalaryStructure,
+  WfTaskOverview,
   WfWorkingDaysPreview,
   WfWorkReport,
+  WfWorkReportEntry,
   WorkEntryStatus,
   WorkPriority,
 } from '../types/workforce';
@@ -95,6 +98,10 @@ export const workforceApi = {
   },
   downloadTaskAttachment: async (taskId: string) =>
     (await apiClient.get<Blob>(`/api/v1/workforce/tasks/${taskId}/attachment`, { responseType: 'blob' })).data,
+  getTaskOverview: async () =>
+    (await apiClient.get<ApiResponse<WfTaskOverview>>('/api/v1/workforce/tasks/overview')).data.data,
+  listTaskReports: async (taskId: string) =>
+    (await apiClient.get<ApiResponse<WfWorkReportEntry[]>>(`/api/v1/workforce/tasks/${taskId}/reports`)).data.data,
   listProjectDocuments: async (projectId: string) =>
     (await apiClient.get<ApiResponse<WfProjectDocument[]>>(`/api/v1/workforce/projects/${projectId}/documents`)).data.data,
   uploadProjectDocument: async (projectId: string, file: File) => {
@@ -137,8 +144,14 @@ export const workforceApi = {
     const qs = q.toString() ? `?${q.toString()}` : '';
     return (await apiClient.get<ApiResponse<WfWorkReport[]>>(`/api/v1/workforce/reports${qs}`)).data.data;
   },
-  reviewEntry: async (entryId: string, status: WorkEntryStatus, feedback?: string) =>
-    (await apiClient.post<ApiResponse<WfWorkReport>>(`/api/v1/workforce/reports/entries/${entryId}/review`, { status, feedback })).data.data,
+  reviewEntry: async (entryId: string, status: WorkEntryStatus, feedback?: string, markTaskCompleted = false) =>
+    (
+      await apiClient.post<ApiResponse<WfWorkReport>>(`/api/v1/workforce/reports/entries/${entryId}/review`, {
+        status,
+        feedback,
+        markTaskCompleted,
+      })
+    ).data.data,
   amendReport: async (reportId: string, newApprovedMinutes: number, reason: string) =>
     (await apiClient.post<ApiResponse<WfWorkReport>>(`/api/v1/workforce/reports/${reportId}/amend`, { newApprovedMinutes, reason })).data.data,
 
@@ -149,12 +162,34 @@ export const workforceApi = {
     (await apiClient.put<ApiResponse<WfAttendancePolicy>>('/api/v1/workforce/attendance/policy', payload)).data.data,
   listHolidays: async () =>
     (await apiClient.get<ApiResponse<WfHoliday[]>>('/api/v1/workforce/attendance/holidays')).data.data,
-  saveHoliday: async (payload: { holidayDate: string; name: string; optional?: boolean }) =>
-    (await apiClient.post<ApiResponse<WfHoliday>>('/api/v1/workforce/attendance/holidays', payload)).data.data,
+  saveHoliday: async (payload: {
+    id?: string;
+    holidayDate: string;
+    name: string;
+    optional?: boolean;
+    description?: string;
+    holidayType?: string;
+    status?: string;
+    applicableDepartmentIds?: string[];
+  }) => (await apiClient.post<ApiResponse<WfHoliday>>('/api/v1/workforce/attendance/holidays', payload)).data.data,
+  cancelHoliday: async (id: string) =>
+    (await apiClient.post<ApiResponse<WfHoliday>>(`/api/v1/workforce/attendance/holidays/${id}/cancel`)).data.data,
   deleteHoliday: async (id: string) =>
     await apiClient.delete(`/api/v1/workforce/attendance/holidays/${id}`),
   listLeaves: async () =>
     (await apiClient.get<ApiResponse<WfLeave[]>>('/api/v1/workforce/attendance/leaves')).data.data,
+  listMyLeaves: async () =>
+    (await apiClient.get<ApiResponse<WfLeave[]>>('/api/v1/workforce/attendance/leaves/me')).data.data,
+  getMyLeaveBalances: async (year?: number) => {
+    const qs = year ? `?year=${year}` : '';
+    return (await apiClient.get<ApiResponse<WfLeaveBalance[]>>(`/api/v1/workforce/attendance/leaves/balances${qs}`)).data.data;
+  },
+  applyLeave: async (payload: { startDate: string; endDate: string; leaveType: string; reason: string }) =>
+    (await apiClient.post<ApiResponse<WfLeave>>('/api/v1/workforce/attendance/leaves/apply', payload)).data.data,
+  cancelMyLeave: async (leaveId: string) =>
+    (await apiClient.post<ApiResponse<WfLeave>>(`/api/v1/workforce/attendance/leaves/${leaveId}/cancel`)).data.data,
+  reviewLeave: async (leaveId: string, status: 'APPROVED' | 'REJECTED', rejectionReason?: string) =>
+    (await apiClient.post<ApiResponse<WfLeave>>(`/api/v1/workforce/attendance/leaves/${leaveId}/review`, { status, rejectionReason })).data.data,
   saveLeave: async (payload: { membershipId: string; startDate: string; endDate: string; leaveType?: string; reason?: string }) =>
     (await apiClient.post<ApiResponse<WfLeave>>('/api/v1/workforce/attendance/leaves', payload)).data.data,
   listAttendance: async (from: string, to: string, membershipId?: string) => {

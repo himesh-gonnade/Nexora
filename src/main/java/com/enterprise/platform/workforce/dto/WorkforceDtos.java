@@ -86,6 +86,22 @@ public final class WorkforceDtos {
         private boolean hasAttachment;
         private String createdByName;
         private Instant createdAt;
+        private boolean overdue;
+        private String reviewedByName;
+        private Instant reviewedAt;
+        private Instant completedAt;
+        private long reportCount;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class TaskOverviewDto {
+        private long totalTasks;
+        private long assignedCount;
+        private long inProgressCount;
+        private long pendingReviewCount;
+        private long revisionRequiredCount;
+        private long completedCount;
+        private long overdueCount;
     }
 
     @Data @NoArgsConstructor @AllArgsConstructor
@@ -191,6 +207,8 @@ public final class WorkforceDtos {
         private String deliverableNotes;
         private String attachmentUrl;
         private String remarks;
+        private String pendingWork;
+        private String challenges;
     }
 
     @Data @NoArgsConstructor @AllArgsConstructor
@@ -204,6 +222,7 @@ public final class WorkforceDtos {
     public static class ReviewEntryRequest {
         @NotNull private WorkEntryStatus status;
         private String feedback;
+        private boolean markTaskCompleted;
     }
 
     @Data @NoArgsConstructor @AllArgsConstructor
@@ -226,6 +245,10 @@ public final class WorkforceDtos {
         private String deliverableNotes;
         private String attachmentUrl;
         private String remarks;
+        private String pendingWork;
+        private String challenges;
+        private LocalDate workDate;
+        private String employeeName;
         private UUID approverUserId;
         private String approverName;
         private WorkEntryStatus status;
@@ -283,12 +306,23 @@ public final class WorkforceDtos {
 
     @Data @NoArgsConstructor @AllArgsConstructor
     public static class SaveHolidayRequest {
+        private UUID id;
         @NotNull(message = "Holiday date is required")
         private LocalDate holidayDate;
         @NotBlank(message = "Holiday name is required")
         @jakarta.validation.constraints.Size(max = 150, message = "Holiday name must be 150 characters or less")
         private String name;
         private boolean optional;
+        private String description;
+        private String holidayType;
+        private String status;
+        private List<UUID> applicableDepartmentIds;
+
+        public SaveHolidayRequest(LocalDate holidayDate, String name, boolean optional) {
+            this.holidayDate = holidayDate;
+            this.name = name;
+            this.optional = optional;
+        }
     }
 
     @Data @Builder @NoArgsConstructor @AllArgsConstructor
@@ -297,6 +331,10 @@ public final class WorkforceDtos {
         private LocalDate holidayDate;
         private String name;
         private boolean optional;
+        private String description;
+        private String holidayType;
+        private String status;
+        private List<UUID> applicableDepartmentIds;
     }
 
     @Data @NoArgsConstructor @AllArgsConstructor
@@ -309,16 +347,47 @@ public final class WorkforceDtos {
         private String reason;
     }
 
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class ApplyLeaveRequest {
+        @NotNull private LocalDate startDate;
+        @NotNull private LocalDate endDate;
+        @NotBlank private String leaveType;
+        @NotBlank private String reason;
+    }
+
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class ReviewLeaveRequest {
+        @NotNull private LeaveStatus status;
+        private String rejectionReason;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class LeaveBalanceDto {
+        private String leaveType;
+        private int annualAllowance;
+        private long usedDays;
+        private long pendingDays;
+        private long remainingDays;
+    }
+
     @Data @Builder @NoArgsConstructor @AllArgsConstructor
     public static class LeaveDto {
         private UUID id;
         private UUID membershipId;
         private String employeeName;
+        private UUID departmentId;
+        private String departmentName;
         private LocalDate startDate;
         private LocalDate endDate;
+        private long daysCount;
         private String leaveType;
         private LeaveStatus status;
         private String reason;
+        private String rejectionReason;
+        private String approvedByName;
+        private Instant reviewedAt;
+        private Instant cancelledAt;
+        private long conflictCount;
     }
 
     @Data @NoArgsConstructor @AllArgsConstructor

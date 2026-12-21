@@ -43,4 +43,13 @@ public class WfEmployeeLeave extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "approved_by")
     private User approvedBy;
+
+    @Column(name = "rejection_reason", columnDefinition = "TEXT")
+    private String rejectionReason;
+
+    @Column(name = "reviewed_at")
+    private java.time.Instant reviewedAt;
+
+    @Column(name = "cancelled_at")
+    private java.time.Instant cancelledAt;
 }

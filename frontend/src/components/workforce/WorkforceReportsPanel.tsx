@@ -130,15 +130,16 @@ export const WorkforceReportsPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
     statusFilter || employeeFilter || projectFilter || durationFilter || fromDate || toDate
   );
 
-  const handleReview = async (entryId: string, status: WorkEntryStatus, feedback?: string) => {
+  const handleReview = async (entryId: string, status: WorkEntryStatus, feedback?: string, markTaskCompleted = false) => {
     try {
-      await workforceApi.reviewEntry(entryId, status, feedback);
+      await workforceApi.reviewEntry(entryId, status, feedback, markTaskCompleted);
       onNotify('success', `Entry ${formatStatusLabel(status)} — attendance recalculated`);
       setReviewModal(null);
       setReviewReason('');
       await load();
-    } catch {
-      onNotify('error', 'Failed to review work entry');
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      onNotify('error', msg || 'Failed to review work entry');
     }
   };
 
@@ -361,17 +362,25 @@ export const WorkforceReportsPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
                         <span className="text-indigo-600 ml-2 font-semibold">{formatDurationHM(e.durationMinutes)}</span>
                       </div>
                       <div className="text-slate-600">{e.description}</div>
+                      {e.progressPercent != null && <div className="text-[11px] text-indigo-700">Reported Progress: {e.progressPercent}%</div>}
+                      {e.pendingWork && <div className="text-[11px] text-slate-500">Pending Work: {e.pendingWork}</div>}
+                      {e.challenges && <div className="text-[11px] text-amber-700">Challenges: {e.challenges}</div>}
                       {e.feedback && <div className="text-rose-600 italic">Feedback: {e.feedback}</div>}
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
                       <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${getStatusBadgeClass(e.status)}`}>
                         {formatStatusLabel(e.status)}
                       </span>
                       {canReview && rep.status !== 'FINALIZED' && e.status === 'PENDING' && (
                         <>
-                          <button type="button" onClick={() => void handleReview(e.id, 'APPROVED')} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-medium hover:bg-emerald-700">
+                          <button type="button" onClick={() => void handleReview(e.id, 'APPROVED', undefined, false)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-medium hover:bg-emerald-700">
                             <CheckCircle2 className="h-3.5 w-3.5" /> Approve
                           </button>
+                          {e.taskId && (
+                            <button type="button" onClick={() => void handleReview(e.id, 'APPROVED', undefined, true)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-medium hover:bg-indigo-700">
+                              <CheckCircle2 className="h-3.5 w-3.5" /> Approve &amp; Complete Task
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => { setReviewModal({ entryId: e.id, mode: 'CORRECTION_REQUESTED' }); setReviewReason(''); }}

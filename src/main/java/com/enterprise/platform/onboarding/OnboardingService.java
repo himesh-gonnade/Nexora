@@ -236,6 +236,72 @@ public class OnboardingService {
         return toRecordResponse(saved, onboardingTaskRepository.findAllByOnboardingIdAndCompanyIdOrderByCreatedAtAsc(saved.getId(), companyId));
     }
 
+    @Transactional
+    public OnboardingRecord triggerOnboardingForDirectCandidate(
+            Company company,
+            User employeeUser,
+            UUID candidateRecordId,
+            UUID applicationId,
+            UUID offerId,
+            String positionTitle,
+            LocalDate startDate,
+            Department department,
+            String personalEmail,
+            String phone,
+            String address
+    ) {
+        UUID companyId = company.getId();
+        OnboardingSettings settings = getOrCreateSettings(company);
+        ensureDefaultDocumentConfigs(company);
+        OnboardingTemplate defaultTemplate = ensureDefaultTemplate(company);
+        OnboardingTemplate selectedTemplate = resolveMatchingTemplate(companyId, department, positionTitle, defaultTemplate);
+        User coordinator = settings.getDefaultHrOwner();
+
+        OnboardingRecord record = onboardingRecordRepository.save(OnboardingRecord.builder()
+                .company(company)
+                .candidateUser(employeeUser)
+                .candidateRecordId(candidateRecordId)
+                .applicationId(applicationId)
+                .offerId(offerId)
+                .positionTitle(positionTitle)
+                .department(department)
+                .template(selectedTemplate)
+                .coordinatorUser(coordinator)
+                .recruitmentSource("Candidate Module")
+                .startDate(startDate)
+                .status(settings.isAutoStartOnOfferAccept() ? OnboardingStatus.IN_PROGRESS : OnboardingStatus.NOT_STARTED)
+                .lifecycleStage(OnboardingLifecycleStage.PRE_JOINING)
+                .activationStatus(EmployeeActivationStatus.READY_FOR_ACTIVATION)
+                .build());
+
+        employeeProfileRepository.save(EmployeeOnboardingProfile.builder()
+                .onboarding(record)
+                .company(company)
+                .user(employeeUser)
+                .phone(phone)
+                .personalEmail(personalEmail)
+                .address(address)
+                .build());
+
+        generateTasksFromTemplate(record, selectedTemplate, settings);
+
+        List<OnboardingDocumentConfig> docConfigs = documentConfigRepository
+                .findAllByCompanyIdAndActiveTrueOrderByCategoryAscDocumentNameAsc(companyId);
+        for (OnboardingDocumentConfig cfg : docConfigs) {
+            if (cfg.isMandatory()) {
+                documentRepository.save(OnboardingDocument.builder()
+                        .onboarding(record)
+                        .company(company)
+                        .config(cfg)
+                        .category(cfg.getCategory())
+                        .documentName(cfg.getDocumentName())
+                        .status(OnboardingDocumentStatus.PENDING_UPLOAD)
+                        .build());
+            }
+        }
+        return record;
+    }
+
     @Transactional(readOnly = true)
     public List<Map<String, Object>> listAcceptedOffersWithoutOnboarding() {
         UUID companyId = TenantContext.requireCompanyId();

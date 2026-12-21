@@ -29,11 +29,14 @@ public class OnboardingRecord extends BaseEntity {
     @JoinColumn(name = "candidate_user_id", nullable = false)
     private User candidateUser;
 
-    @Column(name = "application_id", nullable = false)
+    @Column(name = "application_id")
     private UUID applicationId;
 
-    @Column(name = "offer_id", nullable = false, unique = true)
+    @Column(name = "offer_id", unique = true)
     private UUID offerId;
+
+    @Column(name = "candidate_record_id")
+    private UUID candidateRecordId;
 
     @Column(name = "position_title", nullable = false, length = 200)
     private String positionTitle;

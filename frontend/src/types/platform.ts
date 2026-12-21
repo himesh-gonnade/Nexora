@@ -68,6 +68,10 @@ export interface Company {
   industry?: string;
   size?: string;
   createdAt: string;
+  updatedAt?: string;
+  memberCount?: number;
+  adminCount?: number;
+  enabledModuleCount?: number;
 }
 
 export interface PlatformStats {
@@ -229,6 +233,26 @@ export interface ConvertCandidateResult {
   reportingManagerName?: string;
   activationLink: string;
   activationExpiresAt: string;
+}
+
+export interface EligibleCandidateForConversion {
+  candidateId: string;
+  fullName: string;
+  email: string;
+  phone?: string;
+  location?: string;
+  appliedPosition?: string;
+  departmentId?: string;
+  departmentName?: string;
+  recruitmentStatus?: string;
+  offerAccepted: boolean;
+  alreadyConverted: boolean;
+  skills?: string;
+  experienceYears?: number;
+  highestEducation?: string;
+  linkedinUrl?: string;
+  applicationId?: string;
+  offerId?: string;
 }
 
 export interface ManagerTeamMember {

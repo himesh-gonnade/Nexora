@@ -55,4 +55,16 @@ public class WfAttendancePolicy extends BaseEntity {
     @Column(name = "max_daily_report_hours", nullable = false, precision = 5, scale = 2)
     @Builder.Default
     private BigDecimal maxDailyReportHours = new BigDecimal("16.00");
+
+    @Column(name = "annual_paid_leaves", nullable = false)
+    @Builder.Default
+    private int annualPaidLeaves = 12;
+
+    @Column(name = "annual_sick_leaves", nullable = false)
+    @Builder.Default
+    private int annualSickLeaves = 8;
+
+    @Column(name = "annual_casual_leaves", nullable = false)
+    @Builder.Default
+    private int annualCasualLeaves = 6;
 }

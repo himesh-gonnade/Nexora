@@ -40,6 +40,28 @@ public class EmployeeConversionController {
         return ResponseEntity.ok(ApiResponse.ok(conversionService.listConversionCandidates()));
     }
 
+    @GetMapping("/eligible-candidates")
+    @PreAuthorize("hasAuthority('hiring.conversion.view') or hasAuthority('hiring.conversion.manage')")
+    @Operation(summary = "List selected / offer-accepted candidates from the Candidate Module eligible for employee conversion")
+    public ResponseEntity<ApiResponse<List<EligibleCandidateDto>>> listEligibleCandidates() {
+        return ResponseEntity.ok(ApiResponse.ok(conversionService.listEligibleCandidatesForConversion()));
+    }
+
+    @PostMapping("/from-candidate/{candidateId}/convert")
+    @PreAuthorize("hasAuthority('hiring.conversion.manage')")
+    @Operation(summary = "Convert an eligible selected candidate from the Candidate Module into an official employee account")
+    public ResponseEntity<ApiResponse<ConvertCandidateResponse>> convertDirectCandidate(
+            @PathVariable UUID candidateId,
+            @Valid @RequestBody ConvertCandidateRequest request,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok(
+                        "Employee account created and activation link sent",
+                        conversionService.convertDirectCandidateToEmployee(candidateId, request, principal)
+                ));
+    }
+
     @GetMapping("/{offerId}")
     @PreAuthorize("hasAuthority('hiring.conversion.view')")
     @Operation(summary = "Get candidate & offer details for employee conversion")

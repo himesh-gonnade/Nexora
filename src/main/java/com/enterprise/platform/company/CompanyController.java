@@ -54,6 +54,31 @@ public class CompanyController {
         return ResponseEntity.ok(ApiResponse.ok(companyService.getCompanyById(id)));
     }
 
+    @PutMapping("/{id}")
+    @Operation(summary = "Update company details")
+    public ResponseEntity<ApiResponse<CompanyResponse>> updateCompany(
+            @PathVariable UUID id,
+            @Valid @RequestBody UpdateCompanyProfileRequest request,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Company updated successfully",
+                companyService.updateCompany(id, request, principal)
+        ));
+    }
+
+    @DeleteMapping("/{id}")
+    @Operation(summary = "Deactivate or delete a company")
+    public ResponseEntity<ApiResponse<CompanyResponse>> deleteCompany(
+            @PathVariable UUID id,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Company deactivated to preserve historical tenant records",
+                companyService.deleteOrDeactivateCompany(id, principal)
+        ));
+    }
+
     @PutMapping("/{id}/status")
     @Operation(summary = "Activate, deactivate, or suspend a company")
     public ResponseEntity<ApiResponse<CompanyResponse>> updateStatus(
@@ -83,6 +108,20 @@ public class CompanyController {
     @Operation(summary = "List present Company Admins for a company")
     public ResponseEntity<ApiResponse<List<CompanyAdminResponse>>> listCompanyAdmins(@PathVariable UUID id) {
         return ResponseEntity.ok(ApiResponse.ok(companyService.listCompanyAdmins(id)));
+    }
+
+    @PutMapping("/{id}/admins/{membershipId}")
+    @Operation(summary = "Update a Company Admin's details for a company")
+    public ResponseEntity<ApiResponse<CompanyAdminResponse>> updateCompanyAdmin(
+            @PathVariable UUID id,
+            @PathVariable UUID membershipId,
+            @Valid @RequestBody UpdateCompanyAdminRequest request,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(
+                "Company Admin updated successfully",
+                companyService.updateCompanyAdmin(id, membershipId, request, principal)
+        ));
     }
 
     @DeleteMapping("/{id}/admins/{membershipId}")

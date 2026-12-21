@@ -119,11 +119,21 @@ public class WorkforceReportService {
                     .deliverableNotes(input.getDeliverableNotes())
                     .attachmentUrl(input.getAttachmentUrl())
                     .remarks(input.getRemarks())
+                    .pendingWork(input.getPendingWork())
+                    .challenges(input.getChallenges())
                     .approverUser(approver)
                     .status(WorkEntryStatus.PENDING)
                     .build());
             savedEntries.add(entry);
             totalMinutes += entryMinutes;
+
+            if (req.isSubmit() && task != null && task.getStatus() != ProjectTaskStatus.COMPLETED) {
+                task.setStatus(ProjectTaskStatus.REPORT_SUBMITTED);
+                if (input.getProgressPercent() != null) {
+                    task.setProgressPercent(Math.max(0, Math.min(100, input.getProgressPercent())));
+                }
+                taskRepository.save(task);
+            }
         }
 
         int maxDailyMinutes = policy.getMaxDailyReportHours() != null
@@ -211,6 +221,15 @@ public class WorkforceReportService {
         if (report.getStatus() == WorkReportStatus.FINALIZED) {
             throw ApiException.badRequest("Finalized work report cannot be modified directly");
         }
+        boolean isSelf = report.getMembership() != null
+                && report.getMembership().getUser() != null
+                && report.getMembership().getUser().getId().equals(actor.getId());
+        boolean canSelfApprove = actor.getAuthorities().stream()
+                .anyMatch(a -> "workforce.reports.self_approve".equals(a.getAuthority())
+                        || "company.users.manage".equals(a.getAuthority()));
+        if (isSelf && !canSelfApprove) {
+            throw ApiException.forbidden("You are not authorized to approve or review your own work report");
+        }
         if ((req.getStatus() == WorkEntryStatus.REJECTED || req.getStatus() == WorkEntryStatus.CORRECTION_REQUESTED)
                 && (req.getFeedback() == null || req.getFeedback().isBlank())) {
             throw ApiException.badRequest("Feedback / reason is required when rejecting or requesting correction");
@@ -221,6 +240,30 @@ public class WorkforceReportService {
         entry.setReviewedBy(reviewer);
         entry.setReviewedAt(Instant.now());
         entryRepository.save(entry);
+
+        // Sync linked Task lifecycle status
+        WfProjectTask linkedTask = entry.getTask();
+        if (linkedTask != null) {
+            linkedTask.setReviewedBy(reviewer);
+            linkedTask.setReviewedAt(Instant.now());
+            if (req.getStatus() == WorkEntryStatus.APPROVED) {
+                if (entry.getProgressPercent() != null) {
+                    linkedTask.setProgressPercent(Math.max(linkedTask.getProgressPercent(), entry.getProgressPercent()));
+                }
+                if (req.isMarkTaskCompleted() || linkedTask.getProgressPercent() >= 100) {
+                    linkedTask.setStatus(ProjectTaskStatus.COMPLETED);
+                    linkedTask.setProgressPercent(100);
+                    linkedTask.setCompletedAt(Instant.now());
+                } else {
+                    linkedTask.setStatus(ProjectTaskStatus.APPROVED);
+                }
+                linkedTask.setFeedback(req.getFeedback());
+            } else if (req.getStatus() == WorkEntryStatus.REJECTED || req.getStatus() == WorkEntryStatus.CORRECTION_REQUESTED) {
+                linkedTask.setStatus(ProjectTaskStatus.REVISION_REQUIRED);
+                linkedTask.setFeedback(req.getFeedback());
+            }
+            taskRepository.save(linkedTask);
+        }
 
         List<WfWorkReportEntry> allEntries = entryRepository.findAllByReportIdOrderByCreatedAtAsc(report.getId());
         int approvedMinutes = allEntries.stream()
@@ -322,6 +365,11 @@ public class WorkforceReportService {
                 .deliverableNotes(e.getDeliverableNotes())
                 .attachmentUrl(e.getAttachmentUrl())
                 .remarks(e.getRemarks())
+                .pendingWork(e.getPendingWork())
+                .challenges(e.getChallenges())
+                .workDate(e.getReport() != null ? e.getReport().getWorkDate() : null)
+                .employeeName(e.getReport() != null && e.getReport().getMembership() != null
+                        ? e.getReport().getMembership().getUser().getFullName() : null)
                 .approverUserId(e.getApproverUser() != null ? e.getApproverUser().getId() : null)
                 .approverName(e.getApproverUser() != null ? e.getApproverUser().getFullName() : null)
                 .status(e.getStatus())

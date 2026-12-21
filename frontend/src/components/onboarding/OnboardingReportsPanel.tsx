@@ -3,6 +3,7 @@ import { Download } from 'lucide-react';
 import { platformApi } from '../../api/platformApi';
 import type { Department, OnboardingReports } from '../../types/platform';
 import { getStatusBadgeClass, triggerBlobDownload } from './onboardingUtils';
+import { ScrollableTableWrapper } from '../common/ScrollableTableWrapper';
 
 interface Props {
   departments: Department[];
@@ -93,7 +94,7 @@ export const OnboardingReportsPanel: React.FC<Props> = ({ departments, hasPerm, 
             </div>
           </div>
 
-          <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+          <ScrollableTableWrapper className="bg-white rounded-xl border border-slate-200">
             <div className="px-4 py-3 border-b border-slate-200 font-semibold text-sm text-slate-900">Employee-Wise Onboarding Report</div>
             <table className="w-full text-left text-sm">
               <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
@@ -113,13 +114,13 @@ export const OnboardingReportsPanel: React.FC<Props> = ({ departments, hasPerm, 
                     <td className="px-4 py-2.5 text-xs text-slate-600">{r.positionTitle} · {r.departmentName || 'Unassigned'}</td>
                     <td className="px-4 py-2.5 text-xs text-slate-600">{r.startDate}</td>
                     <td className="px-4 py-2.5 text-xs">{r.progressPercent}% ({r.completedTaskCount}/{r.totalTaskCount})</td>
-                    <td className="px-4 py-2.5"><span className={`px-2 py-0.5 rounded text-xs ${getStatusBadgeClass(r.status)}`}>{r.status}</span></td>
-                    <td className="px-4 py-2.5"><span className={`px-2 py-0.5 rounded text-xs ${getStatusBadgeClass(r.activationStatus)}`}>{r.activationStatus}</span></td>
+                    <td className="px-4 py-2.5 whitespace-nowrap"><span className={`inline-flex items-center whitespace-nowrap px-2.5 py-1 rounded-full text-[11px] font-medium leading-none ${getStatusBadgeClass(r.status)}`}>{r.status}</span></td>
+                    <td className="px-4 py-2.5 whitespace-nowrap"><span className={`inline-flex items-center whitespace-nowrap px-2.5 py-1 rounded-full text-[11px] font-medium leading-none ${getStatusBadgeClass(r.activationStatus)}`}>{r.activationStatus}</span></td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollableTableWrapper>
         </>
       )}
     </div>

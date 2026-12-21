@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   Sparkles,
   Play,
@@ -12,8 +13,15 @@ import {
   AlertTriangle,
   ShieldAlert,
   UserPlus,
+  Mail,
+  Briefcase,
+  Clock,
+  Award,
+  FileText,
+  ExternalLink,
 } from 'lucide-react';
 import { platformApi } from '../api/platformApi';
+import { ScrollableTableWrapper } from './common/ScrollableTableWrapper';
 import type {
   ApplicationStage,
   CandidateMatch,
@@ -60,7 +68,8 @@ export const AiCandidateMatchingPanel: React.FC<Props> = ({
   onNavigateTab,
   onNotify,
 }) => {
-  const [view, setView] = useState<'jobs' | 'results' | 'history'>('jobs');
+  const navigate = useNavigate();
+  const [view, setView] = useState<'jobs' | 'results' | 'history' | 'detail'>('jobs');
   const [jobs, setJobs] = useState<JobMatchingOverview[]>([]);
   const [companyUsers, setCompanyUsers] = useState<CompanyUser[]>([]);
   const [selectedJob, setSelectedJob] = useState<JobMatchingOverview | null>(null);
@@ -177,6 +186,7 @@ export const AiCandidateMatchingPanel: React.FC<Props> = ({
     setInternalNotes(m.internalNotes || '');
     setOverrideDecision(m.overrideDecision || 'SHORTLIST');
     setOverrideReason(m.overrideReason || '');
+    setView('detail');
   };
 
   const handleCompare = async () => {
@@ -448,7 +458,7 @@ export const AiCandidateMatchingPanel: React.FC<Props> = ({
             </select>
           </div>
 
-          <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+          <ScrollableTableWrapper className="bg-white rounded-xl border border-slate-200">
             <table className="w-full text-left text-sm">
               <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
                 <tr>
@@ -527,7 +537,7 @@ export const AiCandidateMatchingPanel: React.FC<Props> = ({
                 )}
               </tbody>
             </table>
-          </div>
+          </ScrollableTableWrapper>
         </div>
       )}
 
@@ -628,141 +638,308 @@ export const AiCandidateMatchingPanel: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Detailed Candidate Analysis Drawer */}
-      {selectedMatch && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex justify-end">
-          <div className="bg-white w-full max-w-2xl h-full overflow-y-auto p-6 space-y-5 shadow-xl">
-            <div className="flex items-start justify-between border-b border-slate-200 pb-4">
-              <div>
-                <h3 className="text-lg font-bold text-slate-900">{selectedMatch.candidateName}</h3>
-                <p className="text-xs text-slate-500">
-                  {selectedMatch.designation || 'Candidate'} · {selectedMatch.candidateEmail} · ATS Stage: {selectedMatch.currentAtsStage}
-                </p>
-                <div className="mt-2 flex flex-wrap gap-2 items-center">
-                  <span className="text-lg font-bold text-brand-700">{selectedMatch.overallScore}%</span>
-                  <span className={`px-2 py-0.5 rounded text-xs font-medium ${getMatchBadge(selectedMatch.matchCategory)}`}>
+      {/* Full-Page Detailed Candidate Analysis View */}
+      {view === 'detail' && selectedMatch && (
+        <div className="space-y-6">
+          {/* Top Navigation Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedMatch(null);
+                setView('results');
+              }}
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900"
+            >
+              <ArrowLeft className="h-4 w-4" /> Back to Matching Results
+            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedMatch.applicationId && (
+                <button
+                  type="button"
+                  onClick={() => navigate(`/dashboard/hr/applications/${selectedMatch.applicationId}`)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" /> Open ATS Candidate Profile
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onNavigateTab('hiring.interviews')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50"
+              >
+                Go to Interviews
+              </button>
+            </div>
+          </div>
+
+          {/* Candidate Header & Overall Score Card */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h2 className="text-xl font-bold text-slate-900">{selectedMatch.candidateName}</h2>
+                  <span className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${getMatchBadge(selectedMatch.matchCategory)}`}>
                     {selectedMatch.matchCategory.replace('_', ' ')}
                   </span>
-                  <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-xs">
-                    Suggested: {selectedMatch.suggestedNextAction?.replace(/_/g, ' ')}
+                  <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 text-xs font-medium">
+                    ATS Stage: {selectedMatch.currentAtsStage}
                   </span>
                 </div>
+                <div className="flex flex-wrap items-center gap-4 text-xs text-slate-600">
+                  {selectedMatch.designation && (
+                    <span className="inline-flex items-center gap-1">
+                      <Briefcase className="h-3.5 w-3.5 text-slate-400" /> {selectedMatch.designation}
+                    </span>
+                  )}
+                  <span className="inline-flex items-center gap-1">
+                    <Mail className="h-3.5 w-3.5 text-slate-400" /> {selectedMatch.candidateEmail}
+                  </span>
+                  {selectedMatch.experienceYears != null && (
+                    <span className="inline-flex items-center gap-1">
+                      <Award className="h-3.5 w-3.5 text-slate-400" /> {selectedMatch.experienceYears} yrs experience
+                    </span>
+                  )}
+                  {(selectedMatch.noticePeriod || selectedMatch.noticePeriodCompatibility) && (
+                    <span className="inline-flex items-center gap-1">
+                      <Clock className="h-3.5 w-3.5 text-slate-400" /> Notice: {selectedMatch.noticePeriod || selectedMatch.noticePeriodCompatibility}
+                    </span>
+                  )}
+                </div>
+                {selectedJob && (
+                  <div className="text-xs text-slate-500">
+                    Applied Job Opening: <span className="font-semibold text-slate-800">{selectedJob.jobTitle}</span>
+                    {selectedJob.departmentName ? ` · ${selectedJob.departmentName}` : ''}
+                  </div>
+                )}
               </div>
-              <button onClick={() => setSelectedMatch(null)} className="text-sm text-slate-500 hover:text-slate-800">Close</button>
-            </div>
 
-            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700 space-y-1">
-              <div className="font-semibold text-slate-900">AI Advisory Explanation</div>
-              <p>{selectedMatch.aiExplanation}</p>
+              <div className="flex items-center gap-5 bg-slate-50 border border-slate-200 rounded-xl px-5 py-4 shrink-0">
+                <div className="text-center">
+                  <div className="text-3xl font-extrabold text-brand-700 tabular-nums">{selectedMatch.overallScore}%</div>
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mt-0.5">Overall Match</div>
+                </div>
+                <div className="h-10 w-px bg-slate-200" />
+                <div className="space-y-1 text-xs">
+                  <div className="text-slate-500">Suggested Next Action</div>
+                  <div className="font-semibold text-slate-900">
+                    {selectedMatch.suggestedNextAction?.replace(/_/g, ' ') || 'Review Candidate'}
+                  </div>
+                  {selectedMatch.scoreDelta != null && (
+                    <div className={`font-medium ${selectedMatch.scoreDelta >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                      {selectedMatch.scoreDelta >= 0 ? `+${selectedMatch.scoreDelta}` : selectedMatch.scoreDelta}% vs previous run
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
+          </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+          {/* Score Breakdown Grid */}
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+            <h3 className="text-sm font-bold text-slate-900">Dimension-Wise Matching Breakdown</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               {[
-                ['Tech Skills', selectedMatch.technicalSkillsScore],
-                ['Experience', selectedMatch.experienceScore],
-                ['Education', selectedMatch.educationScore],
-                ['Projects', selectedMatch.projectsScore],
-                ['Responsibilities', selectedMatch.responsibilitiesScore],
-                ['Preferred', selectedMatch.preferredSkillsScore],
-                ['Notice Period', selectedMatch.noticePeriodScore],
-              ].map(([label, score]) => (
-                <div key={String(label)} className="p-2.5 rounded-lg border border-slate-200">
-                  <div className="text-slate-500">{label}</div>
-                  <div className="text-sm font-bold text-slate-900 mt-0.5">{score}%</div>
+                { label: 'Skill Match', score: selectedMatch.technicalSkillsScore },
+                { label: 'Experience Match', score: selectedMatch.experienceScore },
+                { label: 'Education Match', score: selectedMatch.educationScore },
+                { label: 'Projects Relevance', score: selectedMatch.projectsScore },
+                { label: 'Responsibilities', score: selectedMatch.responsibilitiesScore },
+                { label: 'Preferred Skills', score: selectedMatch.preferredSkillsScore },
+                { label: 'Notice Period', score: selectedMatch.noticePeriodScore },
+              ].map((item) => (
+                <div key={item.label} className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-slate-600">{item.label}</span>
+                    <span className="font-bold text-slate-900 tabular-nums">{item.score}%</span>
+                  </div>
+                  <div className="h-2 bg-slate-200 rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full ${
+                        item.score >= 75 ? 'bg-emerald-500' : item.score >= 50 ? 'bg-brand-600' : 'bg-amber-500'
+                      }`}
+                      style={{ width: `${Math.min(100, Math.max(0, item.score))}%` }}
+                    />
+                  </div>
                 </div>
               ))}
-              <div className="p-2.5 rounded-lg border border-slate-200">
-                <div className="text-slate-500">Salary Compat.</div>
-                <div className="text-xs font-bold text-slate-900 mt-0.5">{selectedMatch.salaryCompatibility}</div>
+              <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 flex flex-col justify-center">
+                <div className="text-xs font-medium text-slate-600">Salary Compatibility</div>
+                <div className="text-sm font-bold text-slate-900 mt-1">{selectedMatch.salaryCompatibility}</div>
               </div>
             </div>
+          </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-              <div className="p-3 rounded-lg border border-emerald-200 bg-emerald-50/40 space-y-1">
-                <div className="font-semibold text-emerald-800">Matched Skills</div>
-                {selectedMatch.matchedSkills.length === 0 ? <div className="text-slate-500">None</div> : selectedMatch.matchedSkills.map((s) => <div key={s}>• {s}</div>)}
+          {/* Required Skills vs Candidate Skills */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="bg-white rounded-2xl border border-emerald-200 p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-emerald-800">Matching Strengths</h3>
+                <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">
+                  {selectedMatch.matchedSkills.length}
+                </span>
               </div>
-              <div className="p-3 rounded-lg border border-amber-200 bg-amber-50/40 space-y-1">
-                <div className="font-semibold text-amber-800">Partial / Semantic</div>
-                {selectedMatch.partiallyMatchedSkills.length === 0 ? <div className="text-slate-500">None</div> : selectedMatch.partiallyMatchedSkills.map((s) => <div key={s}>• {s}</div>)}
-              </div>
-              <div className="p-3 rounded-lg border border-rose-200 bg-rose-50/40 space-y-1">
-                <div className="font-semibold text-rose-800">Missing Mandatory</div>
-                {selectedMatch.missingMandatorySkills.length === 0 ? <div className="text-slate-500">None</div> : selectedMatch.missingMandatorySkills.map((s) => <div key={s}>• {s}</div>)}
-              </div>
-            </div>
-
-            <div className="space-y-2 text-xs">
-              <div><strong>Experience Alignment:</strong> {selectedMatch.experienceAlignment}</div>
-              <div><strong>Education Alignment:</strong> {selectedMatch.educationAlignment}</div>
-              <div><strong>Responsibility Alignment:</strong> {selectedMatch.responsibilityAlignment}</div>
-              {selectedMatch.relevantProjects.length > 0 && (
-                <div>
-                  <strong>Relevant Projects & Evidence:</strong>
-                  <ul className="list-disc ml-4 mt-1 space-y-0.5 text-slate-600">
-                    {selectedMatch.relevantProjects.map((p, i) => <li key={i}>{p}</li>)}
-                  </ul>
+              {selectedMatch.matchedSkills.length === 0 ? (
+                <p className="text-xs text-slate-500">No direct skill matches detected.</p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {selectedMatch.matchedSkills.map((s) => (
+                    <span key={s} className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-medium">
+                      {s}
+                    </span>
+                  ))}
                 </div>
               )}
             </div>
 
-            <div className="space-y-1.5 text-xs">
-              <div className="font-semibold text-slate-900">Traceable Resume & Profile Evidence</div>
-              {selectedMatch.resumeEvidence.map((ev, idx) => (
-                <div key={idx} className="p-2 rounded border border-slate-200 bg-white flex justify-between gap-2">
-                  <span><strong>{ev.criterion}:</strong> {ev.snippet}</span>
-                  <span className="shrink-0 px-1.5 py-0.5 rounded bg-slate-100 text-[10px] text-slate-600">{ev.source}</span>
+            <div className="bg-white rounded-2xl border border-amber-200 p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-amber-800">Partial / Related Skills</h3>
+                <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-700">
+                  {selectedMatch.partiallyMatchedSkills.length}
+                </span>
+              </div>
+              {selectedMatch.partiallyMatchedSkills.length === 0 ? (
+                <p className="text-xs text-slate-500">No partial skill matches.</p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {selectedMatch.partiallyMatchedSkills.map((s) => (
+                    <span key={s} className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-xs font-medium">
+                      {s}
+                    </span>
+                  ))}
                 </div>
-              ))}
+              )}
             </div>
 
-            {hasPerm('hiring.matching.manage') && (
-              <div className="border-t border-slate-200 pt-4 space-y-4">
-                <div className="space-y-2">
-                  <h4 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
-                    <UserPlus className="h-4 w-4 text-brand-600" /> HR Actions & ATS Workflow
-                  </h4>
-                  <div className="grid grid-cols-2 gap-3 text-xs">
-                    <select value={actionStage} onChange={(e) => setActionStage(e.target.value as ApplicationStage)} className="rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white">
-                      <option value="APPLIED">APPLIED</option>
-                      <option value="SCREENING">SCREENING (Shortlisted)</option>
-                      <option value="INTERVIEW">INTERVIEW</option>
-                      <option value="SELECTED">SELECTED</option>
-                      <option value="REJECTED">REJECTED</option>
-                    </select>
-                    <select value={recruiterId} onChange={(e) => setRecruiterId(e.target.value)} className="rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white">
-                      <option value="">Assign Recruiter...</option>
-                      {companyUsers.map((u) => <option key={u.userId} value={u.userId}>{u.fullName}</option>)}
-                    </select>
-                  </div>
-                  <textarea value={internalNotes} onChange={(e) => setInternalNotes(e.target.value)} rows={2} placeholder="Internal HR notes..." className="w-full rounded-lg border border-slate-300 p-2 text-xs" />
-                  <div className="flex gap-2">
-                    <button onClick={() => void handleHrAction()} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-brand-600 text-white text-xs font-medium">
-                      <CheckCircle2 className="h-3.5 w-3.5" /> Save HR Action & Update ATS
-                    </button>
-                    <button onClick={() => onNavigateTab('hiring.interviews')} className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-medium">
-                      Go to Interviews
-                    </button>
-                  </div>
-                </div>
-
-                <form onSubmit={(e) => void handleOverride(e)} className="p-3.5 rounded-xl bg-amber-50/50 border border-amber-200 space-y-2 text-xs">
-                  <div className="font-semibold text-amber-900 flex items-center gap-1.5">
-                    <ShieldAlert className="h-4 w-4 text-amber-600" /> Override AI Recommendation (Mandatory Reason)
-                  </div>
-                  <select value={overrideDecision} onChange={(e) => setOverrideDecision(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white">
-                    <option value="SHORTLIST">Override: Shortlist Candidate</option>
-                    <option value="PROCEED_TO_INTERVIEW">Override: Proceed to Interview</option>
-                    <option value="HOLD">Override: Put On Hold</option>
-                    <option value="DO_NOT_PROCEED">Override: Do Not Proceed</option>
-                  </select>
-                  <input required value={overrideReason} onChange={(e) => setOverrideReason(e.target.value)} placeholder="Mandatory reason for overriding AI recommendation..." className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white" />
-                  <button type="submit" className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-medium">
-                    <AlertTriangle className="h-3.5 w-3.5" /> Save Override
-                  </button>
-                </form>
+            <div className="bg-white rounded-2xl border border-rose-200 p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold text-rose-800">Missing / Insufficient Skills</h3>
+                <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-rose-50 text-rose-700">
+                  {selectedMatch.missingMandatorySkills.length}
+                </span>
               </div>
-            )}
+              {selectedMatch.missingMandatorySkills.length === 0 ? (
+                <p className="text-xs text-slate-500">No missing mandatory skills.</p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {selectedMatch.missingMandatorySkills.map((s) => (
+                    <span key={s} className="px-2.5 py-1 rounded-full bg-rose-50 text-rose-800 border border-rose-200 text-xs font-medium">
+                      {s}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Detailed Analysis & AI Assessment */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-brand-600" /> AI Assessment & Recommendations
+              </h3>
+              <div className="p-4 rounded-xl bg-brand-50/40 border border-brand-100 text-sm text-slate-700 leading-relaxed">
+                {selectedMatch.aiExplanation}
+              </div>
+              <div className="space-y-3 text-xs">
+                <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50">
+                  <div className="font-semibold text-slate-800 mb-1">Relevant Experience Analysis</div>
+                  <p className="text-slate-600 leading-relaxed">{selectedMatch.experienceAlignment || 'Not specified'}</p>
+                </div>
+                <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50">
+                  <div className="font-semibold text-slate-800 mb-1">Education Alignment</div>
+                  <p className="text-slate-600 leading-relaxed">{selectedMatch.educationAlignment || 'Not specified'}</p>
+                </div>
+                <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50">
+                  <div className="font-semibold text-slate-800 mb-1">Responsibility Alignment</div>
+                  <p className="text-slate-600 leading-relaxed">{selectedMatch.responsibilityAlignment || 'Not specified'}</p>
+                </div>
+                {selectedMatch.relevantProjects.length > 0 && (
+                  <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50">
+                    <div className="font-semibold text-slate-800 mb-1">Relevant Projects & Evidence</div>
+                    <ul className="list-disc ml-4 space-y-1 text-slate-600">
+                      {selectedMatch.relevantProjects.map((p, i) => (
+                        <li key={i}>{p}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-6">
+              {/* Resume-Based Evidence */}
+              <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-3">
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <FileText className="h-4 w-4 text-brand-600" /> Resume & Profile Evidence
+                </h3>
+                {selectedMatch.resumeEvidence.length === 0 ? (
+                  <p className="text-xs text-slate-500">No specific resume evidence snippets extracted.</p>
+                ) : (
+                  <div className="space-y-2 text-xs">
+                    {selectedMatch.resumeEvidence.map((ev, idx) => (
+                      <div key={idx} className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 flex items-start justify-between gap-3">
+                        <span className="text-slate-700">
+                          <strong className="text-slate-900">{ev.criterion}:</strong> {ev.snippet}
+                        </span>
+                        <span className="shrink-0 px-2 py-0.5 rounded bg-white border border-slate-200 text-[10px] font-medium text-slate-600">
+                          {ev.source}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* HR Actions & ATS Workflow */}
+              {hasPerm('hiring.matching.manage') && (
+                <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+                  <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                    <UserPlus className="h-4 w-4 text-brand-600" /> HR Actions & ATS Workflow
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div>
+                      <label className="block text-slate-500 mb-1">Target ATS Stage</label>
+                      <select value={actionStage} onChange={(e) => setActionStage(e.target.value as ApplicationStage)} className="w-full rounded-lg border border-slate-300 px-2.5 py-2 bg-white">
+                        <option value="APPLIED">APPLIED</option>
+                        <option value="SCREENING">SCREENING (Shortlisted)</option>
+                        <option value="INTERVIEW">INTERVIEW</option>
+                        <option value="SELECTED">SELECTED</option>
+                        <option value="REJECTED">REJECTED</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-slate-500 mb-1">Assign Recruiter</label>
+                      <select value={recruiterId} onChange={(e) => setRecruiterId(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-2 bg-white">
+                        <option value="">Assign Recruiter...</option>
+                        {companyUsers.map((u) => <option key={u.userId} value={u.userId}>{u.fullName}</option>)}
+                      </select>
+                    </div>
+                  </div>
+                  <textarea value={internalNotes} onChange={(e) => setInternalNotes(e.target.value)} rows={2} placeholder="Internal HR notes..." className="w-full rounded-lg border border-slate-300 p-2.5 text-xs" />
+                  <button onClick={() => void handleHrAction()} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-brand-600 text-white text-xs font-semibold hover:bg-brand-700">
+                    <CheckCircle2 className="h-3.5 w-3.5" /> Save HR Action & Update ATS
+                  </button>
+
+                  <form onSubmit={(e) => void handleOverride(e)} className="p-4 rounded-xl bg-amber-50/50 border border-amber-200 space-y-2.5 text-xs mt-2">
+                    <div className="font-semibold text-amber-900 flex items-center gap-1.5">
+                      <ShieldAlert className="h-4 w-4 text-amber-600" /> Override AI Recommendation (Mandatory Reason)
+                    </div>
+                    <select value={overrideDecision} onChange={(e) => setOverrideDecision(e.target.value)} className="w-full rounded-lg border border-slate-300 px-2.5 py-2 bg-white">
+                      <option value="SHORTLIST">Override: Shortlist Candidate</option>
+                      <option value="PROCEED_TO_INTERVIEW">Override: Proceed to Interview</option>
+                      <option value="HOLD">Override: Put On Hold</option>
+                      <option value="DO_NOT_PROCEED">Override: Do Not Proceed</option>
+                    </select>
+                    <input required value={overrideReason} onChange={(e) => setOverrideReason(e.target.value)} placeholder="Mandatory reason for overriding AI recommendation..." className="w-full rounded-lg border border-slate-300 px-2.5 py-2 bg-white" />
+                    <button type="submit" className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700">
+                      <AlertTriangle className="h-3.5 w-3.5" /> Save Override
+                    </button>
+                  </form>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { ConfirmDeleteModal } from './ConfirmDeleteModal';
+import { ScrollableTableWrapper } from './common/ScrollableTableWrapper';
 import { platformApi } from '../api/platformApi';
 import type { JobOpening, JobStatus } from '../types/platform';
 import { formatSalaryRangeDisplay } from '../utils/currency';
@@ -227,7 +228,7 @@ export const JobOpeningsList: React.FC<JobOpeningsListProps> = ({
       {/* Job Openings Table */}
       {!loading && !error && filteredJobs.length > 0 && (
         <div className="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-sm">
-          <div className="overflow-x-auto">
+          <ScrollableTableWrapper>
             <table className="w-full min-w-[980px] border-collapse text-left">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
@@ -350,7 +351,7 @@ export const JobOpeningsList: React.FC<JobOpeningsListProps> = ({
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollableTableWrapper>
         </div>
       )}
 

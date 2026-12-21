@@ -45,6 +45,7 @@ public class EmployeeConversionService {
     private static final long ACTIVATION_EXPIRY_HOURS = 72;
 
     private final OfferLetterRepository offerLetterRepository;
+    private final JobApplicationRepository jobApplicationRepository;
     private final CandidateProfileRepository candidateProfileRepository;
     private final CandidateRepository candidateRepository;
     private final CandidateResumeRepository candidateResumeRepository;
@@ -95,9 +96,300 @@ public class EmployeeConversionService {
                 .filter(o -> o.getStatus() == OfferStatus.ACCEPTED)
                 .toList();
 
-        return acceptedOffers.stream()
+        List<ConversionCandidateSummary> result = new ArrayList<>(acceptedOffers.stream()
                 .map(offer -> toSummary(offer, companyId))
-                .toList();
+                .toList());
+
+        // Also include direct-converted candidates from the Candidate Module (no OfferLetter)
+        membershipRepository.findAllByCompanyId(companyId).stream()
+                .filter(m -> m.getSourceOfferId() == null && m.getSourceCandidateRecordId() != null)
+                .forEach(m -> {
+                    Candidate cand = candidateRepository.findByIdAndCompanyId(m.getSourceCandidateRecordId(), companyId).orElse(null);
+                    OnboardingRecord ob = onboardingRecordRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId).stream()
+                            .filter(r -> m.getId().equals(r.getActivatedMembership() != null ? r.getActivatedMembership().getId() : null))
+                            .findFirst().orElse(null);
+                    String convStatus = "ACTIVATED".equalsIgnoreCase(m.getAccountActivationStatus())
+                            ? "ACCOUNT_ACTIVATED"
+                            : "EMPLOYEE_ACCOUNT_CREATED";
+                    result.add(ConversionCandidateSummary.builder()
+                            .offerId(m.getId()) // fallback key for UI row
+                            .candidateRecordId(m.getSourceCandidateRecordId())
+                            .fullName(m.getUser().getFullName())
+                            .personalEmail(m.getPersonalEmail() != null ? m.getPersonalEmail() : m.getUser().getEmail())
+                            .phone(m.getUser().getPhone())
+                            .address(m.getAddress())
+                            .skills(cand != null ? cand.getSkillsSummary() : null)
+                            .experienceYears(cand != null && cand.getTotalExperienceYears() != null ? cand.getTotalExperienceYears().intValue() : null)
+                            .highestEducation(cand != null ? cand.getHighestEducation() : null)
+                            .linkedinUrl(cand != null ? cand.getLinkedinUrl() : null)
+                            .offeredDesignation(m.getDesignation())
+                            .joiningDate(m.getJoiningDate())
+                            .conversionStatus(convStatus)
+                            .recruitmentStatus(cand != null ? cand.getRecruitmentStatus() : "SELECTED")
+                            .accountActivationStatus(m.getAccountActivationStatus())
+                            .onboardingStatus(ob != null ? ob.getStatus().name() : "NOT_STARTED")
+                            .employmentStatus(m.getEmploymentStatus())
+                            .membershipId(m.getId())
+                            .employeeUserId(m.getUser().getId())
+                            .employeeId(m.getEmployeeId())
+                            .officialEmail(m.getUser().getEmail())
+                            .departmentId(m.getDepartment() != null ? m.getDepartment().getId() : null)
+                            .departmentName(m.getDepartment() != null ? m.getDepartment().getName() : null)
+                            .reportingManagerId(m.getReportingManager() != null ? m.getReportingManager().getId() : null)
+                            .reportingManagerName(m.getReportingManager() != null ? m.getReportingManager().getFullName() : null)
+                            .onboardingId(ob != null ? ob.getId() : null)
+                            .suggestedEmployeeId(m.getEmployeeId())
+                            .build());
+                });
+
+        return result;
+    }
+
+    @Transactional(readOnly = true)
+    public List<EligibleCandidateDto> listEligibleCandidatesForConversion() {
+        UUID companyId = TenantContext.requireCompanyId();
+        List<Candidate> all = candidateRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
+        List<EligibleCandidateDto> eligible = new ArrayList<>();
+        for (Candidate c : all) {
+            if ("ARCHIVED".equalsIgnoreCase(c.getStatus())) {
+                continue;
+            }
+            List<JobApplication> apps = jobApplicationRepository
+                    .findAllByCandidateRecordIdAndCompanyIdOrderByAppliedAtDesc(c.getId(), companyId);
+            JobApplication latestApp = apps.isEmpty() ? null : apps.get(0);
+            OfferLetter acceptedOffer = null;
+            if (latestApp != null) {
+                acceptedOffer = offerLetterRepository.findByApplicationId(latestApp.getId())
+                        .filter(o -> o.getStatus() == OfferStatus.ACCEPTED)
+                        .orElse(null);
+            }
+
+            String recStatus = c.getRecruitmentStatus() != null ? c.getRecruitmentStatus().trim() : "";
+            String lower = recStatus.toLowerCase(Locale.ROOT);
+            boolean statusEligible = lower.contains("selected")
+                    || lower.contains("offer accepted")
+                    || lower.equals("hired")
+                    || (latestApp != null && (latestApp.getStage() == ApplicationStage.SELECTED || latestApp.getStage() == ApplicationStage.HIRED))
+                    || acceptedOffer != null;
+
+            if (!statusEligible) {
+                continue;
+            }
+
+            boolean alreadyConverted = membershipRepository.existsBySourceCandidateRecordId(c.getId())
+                    || (acceptedOffer != null && membershipRepository.existsBySourceOfferId(acceptedOffer.getId()));
+
+            Department dept = latestApp != null && latestApp.getJob() != null ? latestApp.getJob().getDepartment() : null;
+            String position = latestApp != null && latestApp.getJob() != null
+                    ? latestApp.getJob().getTitle()
+                    : c.getCurrentDesignation();
+
+            eligible.add(EligibleCandidateDto.builder()
+                    .candidateId(c.getId())
+                    .fullName(c.getFullName())
+                    .email(c.getEmail())
+                    .phone(c.getPhone())
+                    .location(c.getLocation())
+                    .appliedPosition(position)
+                    .departmentId(dept != null ? dept.getId() : null)
+                    .departmentName(dept != null ? dept.getName() : null)
+                    .recruitmentStatus(recStatus.isEmpty() && latestApp != null ? latestApp.getStage().name() : recStatus)
+                    .offerAccepted(acceptedOffer != null || lower.contains("offer accepted") || lower.contains("selected") || lower.equals("hired"))
+                    .alreadyConverted(alreadyConverted)
+                    .skills(c.getSkillsSummary())
+                    .experienceYears(c.getTotalExperienceYears() != null ? c.getTotalExperienceYears().intValue() : null)
+                    .highestEducation(c.getHighestEducation())
+                    .linkedinUrl(c.getLinkedinUrl())
+                    .applicationId(latestApp != null ? latestApp.getId() : null)
+                    .offerId(acceptedOffer != null ? acceptedOffer.getId() : null)
+                    .build());
+        }
+        return eligible;
+    }
+
+    @Transactional
+    public ConvertCandidateResponse convertDirectCandidateToEmployee(
+            UUID candidateId,
+            ConvertCandidateRequest request,
+            UserPrincipal actor
+    ) {
+        UUID companyId = TenantContext.requireCompanyId();
+        Company company = companyRepository.findById(companyId)
+                .orElseThrow(() -> ApiException.notFound("Company not found"));
+        Candidate candidate = candidateRepository.findByIdAndCompanyId(candidateId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Candidate not found"));
+
+        if ("ARCHIVED".equalsIgnoreCase(candidate.getStatus())) {
+            throw ApiException.badRequest("Archived candidate cannot be converted");
+        }
+        if (membershipRepository.existsBySourceCandidateRecordId(candidateId)) {
+            throw ApiException.conflict("This candidate has already been converted to an employee account");
+        }
+
+        List<JobApplication> apps = jobApplicationRepository
+                .findAllByCandidateRecordIdAndCompanyIdOrderByAppliedAtDesc(candidateId, companyId);
+        JobApplication latestApp = apps.isEmpty() ? null : apps.get(0);
+        OfferLetter acceptedOffer = latestApp != null
+                ? offerLetterRepository.findByApplicationId(latestApp.getId())
+                        .filter(o -> o.getStatus() == OfferStatus.ACCEPTED)
+                        .orElse(null)
+                : null;
+
+        if (acceptedOffer != null) {
+            return convertCandidateToEmployee(acceptedOffer.getId(), request, actor);
+        }
+
+        String lower = (candidate.getRecruitmentStatus() != null ? candidate.getRecruitmentStatus().trim() : "").toLowerCase(Locale.ROOT);
+        boolean eligible = lower.contains("selected")
+                || lower.contains("offer accepted")
+                || lower.equals("hired")
+                || (latestApp != null && (latestApp.getStage() == ApplicationStage.SELECTED || latestApp.getStage() == ApplicationStage.HIRED));
+        if (!eligible) {
+            throw ApiException.badRequest("Candidate must be Selected or have Offer Accepted before employee conversion");
+        }
+
+        String officialEmail = request.getOfficialEmail().trim().toLowerCase(Locale.ROOT);
+        if (userRepository.findByEmailIgnoreCase(officialEmail).isPresent()) {
+            throw ApiException.conflict("Official email '" + officialEmail + "' is already in use");
+        }
+
+        String employeeId = (request.getEmployeeId() != null && !request.getEmployeeId().isBlank())
+                ? request.getEmployeeId().trim().toUpperCase(Locale.ROOT)
+                : generateNextEmployeeId(companyId);
+        if (membershipRepository.existsByCompanyIdAndEmployeeIdIgnoreCase(companyId, employeeId)) {
+            throw ApiException.conflict("Employee ID '" + employeeId + "' already exists in this company");
+        }
+
+        String fullName = (request.getFullName() != null && !request.getFullName().isBlank())
+                ? request.getFullName().trim()
+                : candidate.getFullName();
+        String phone = (request.getPhone() != null && !request.getPhone().isBlank())
+                ? request.getPhone().trim()
+                : candidate.getPhone();
+        String address = (request.getAddress() != null && !request.getAddress().isBlank())
+                ? request.getAddress().trim()
+                : candidate.getLocation();
+
+        Department department = null;
+        if (request.getDepartmentId() != null) {
+            department = departmentRepository.findByIdAndCompanyId(request.getDepartmentId(), companyId)
+                    .orElseThrow(() -> ApiException.badRequest("Department does not belong to this company"));
+        } else if (latestApp != null && latestApp.getJob() != null) {
+            department = latestApp.getJob().getDepartment();
+        }
+
+        User reportingManager = null;
+        if (request.getReportingManagerId() != null) {
+            CompanyMembership managerMembership = membershipRepository
+                    .findByUserIdAndCompanyIdWithRoles(request.getReportingManagerId(), companyId)
+                    .orElseThrow(() -> ApiException.badRequest("Selected reporting manager does not belong to this company"));
+            reportingManager = managerMembership.getUser();
+        }
+
+        ensureDefaultEmployeeRolesExist(companyId);
+        Set<Role> assignedRoles = resolveRoles(companyId, request.getRoleIds());
+        Set<Permission> extraPermissions = resolveExtraPermissions(request.getExtraPermissionIds());
+
+        User employeeUser = userRepository.save(User.builder()
+                .email(officialEmail)
+                .passwordHash(passwordEncoder.encode(UUID.randomUUID() + "!NexoraTemp9"))
+                .fullName(fullName)
+                .phone(phone)
+                .userType(UserType.COMPANY_USER)
+                .status(UserStatus.PENDING_INVITE)
+                .emailVerified(false)
+                .build());
+
+        java.time.LocalDate joiningDate = request.getJoiningDate() != null ? request.getJoiningDate() : java.time.LocalDate.now();
+
+        CompanyMembership membership = membershipRepository.save(CompanyMembership.builder()
+                .user(employeeUser)
+                .company(company)
+                .department(department)
+                .status(MembershipStatus.ACTIVE)
+                .defaultCompany(true)
+                .employeeId(employeeId)
+                .designation(request.getDesignation().trim())
+                .employmentType(request.getEmploymentType() != null && !request.getEmploymentType().isBlank()
+                        ? request.getEmploymentType().trim()
+                        : "FULL_TIME")
+                .workLocation(request.getWorkLocation() != null && !request.getWorkLocation().isBlank()
+                        ? request.getWorkLocation().trim()
+                        : candidate.getLocation())
+                .joiningDate(joiningDate)
+                .personalEmail(candidate.getEmail())
+                .address(address)
+                .reportingManager(reportingManager)
+                .sourceCandidateUser(candidate.getUser())
+                .sourceCandidateRecordId(candidate.getId())
+                .sourceApplicationId(latestApp != null ? latestApp.getId() : null)
+                .accountActivationStatus("PENDING_ACTIVATION")
+                .employmentStatus("PRE_ONBOARDING")
+                .roles(assignedRoles)
+                .extraPermissions(extraPermissions)
+                .build());
+
+        OnboardingRecord onboarding = onboardingService.triggerOnboardingForDirectCandidate(
+                company,
+                employeeUser,
+                candidate.getId(),
+                latestApp != null ? latestApp.getId() : null,
+                null,
+                request.getDesignation().trim(),
+                joiningDate,
+                department,
+                candidate.getEmail(),
+                phone,
+                address
+        );
+        onboarding.setEmployeeIdCode(employeeId);
+        onboarding.setActivatedMembership(membership);
+        onboarding.setReportingManager(reportingManager);
+        onboardingRecordRepository.save(onboarding);
+
+        candidate.setStatus("HIRED");
+        candidateRepository.save(candidate);
+
+        String rawToken = generateOpaqueToken();
+        Instant expiresAt = Instant.now().plus(ACTIVATION_EXPIRY_HOURS, ChronoUnit.HOURS);
+        activationTokenRepository.save(EmployeeActivationToken.builder()
+                .user(employeeUser)
+                .company(company)
+                .membership(membership)
+                .tokenHash(sha256(rawToken))
+                .expiresAt(expiresAt)
+                .build());
+
+        String activationLink = "/activate-account?token=" + rawToken;
+        notificationService.sendEmployeeActivationNotification(
+                candidate.getEmail(),
+                fullName,
+                company.getName(),
+                officialEmail,
+                employeeId,
+                activationLink
+        );
+
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "EMPLOYEE_CONVERTED", "COMPANY_MEMBERSHIP", membership.getId().toString(),
+                "Converted candidate " + candidate.getEmail() + " (Candidate Module) to employee " + employeeId + " (" + officialEmail + ")", null);
+
+        return ConvertCandidateResponse.builder()
+                .membershipId(membership.getId())
+                .employeeUserId(employeeUser.getId())
+                .employeeId(employeeId)
+                .officialEmail(officialEmail)
+                .personalEmail(candidate.getEmail())
+                .fullName(fullName)
+                .designation(membership.getDesignation())
+                .membershipStatus(membership.getStatus())
+                .accountActivationStatus(membership.getAccountActivationStatus())
+                .employmentStatus(membership.getEmploymentStatus())
+                .onboardingId(onboarding.getId())
+                .reportingManagerName(reportingManager != null ? reportingManager.getFullName() : null)
+                .activationLink(activationLink)
+                .activationExpiresAt(expiresAt)
+                .build();
     }
 
     @Transactional
@@ -325,7 +617,8 @@ public class EmployeeConversionService {
         UUID companyId = TenantContext.requireCompanyId();
         CompanyMembership membership = membershipRepository.findBySourceOfferId(offerId)
                 .filter(m -> m.getCompany().getId().equals(companyId))
-                .orElseThrow(() -> ApiException.notFound("Converted employee account not found for this offer"));
+                .or(() -> membershipRepository.findByIdAndCompanyId(offerId, companyId))
+                .orElseThrow(() -> ApiException.notFound("Converted employee account not found"));
 
         if ("ACTIVATED".equalsIgnoreCase(membership.getAccountActivationStatus())
                 && membership.getUser().getStatus() == UserStatus.ACTIVE) {

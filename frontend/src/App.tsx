@@ -46,6 +46,12 @@ const EmployeeCompensationProfilePage = lazy(() =>
 const ProjectDetailsPage = lazy(() =>
   import('./pages/ProjectDetailsPage').then((m) => ({ default: m.ProjectDetailsPage }))
 );
+const HolidayManagementPage = lazy(() =>
+  import('./pages/HolidayManagementPage').then((m) => ({ default: m.HolidayManagementPage }))
+);
+const LeaveManagementPage = lazy(() =>
+  import('./pages/LeaveManagementPage').then((m) => ({ default: m.LeaveManagementPage }))
+);
 const CandidateDashboard = lazy(() =>
   import('./pages/CandidateDashboard').then((m) => ({ default: m.CandidateDashboard }))
 );
@@ -197,6 +203,24 @@ export const App: React.FC = () => {
             element={
               <ProtectedRoute allowedUserTypes={['COMPANY_USER']}>
                 <EmployeeCompensationProfilePage />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/dashboard/hr/workforce/holidays"
+            element={
+              <ProtectedRoute allowedUserTypes={['COMPANY_USER']}>
+                <HolidayManagementPage />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/dashboard/hr/workforce/leaves"
+            element={
+              <ProtectedRoute allowedUserTypes={['COMPANY_USER']}>
+                <LeaveManagementPage />
               </ProtectedRoute>
             }
           />

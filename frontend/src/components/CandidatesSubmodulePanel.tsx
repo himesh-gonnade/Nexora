@@ -31,6 +31,7 @@ import {
   Columns3,
 } from 'lucide-react';
 import { platformApi } from '../api/platformApi';
+import { ScrollableTableWrapper } from './common/ScrollableTableWrapper';
 import {
   CustomizeTableModal,
   DEFAULT_CANDIDATE_COLUMNS,
@@ -813,7 +814,7 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
           {(() => {
             const activeColumns = tableColumns.filter((col) => col.visible);
             return (
-          <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+          <ScrollableTableWrapper className="bg-white rounded-xl border border-slate-200">
             <table className="w-full min-w-[1150px] text-left text-xs">
               <thead className="bg-slate-50 border-b border-slate-200 uppercase text-[11px] font-semibold tracking-wider text-slate-500">
                 <tr>
@@ -1102,7 +1103,7 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
                 )}
               </tbody>
             </table>
-          </div>
+          </ScrollableTableWrapper>
             );
           })()}
 
@@ -1205,7 +1206,7 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
           </div>
 
           {poolMatches && (
-            <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+            <ScrollableTableWrapper className="bg-white rounded-xl border border-slate-200">
               <div className="px-4 py-3 border-b border-slate-200 font-semibold text-sm text-slate-900">
                 Ranked Talent Pool Matches ({poolMatches.length})
               </div>
@@ -1249,7 +1250,7 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
                   ))}
                 </tbody>
               </table>
-            </div>
+            </ScrollableTableWrapper>
           )}
         </div>
       )}

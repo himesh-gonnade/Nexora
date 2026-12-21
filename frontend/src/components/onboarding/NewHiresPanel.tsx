@@ -9,6 +9,7 @@ import type {
   OnboardingTemplate,
 } from '../../types/platform';
 import { formatStatusLabel, getInitials, getStatusBadgeClass } from './onboardingUtils';
+import { ScrollableTableWrapper } from '../common/ScrollableTableWrapper';
 
 interface Props {
   onboards: OnboardingRecord[];
@@ -290,7 +291,7 @@ export const NewHiresPanel: React.FC<Props> = ({
 
           {/* Employee Directory Table */}
           <div className="bg-white rounded-xl border border-slate-200/90 overflow-hidden">
-            <div className="overflow-x-auto">
+            <ScrollableTableWrapper>
               <table className="w-full text-left text-sm">
                 <thead className="bg-slate-50/80 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                   <tr>
@@ -345,7 +346,7 @@ export const NewHiresPanel: React.FC<Props> = ({
                         <td className="px-3 py-3 text-xs text-slate-600 hidden xl:table-cell">{rec.reportingManagerName || 'Unassigned'}</td>
                         <td className="px-3 py-3 text-xs text-slate-700 whitespace-nowrap">{rec.startDate}</td>
                         <td className="px-3 py-3 whitespace-nowrap">
-                          <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium ${getStatusBadgeClass(rec.status)}`}>
+                          <span className={`inline-flex items-center whitespace-nowrap px-2.5 py-1 rounded-full text-[11px] font-medium leading-none ${getStatusBadgeClass(rec.status)}`}>
                             {formatStatusLabel(rec.status)}
                           </span>
                         </td>
@@ -395,7 +396,7 @@ export const NewHiresPanel: React.FC<Props> = ({
                   )}
                 </tbody>
               </table>
-            </div>
+            </ScrollableTableWrapper>
           </div>
         </div>
       )}

@@ -94,11 +94,11 @@ export function buildHrNavItems(
     ) {
       onboardingChildren.push({ id: 'onboarding.dashboard', label: 'Dashboard', icon: <LayoutDashboard className="h-3.5 w-3.5" /> });
     }
-    if (hasPerm('onboarding.hires.view') || hasPerm('onboarding.tasks.view') || hasPerm('hiring.conversion.view')) {
-      onboardingChildren.push({ id: 'onboarding.hires', label: 'Employees / New Hires', icon: <UserCheck className="h-3.5 w-3.5" /> });
-    }
     if (hasPerm('hiring.conversion.view') || hasPerm('hiring.conversion.manage') || hasPerm('onboarding.hires.approve')) {
       onboardingChildren.push({ id: 'onboarding.conversion', label: 'Employee Conversion', icon: <UserCheck className="h-3.5 w-3.5" /> });
+    }
+    if (hasPerm('onboarding.hires.view') || hasPerm('onboarding.tasks.view') || hasPerm('hiring.conversion.view')) {
+      onboardingChildren.push({ id: 'onboarding.hires', label: 'Employees / New Hires', icon: <UserCheck className="h-3.5 w-3.5" /> });
     }
     if (hasPerm('onboarding.settings.view')) {
       onboardingChildren.push({ id: 'onboarding.settings', label: 'Onboarding Settings', icon: <Settings className="h-3.5 w-3.5" /> });

@@ -53,6 +53,12 @@ public class WfWorkReportEntry extends BaseEntity {
     @Column(name = "remarks", columnDefinition = "TEXT")
     private String remarks;
 
+    @Column(name = "pending_work", columnDefinition = "TEXT")
+    private String pendingWork;
+
+    @Column(name = "challenges", columnDefinition = "TEXT")
+    private String challenges;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "approver_user_id")
     private User approverUser;

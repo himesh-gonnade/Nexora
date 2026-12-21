@@ -967,17 +967,24 @@ public class CandidateManagementService {
                     .currentCompany(trimOrNull(data.get("currentCompany")))
                     .currentDesignation(trimOrNull(data.get("currentDesignation")))
                     .totalExperienceYears(parseDoubleOrNull(data.get("totalExperienceYears")))
+                    .relevantExperienceYears(parseDoubleOrNull(data.get("relevantExperienceYears")))
                     .skillsSummary(trimOrNull(data.get("skillsSummary")))
                     .currentCtc(parseDoubleOrNull(data.get("currentCtc")))
                     .expectedCtc(parseDoubleOrNull(data.get("expectedCtc")))
                     .noticePeriod(trimOrNull(data.get("noticePeriod")))
                     .highestEducation(trimOrNull(data.get("highestEducation")))
                     .location(trimOrNull(data.get("location")))
+                    .nativeLocation(trimOrNull(data.get("nativeLocation")))
                     .linkedinUrl(trimOrNull(data.get("linkedinUrl")))
                     .portfolioUrl(trimOrNull(data.get("portfolioUrl")))
+                    .resumeUrl(validateResumeUrl(data.get("resumeUrl")))
                     .previousCompany(trimOrNull(data.get("previousCompany")))
                     .employmentType(trimOrNull(data.get("employmentType")))
-                    .source("BULK_IMPORT_" + job.getFileType())
+                    .screeningRemarks(trimOrNull(data.get("screeningRemarks")))
+                    .summary(trimOrNull(data.get("summary")))
+                    .recruitmentStatus(trimOrNull(data.get("recruitmentStatus")) != null ? data.get("recruitmentStatus").trim() : "New")
+                    .applicationDate(parseInstantDateOrNow(data.get("applicationDate")))
+                    .source(trimOrNull(data.get("source")) != null ? data.get("source").trim() : "BULK_IMPORT_" + job.getFileType())
                     .status("ACTIVE")
                     .customFieldsJson(customFields.isEmpty() ? null : toJson(customFields))
                     .createdBy(actorUser)
@@ -1424,6 +1431,15 @@ public class CandidateManagementService {
             return Double.parseDouble(s.trim());
         } catch (NumberFormatException e) {
             return null;
+        }
+    }
+
+    private Instant parseInstantDateOrNow(String s) {
+        if (s == null || s.isBlank()) return Instant.now();
+        try {
+            return LocalDate.parse(s.trim()).atTime(12, 0).toInstant(ZoneOffset.UTC);
+        } catch (Exception e) {
+            return Instant.now();
         }
     }
 

@@ -85,7 +85,7 @@ public class WorkforceAttendanceService {
     @Transactional(readOnly = true)
     public List<HolidayDto> listHolidays() {
         return holidayRepository.findAllByCompanyIdOrderByHolidayDateAsc(TenantContext.requireCompanyId()).stream()
-                .map(h -> HolidayDto.builder().id(h.getId()).holidayDate(h.getHolidayDate()).name(h.getName()).optional(h.isOptional()).build())
+                .map(this::toHolidayDto)
                 .toList();
     }
 
@@ -103,26 +103,62 @@ public class WorkforceAttendanceService {
             throw ApiException.badRequest("Holiday name must be 150 characters or less");
         }
         Company company = companyRepository.findById(companyId).orElseThrow(() -> ApiException.notFound("Company not found"));
-        WfHoliday h = holidayRepository.findByCompanyIdAndHolidayDate(companyId, req.getHolidayDate())
-                .orElseGet(() -> WfHoliday.builder().company(company).holidayDate(req.getHolidayDate()).build());
+
+        WfHoliday h;
+        if (req.getId() != null) {
+            h = holidayRepository.findByIdAndCompanyId(req.getId(), companyId)
+                    .orElseThrow(() -> ApiException.notFound("Holiday not found"));
+            // Check duplicate on new date if date changed
+            holidayRepository.findByCompanyIdAndHolidayDate(companyId, req.getHolidayDate())
+                    .ifPresent(existing -> {
+                        if (!existing.getId().equals(h.getId()) && !"CANCELLED".equalsIgnoreCase(existing.getStatus())) {
+                            throw ApiException.conflict("Another active holiday already exists on " + req.getHolidayDate());
+                        }
+                    });
+            h.setHolidayDate(req.getHolidayDate());
+        } else {
+            Optional<WfHoliday> existingOpt = holidayRepository.findByCompanyIdAndHolidayDate(companyId, req.getHolidayDate());
+            if (existingOpt.isPresent() && !"CANCELLED".equalsIgnoreCase(existingOpt.get().getStatus())) {
+                throw ApiException.conflict("A holiday already exists on " + req.getHolidayDate());
+            }
+            h = existingOpt.orElseGet(() -> WfHoliday.builder().company(company).holidayDate(req.getHolidayDate()).build());
+        }
+
         h.setName(cleanName);
         h.setOptional(req.isOptional());
+        h.setDescription(req.getDescription() != null ? req.getDescription().trim() : null);
+        h.setHolidayType(req.getHolidayType() != null && !req.getHolidayType().isBlank() ? req.getHolidayType().trim().toUpperCase(Locale.ROOT) : "PUBLIC");
+        h.setStatus(req.getStatus() != null && !req.getStatus().isBlank() ? req.getStatus().trim().toUpperCase(Locale.ROOT) : "ACTIVE");
+        if (req.getApplicableDepartmentIds() != null && !req.getApplicableDepartmentIds().isEmpty()) {
+            h.setApplicableDepartmentIds(req.getApplicableDepartmentIds().stream().map(UUID::toString).collect(java.util.stream.Collectors.joining(",")));
+        } else {
+            h.setApplicableDepartmentIds(null);
+        }
         WfHoliday saved = holidayRepository.saveAndFlush(h);
 
-        // Immediately reflect holiday in attendance records for active employees (non-overridden)
         List<CompanyMembership> members = membershipRepository.findAllByCompanyId(companyId);
         for (CompanyMembership m : members) {
             if (m.getStatus() == com.enterprise.platform.company.MembershipStatus.ACTIVE) {
                 recalculateForEmployeeDate(companyId, m, saved.getHolidayDate());
             }
         }
+        return toHolidayDto(saved);
+    }
 
-        return HolidayDto.builder()
-                .id(saved.getId())
-                .holidayDate(saved.getHolidayDate())
-                .name(saved.getName())
-                .optional(saved.isOptional())
-                .build();
+    @Transactional
+    public HolidayDto cancelHoliday(UUID holidayId) {
+        UUID companyId = TenantContext.requireCompanyId();
+        WfHoliday h = holidayRepository.findByIdAndCompanyId(holidayId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Holiday not found"));
+        h.setStatus("CANCELLED");
+        WfHoliday saved = holidayRepository.saveAndFlush(h);
+        List<CompanyMembership> members = membershipRepository.findAllByCompanyId(companyId);
+        for (CompanyMembership m : members) {
+            if (m.getStatus() == com.enterprise.platform.company.MembershipStatus.ACTIVE) {
+                recalculateForEmployeeDate(companyId, m, saved.getHolidayDate());
+            }
+        }
+        return toHolidayDto(saved);
     }
 
     @Transactional
@@ -144,8 +180,120 @@ public class WorkforceAttendanceService {
 
     @Transactional(readOnly = true)
     public List<LeaveDto> listLeaves() {
-        return leaveRepository.findAllByCompanyIdOrderByStartDateDesc(TenantContext.requireCompanyId()).stream()
-                .map(this::toLeaveDto).toList();
+        UUID companyId = TenantContext.requireCompanyId();
+        List<WfEmployeeLeave> all = leaveRepository.findAllByCompanyIdOrderByStartDateDesc(companyId);
+        return all.stream().map(l -> toLeaveDto(l, all)).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<LeaveDto> listMyLeaves(UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        CompanyMembership me = membershipRepository.findByUserIdAndCompanyIdWithRoles(actor.getId(), companyId)
+                .orElseThrow(() -> ApiException.notFound("Employee membership not found"));
+        return leaveRepository.findAllByCompanyIdAndMembershipIdOrderByStartDateDesc(companyId, me.getId()).stream()
+                .map(l -> toLeaveDto(l, List.of()))
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<LeaveBalanceDto> getMyLeaveBalances(UserPrincipal actor, Integer year) {
+        UUID companyId = TenantContext.requireCompanyId();
+        CompanyMembership me = membershipRepository.findByUserIdAndCompanyIdWithRoles(actor.getId(), companyId)
+                .orElseThrow(() -> ApiException.notFound("Employee membership not found"));
+        int targetYear = year != null ? year : LocalDate.now().getYear();
+        WfAttendancePolicy policy = getOrCreatePolicy(companyId);
+        List<WfEmployeeLeave> myLeaves = leaveRepository.findAllByCompanyIdAndMembershipIdOrderByStartDateDesc(companyId, me.getId())
+                .stream()
+                .filter(l -> l.getStartDate().getYear() == targetYear)
+                .toList();
+
+        return List.of(
+                buildBalance("PAID", policy.getAnnualPaidLeaves(), myLeaves),
+                buildBalance("SICK", policy.getAnnualSickLeaves(), myLeaves),
+                buildBalance("CASUAL", policy.getAnnualCasualLeaves(), myLeaves),
+                buildBalance("UNPAID", 0, myLeaves)
+        );
+    }
+
+    @Transactional
+    public LeaveDto applyLeave(ApplyLeaveRequest req, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        CompanyMembership me = membershipRepository.findByUserIdAndCompanyIdWithRoles(actor.getId(), companyId)
+                .orElseThrow(() -> ApiException.notFound("Employee membership not found"));
+        validateLeaveDatesAndOverlap(companyId, me.getId(), req.getStartDate(), req.getEndDate());
+
+        String leaveType = req.getLeaveType().trim().toUpperCase(Locale.ROOT);
+        long requestedDays = java.time.temporal.ChronoUnit.DAYS.between(req.getStartDate(), req.getEndDate()) + 1;
+        if (!"UNPAID".equals(leaveType)) {
+            List<LeaveBalanceDto> balances = getMyLeaveBalances(actor, req.getStartDate().getYear());
+            balances.stream()
+                    .filter(b -> b.getLeaveType().equalsIgnoreCase(leaveType))
+                    .findFirst()
+                    .ifPresent(b -> {
+                        if (requestedDays > b.getRemainingDays()) {
+                            throw ApiException.badRequest("Insufficient " + leaveType + " leave balance (" + b.getRemainingDays() + " days remaining)");
+                        }
+                    });
+        }
+
+        WfEmployeeLeave leave = leaveRepository.save(WfEmployeeLeave.builder()
+                .company(me.getCompany())
+                .membership(me)
+                .startDate(req.getStartDate())
+                .endDate(req.getEndDate())
+                .leaveType(leaveType)
+                .status(LeaveStatus.PENDING)
+                .reason(req.getReason().trim())
+                .build());
+        return toLeaveDto(leave, List.of());
+    }
+
+    @Transactional
+    public LeaveDto cancelMyLeave(UUID leaveId, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        CompanyMembership me = membershipRepository.findByUserIdAndCompanyIdWithRoles(actor.getId(), companyId)
+                .orElseThrow(() -> ApiException.notFound("Employee membership not found"));
+        WfEmployeeLeave leave = leaveRepository.findByIdAndCompanyId(leaveId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Leave application not found"));
+        if (!leave.getMembership().getId().equals(me.getId())) {
+            throw ApiException.forbidden("You can only cancel your own leave requests");
+        }
+        if (leave.getStatus() != LeaveStatus.PENDING) {
+            throw ApiException.badRequest("Only pending leave requests can be cancelled");
+        }
+        leave.setStatus(LeaveStatus.CANCELLED);
+        leave.setCancelledAt(Instant.now());
+        return toLeaveDto(leaveRepository.save(leave), List.of());
+    }
+
+    @Transactional
+    public LeaveDto reviewLeave(UUID leaveId, ReviewLeaveRequest req, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        WfEmployeeLeave leave = leaveRepository.findByIdAndCompanyId(leaveId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Leave application not found"));
+        if (leave.getStatus() != LeaveStatus.PENDING) {
+            throw ApiException.badRequest("Only pending leave applications can be reviewed");
+        }
+        if (req.getStatus() == LeaveStatus.REJECTED && (req.getRejectionReason() == null || req.getRejectionReason().isBlank())) {
+            throw ApiException.badRequest("Rejection reason is required when rejecting a leave request");
+        }
+        if (req.getStatus() != LeaveStatus.APPROVED && req.getStatus() != LeaveStatus.REJECTED) {
+            throw ApiException.badRequest("Review status must be APPROVED or REJECTED");
+        }
+        leave.setStatus(req.getStatus());
+        leave.setRejectionReason(req.getStatus() == LeaveStatus.REJECTED ? req.getRejectionReason().trim() : null);
+        leave.setApprovedBy(userRepository.findById(actor.getId()).orElse(null));
+        leave.setReviewedAt(Instant.now());
+        WfEmployeeLeave saved = leaveRepository.save(leave);
+
+        if (saved.getStatus() == LeaveStatus.APPROVED) {
+            LocalDate d = saved.getStartDate();
+            while (!d.isAfter(saved.getEndDate())) {
+                recalculateForEmployeeDate(companyId, saved.getMembership(), d);
+                d = d.plusDays(1);
+            }
+        }
+        return toLeaveDto(saved, List.of());
     }
 
     @Transactional
@@ -153,6 +301,7 @@ public class WorkforceAttendanceService {
         UUID companyId = TenantContext.requireCompanyId();
         CompanyMembership m = membershipRepository.findByIdAndCompanyId(req.getMembershipId(), companyId)
                 .orElseThrow(() -> ApiException.notFound("Employee not found"));
+        validateLeaveDatesAndOverlap(companyId, m.getId(), req.getStartDate(), req.getEndDate());
         WfEmployeeLeave leave = leaveRepository.save(WfEmployeeLeave.builder()
                 .company(m.getCompany())
                 .membership(m)
@@ -162,6 +311,7 @@ public class WorkforceAttendanceService {
                 .status(req.getStatus() != null ? req.getStatus() : LeaveStatus.APPROVED)
                 .reason(req.getReason())
                 .approvedBy(userRepository.findById(actor.getId()).orElse(null))
+                .reviewedAt(Instant.now())
                 .build());
         if (leave.getStatus() == LeaveStatus.APPROVED) {
             LocalDate d = leave.getStartDate();
@@ -170,7 +320,7 @@ public class WorkforceAttendanceService {
                 d = d.plusDays(1);
             }
         }
-        return toLeaveDto(leave);
+        return toLeaveDto(leave, List.of());
     }
 
     /**
@@ -191,8 +341,16 @@ public class WorkforceAttendanceService {
             return rec;
         }
 
-        // 1. Holiday check
-        if (holidayRepository.findByCompanyIdAndHolidayDate(companyId, date).isPresent()) {
+        // 1. Holiday check (active and applicable to employee's department)
+        Optional<WfHoliday> holidayOpt = holidayRepository.findByCompanyIdAndHolidayDate(companyId, date)
+                .filter(h -> !"CANCELLED".equalsIgnoreCase(h.getStatus()))
+                .filter(h -> {
+                    if (h.getApplicableDepartmentIds() == null || h.getApplicableDepartmentIds().isBlank()) return true;
+                    if (member.getDepartment() == null) return false;
+                    return Arrays.asList(h.getApplicableDepartmentIds().split(","))
+                            .contains(member.getDepartment().getId().toString());
+                });
+        if (holidayOpt.isPresent()) {
             rec.setStatus(AttendanceStatus.HOLIDAY);
             rec.setSource(AttendanceSource.HOLIDAY);
             rec.setPayableDayFraction(BigDecimal.ONE);
@@ -496,16 +654,95 @@ public class WorkforceAttendanceService {
                 .build();
     }
 
-    private LeaveDto toLeaveDto(WfEmployeeLeave l) {
+    private void validateLeaveDatesAndOverlap(UUID companyId, UUID membershipId, LocalDate startDate, LocalDate endDate) {
+        if (startDate == null || endDate == null) {
+            throw ApiException.badRequest("Start date and end date are required");
+        }
+        if (endDate.isBefore(startDate)) {
+            throw ApiException.badRequest("End date cannot be earlier than start date");
+        }
+        List<WfEmployeeLeave> overlaps = leaveRepository
+                .findAllByCompanyIdAndMembershipIdAndStartDateLessThanEqualAndEndDateGreaterThanEqual(
+                        companyId, membershipId, endDate, startDate)
+                .stream()
+                .filter(l -> l.getStatus() == LeaveStatus.PENDING || l.getStatus() == LeaveStatus.APPROVED)
+                .toList();
+        if (!overlaps.isEmpty()) {
+            throw ApiException.conflict("Leave dates overlap with an existing pending or approved leave request");
+        }
+    }
+
+    private LeaveBalanceDto buildBalance(String type, int allowance, List<WfEmployeeLeave> leaves) {
+        long used = leaves.stream()
+                .filter(l -> l.getStatus() == LeaveStatus.APPROVED && type.equalsIgnoreCase(l.getLeaveType()))
+                .mapToLong(l -> java.time.temporal.ChronoUnit.DAYS.between(l.getStartDate(), l.getEndDate()) + 1)
+                .sum();
+        long pending = leaves.stream()
+                .filter(l -> l.getStatus() == LeaveStatus.PENDING && type.equalsIgnoreCase(l.getLeaveType()))
+                .mapToLong(l -> java.time.temporal.ChronoUnit.DAYS.between(l.getStartDate(), l.getEndDate()) + 1)
+                .sum();
+        long remaining = "UNPAID".equalsIgnoreCase(type) ? 365 : Math.max(0, allowance - used - pending);
+        return LeaveBalanceDto.builder()
+                .leaveType(type)
+                .annualAllowance(allowance)
+                .usedDays(used)
+                .pendingDays(pending)
+                .remainingDays(remaining)
+                .build();
+    }
+
+    private HolidayDto toHolidayDto(WfHoliday h) {
+        List<UUID> deptIds = new ArrayList<>();
+        if (h.getApplicableDepartmentIds() != null && !h.getApplicableDepartmentIds().isBlank()) {
+            for (String s : h.getApplicableDepartmentIds().split(",")) {
+                try {
+                    deptIds.add(UUID.fromString(s.trim()));
+                } catch (IllegalArgumentException ignored) {}
+            }
+        }
+        return HolidayDto.builder()
+                .id(h.getId())
+                .holidayDate(h.getHolidayDate())
+                .name(h.getName())
+                .optional(h.isOptional())
+                .description(h.getDescription())
+                .holidayType(h.getHolidayType())
+                .status(h.getStatus())
+                .applicableDepartmentIds(deptIds)
+                .build();
+    }
+
+    private LeaveDto toLeaveDto(WfEmployeeLeave l, List<WfEmployeeLeave> companyLeaves) {
+        long days = java.time.temporal.ChronoUnit.DAYS.between(l.getStartDate(), l.getEndDate()) + 1;
+        UUID deptId = l.getMembership().getDepartment() != null ? l.getMembership().getDepartment().getId() : null;
+        String deptName = l.getMembership().getDepartment() != null ? l.getMembership().getDepartment().getName() : null;
+        long conflicts = 0;
+        if (deptId != null && !companyLeaves.isEmpty()) {
+            conflicts = companyLeaves.stream()
+                    .filter(other -> !other.getId().equals(l.getId()))
+                    .filter(other -> other.getStatus() == LeaveStatus.APPROVED || other.getStatus() == LeaveStatus.PENDING)
+                    .filter(other -> other.getMembership().getDepartment() != null
+                            && deptId.equals(other.getMembership().getDepartment().getId()))
+                    .filter(other -> !other.getEndDate().isBefore(l.getStartDate()) && !other.getStartDate().isAfter(l.getEndDate()))
+                    .count();
+        }
         return LeaveDto.builder()
                 .id(l.getId())
                 .membershipId(l.getMembership().getId())
                 .employeeName(l.getMembership().getUser().getFullName())
+                .departmentId(deptId)
+                .departmentName(deptName)
                 .startDate(l.getStartDate())
                 .endDate(l.getEndDate())
+                .daysCount(days)
                 .leaveType(l.getLeaveType())
                 .status(l.getStatus())
                 .reason(l.getReason())
+                .rejectionReason(l.getRejectionReason())
+                .approvedByName(l.getApprovedBy() != null ? l.getApprovedBy().getFullName() : null)
+                .reviewedAt(l.getReviewedAt())
+                .cancelledAt(l.getCancelledAt())
+                .conflictCount(conflicts)
                 .build();
     }
 }

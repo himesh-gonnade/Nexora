@@ -85,8 +85,14 @@ export const platformApi = {
     (await apiClient.get<ApiResponse<PlatformStats>>('/api/v1/companies/stats')).data.data,
   listCompanies: async () =>
     (await apiClient.get<ApiResponse<Company[]>>('/api/v1/companies')).data.data,
+  getCompany: async (id: string) =>
+    (await apiClient.get<ApiResponse<Company>>(`/api/v1/companies/${id}`)).data.data,
   createCompany: async (payload: { name: string; domain?: string; industry?: string; size?: string }) =>
     (await apiClient.post<ApiResponse<Company>>('/api/v1/companies', payload)).data.data,
+  updateCompany: async (id: string, payload: { name: string; domain?: string; industry?: string; size?: string }) =>
+    (await apiClient.put<ApiResponse<Company>>(`/api/v1/companies/${id}`, payload)).data.data,
+  deleteCompany: async (id: string) =>
+    (await apiClient.delete<ApiResponse<Company>>(`/api/v1/companies/${id}`)).data,
   updateCompanyStatus: async (id: string, status: CompanyStatus) =>
     (await apiClient.put<ApiResponse<Company>>(`/api/v1/companies/${id}/status`, { status })).data.data,
   createCompanyAdmin: async (
@@ -95,6 +101,13 @@ export const platformApi = {
   ) => (await apiClient.post(`/api/v1/companies/${companyId}/admins`, payload)).data,
   listCompanyAdmins: async (companyId: string) =>
     (await apiClient.get<ApiResponse<CompanyAdminInfo[]>>(`/api/v1/companies/${companyId}/admins`)).data.data,
+  updateCompanyAdmin: async (
+    companyId: string,
+    membershipId: string,
+    payload: { fullName: string; email: string; phone?: string; status?: 'ACTIVE' | 'INVITED' | 'SUSPENDED' }
+  ) =>
+    (await apiClient.put<ApiResponse<CompanyAdminInfo>>(`/api/v1/companies/${companyId}/admins/${membershipId}`, payload))
+      .data.data,
   deleteCompanyAdmin: async (companyId: string, membershipId: string) => {
     await apiClient.delete(`/api/v1/companies/${companyId}/admins/${membershipId}`);
   },
@@ -972,10 +985,14 @@ export const platformApi = {
     ).data.data,
   listConversionCandidates: async () =>
     (await apiClient.get<ApiResponse<import('../types/platform').ConversionCandidateSummary[]>>('/api/v1/hiring/conversions')).data.data,
+  listEligibleCandidatesForConversion: async () =>
+    (await apiClient.get<ApiResponse<import('../types/platform').EligibleCandidateForConversion[]>>('/api/v1/hiring/conversions/eligible-candidates')).data.data,
   getConversionCandidate: async (offerId: string) =>
     (await apiClient.get<ApiResponse<import('../types/platform').ConversionCandidateSummary>>(`/api/v1/hiring/conversions/${offerId}`)).data.data,
   convertCandidateToEmployee: async (offerId: string, payload: import('../types/platform').ConvertCandidatePayload) =>
     (await apiClient.post<ApiResponse<import('../types/platform').ConvertCandidateResult>>(`/api/v1/hiring/conversions/${offerId}/convert`, payload)).data.data,
+  convertDirectCandidate: async (candidateId: string, payload: import('../types/platform').ConvertCandidatePayload) =>
+    (await apiClient.post<ApiResponse<import('../types/platform').ConvertCandidateResult>>(`/api/v1/hiring/conversions/from-candidate/${candidateId}/convert`, payload)).data.data,
   resendEmployeeActivation: async (offerId: string) =>
     (await apiClient.post<ApiResponse<import('../types/platform').ConvertCandidateResult>>(`/api/v1/hiring/conversions/${offerId}/resend-activation`)).data.data,
 

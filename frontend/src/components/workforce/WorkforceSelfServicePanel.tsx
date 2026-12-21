@@ -7,7 +7,9 @@ import type {
   WfEmployeeSelfDashboard,
   WfPayrollRecord,
   WfProject,
+  WfProjectTask,
   WfWorkReport,
+  WfWorkReportEntry,
 } from '../../types/workforce';
 import { formatDurationHM, formatDurationLong, formatStatusLabel, getStatusBadgeClass } from '../onboarding/onboardingUtils';
 import { PayslipModal } from './PayslipModal';
@@ -23,6 +25,10 @@ interface EntryDraft {
   description: string;
   hours: string;
   minutes: string;
+  progressPercent: string;
+  pendingWork: string;
+  challenges: string;
+  attachmentUrl: string;
   remarks: string;
 }
 
@@ -34,10 +40,25 @@ export const WorkforceSelfServicePanel: React.FC<Props> = ({ onNotify }) => {
   const [attendance, setAttendance] = useState<WfAttendanceRecord[]>([]);
   const [payroll, setPayroll] = useState<WfPayrollRecord[]>([]);
   const [payslipRecord, setPayslipRecord] = useState<WfPayrollRecord | null>(null);
+  const [historyTask, setHistoryTask] = useState<WfProjectTask | null>(null);
+  const [taskHistory, setTaskHistory] = useState<WfWorkReportEntry[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
 
   const [workDate, setWorkDate] = useState(new Date().toISOString().slice(0, 10));
   const [entries, setEntries] = useState<EntryDraft[]>([
-    { projectId: '', taskId: '', activityType: 'PROJECT', description: '', hours: '4', minutes: '0', remarks: '' },
+    {
+      projectId: '',
+      taskId: '',
+      activityType: 'PROJECT',
+      description: '',
+      hours: '4',
+      minutes: '0',
+      progressPercent: '',
+      pendingWork: '',
+      challenges: '',
+      attachmentUrl: '',
+      remarks: '',
+    },
   ]);
 
   const load = useCallback(async () => {
@@ -104,6 +125,10 @@ export const WorkforceSelfServicePanel: React.FC<Props> = ({ onNotify }) => {
             hours: h,
             minutes: m,
             durationMinutes: h * 60 + m,
+            progressPercent: e.progressPercent ? Number(e.progressPercent) : undefined,
+            pendingWork: e.pendingWork.trim() || undefined,
+            challenges: e.challenges.trim() || undefined,
+            attachmentUrl: e.attachmentUrl.trim() || undefined,
             remarks: e.remarks || undefined,
           };
         }),
@@ -126,9 +151,55 @@ export const WorkforceSelfServicePanel: React.FC<Props> = ({ onNotify }) => {
         description: e.description,
         hours: String(Math.floor(e.durationMinutes / 60)),
         minutes: String(e.durationMinutes % 60),
-        remarks: '',
+        progressPercent: e.progressPercent != null ? String(e.progressPercent) : '',
+        pendingWork: e.pendingWork || '',
+        challenges: e.challenges || '',
+        attachmentUrl: e.attachmentUrl || '',
+        remarks: e.remarks || '',
       }))
     );
+  };
+
+  const openTaskHistory = async (task: WfProjectTask) => {
+    setHistoryTask(task);
+    setLoadingHistory(true);
+    try {
+      setTaskHistory(await workforceApi.listTaskReports(task.id));
+    } catch {
+      setTaskHistory([]);
+      onNotify('error', 'Failed to load task reporting history');
+    } finally {
+      setLoadingHistory(false);
+    }
+  };
+
+  const startTaskWork = async (task: WfProjectTask) => {
+    try {
+      await workforceApi.updateTask(task.id, { status: 'IN_PROGRESS' });
+      onNotify('success', `Started work on "${task.title}"`);
+      await load();
+    } catch {
+      onNotify('error', 'Failed to update task status');
+    }
+  };
+
+  const prefillReportForTask = (projectId: string, taskId: string) => {
+    setEntries([
+      {
+        projectId,
+        taskId,
+        activityType: 'PROJECT',
+        description: '',
+        hours: '2',
+        minutes: '0',
+        progressPercent: '',
+        pendingWork: '',
+        challenges: '',
+        attachmentUrl: '',
+        remarks: '',
+      },
+    ]);
+    setTab('reports');
   };
 
   return (
@@ -190,11 +261,55 @@ export const WorkforceSelfServicePanel: React.FC<Props> = ({ onNotify }) => {
                   <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${getStatusBadgeClass(p.status)}`}>{formatStatusLabel(p.status)}</span>
                 </div>
                 <div className="text-slate-500">Manager: {p.managerName || '—'} {p.deadline ? `· Due ${p.deadline}` : ''}</div>
-                <div className="pt-2 space-y-1">
+                <div className="pt-2 space-y-2">
                   {p.tasks.map((t) => (
-                    <div key={t.id} className="flex items-center justify-between py-1 border-t border-slate-100">
-                      <span>{t.title}</span>
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${getStatusBadgeClass(t.status)}`}>{formatStatusLabel(t.status)}</span>
+                    <div key={t.id} className="py-2 border-t border-slate-100 space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="font-medium text-slate-900">
+                          {t.title}
+                          {t.overdue && (
+                            <span className="ml-2 px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 text-[10px] font-semibold">
+                              Overdue
+                            </span>
+                          )}
+                        </div>
+                        <span className={`inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-medium ${getStatusBadgeClass(t.status)}`}>
+                          {formatStatusLabel(t.status)} ({t.progressPercent}%)
+                        </span>
+                      </div>
+                      {t.dueDate && <div className="text-[11px] text-slate-500">Due: {t.dueDate}</div>}
+                      {t.feedback && (
+                        <div className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded px-2 py-1">
+                          Manager Feedback: {t.feedback}
+                        </div>
+                      )}
+                      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                        {(t.status === 'PENDING' || t.status === 'ASSIGNED' || t.status === 'REVISION_REQUIRED') && (
+                          <button
+                            type="button"
+                            onClick={() => void startTaskWork(t)}
+                            className="px-2 py-1 rounded border border-indigo-200 bg-indigo-50 text-indigo-700 text-[11px] font-medium hover:bg-indigo-100"
+                          >
+                            Start Work
+                          </button>
+                        )}
+                        {t.status !== 'COMPLETED' && (
+                          <button
+                            type="button"
+                            onClick={() => prefillReportForTask(p.id, t.id)}
+                            className="px-2 py-1 rounded bg-brand-600 text-white text-[11px] font-medium hover:bg-brand-700"
+                          >
+                            Submit Work Report
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void openTaskHistory(t)}
+                          className="px-2 py-1 rounded border border-slate-200 text-slate-600 text-[11px] font-medium hover:bg-slate-50"
+                        >
+                          Reports ({t.reportCount ?? 0})
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -327,6 +442,64 @@ export const WorkforceSelfServicePanel: React.FC<Props> = ({ onNotify }) => {
                     </div>
                   </div>
 
+                  <div className="md:col-span-12 grid grid-cols-1 sm:grid-cols-4 gap-2 pt-1 border-t border-slate-200/70">
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600">Progress % (0-100)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={entry.progressPercent}
+                        onChange={(e) => {
+                          const n = [...entries];
+                          n[idx].progressPercent = e.target.value;
+                          setEntries(n);
+                        }}
+                        placeholder="e.g. 75"
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600">Pending Work</label>
+                      <input
+                        value={entry.pendingWork}
+                        onChange={(e) => {
+                          const n = [...entries];
+                          n[idx].pendingWork = e.target.value;
+                          setEntries(n);
+                        }}
+                        placeholder="Remaining items..."
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600">Challenges / Blockers</label>
+                      <input
+                        value={entry.challenges}
+                        onChange={(e) => {
+                          const n = [...entries];
+                          n[idx].challenges = e.target.value;
+                          setEntries(n);
+                        }}
+                        placeholder="Any blockers..."
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-600">Attachment / Link</label>
+                      <input
+                        value={entry.attachmentUrl}
+                        onChange={(e) => {
+                          const n = [...entries];
+                          n[idx].attachmentUrl = e.target.value;
+                          setEntries(n);
+                        }}
+                        placeholder="https://... (optional)"
+                        className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
+                      />
+                    </div>
+                  </div>
+
                   <div className="md:col-span-1 flex items-center justify-between md:justify-end gap-2 pb-1">
                     <span className="text-[11px] font-semibold text-indigo-700">{formatDurationHM(entryTotalMins)}</span>
                     {entries.length > 1 && (
@@ -343,7 +516,24 @@ export const WorkforceSelfServicePanel: React.FC<Props> = ({ onNotify }) => {
               <div className="flex items-center gap-3">
                 <button
                   type="button"
-                  onClick={() => setEntries([...entries, { projectId: '', taskId: '', activityType: 'PROJECT', description: '', hours: '2', minutes: '0', remarks: '' }])}
+                  onClick={() =>
+                    setEntries([
+                      ...entries,
+                      {
+                        projectId: '',
+                        taskId: '',
+                        activityType: 'PROJECT',
+                        description: '',
+                        hours: '2',
+                        minutes: '0',
+                        progressPercent: '',
+                        pendingWork: '',
+                        challenges: '',
+                        attachmentUrl: '',
+                        remarks: '',
+                      },
+                    ])
+                  }
                   className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-medium hover:bg-slate-50"
                 >
                   <Plus className="h-3.5 w-3.5" /> Add Another Entry
@@ -465,6 +655,40 @@ export const WorkforceSelfServicePanel: React.FC<Props> = ({ onNotify }) => {
         </div>
       )}
       {payslipRecord && <PayslipModal record={payslipRecord} onClose={() => setPayslipRecord(null)} />}
+      {historyTask && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" onClick={() => setHistoryTask(null)}>
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-2xl w-full max-h-[85vh] flex flex-col shadow-xl overflow-hidden" onClick={(e) => e.stopPropagation()}>
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Task Reporting History</h3>
+                <p className="text-xs text-slate-500">{historyTask.title} · {formatStatusLabel(historyTask.status)} ({historyTask.progressPercent}%)</p>
+              </div>
+              <button type="button" onClick={() => setHistoryTask(null)} className="text-xs font-semibold text-slate-500 hover:text-slate-800">Close</button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-5 space-y-3 text-xs">
+              {loadingHistory ? (
+                <div className="py-8 text-center text-slate-400">Loading reports...</div>
+              ) : taskHistory.length === 0 ? (
+                <div className="py-8 text-center text-slate-400">No daily work reports submitted for this task yet.</div>
+              ) : (
+                taskHistory.map((h) => (
+                  <div key={h.id} className="p-3.5 rounded-xl border border-slate-200 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-900">{h.workDate || 'Report'} · {formatDurationHM(h.durationMinutes)}</span>
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${getStatusBadgeClass(h.status)}`}>{formatStatusLabel(h.status)}</span>
+                    </div>
+                    <p className="text-slate-700">{h.description}</p>
+                    {h.progressPercent != null && <div className="text-indigo-700">Progress Reported: {h.progressPercent}%</div>}
+                    {h.pendingWork && <div className="text-slate-600">Pending Work: {h.pendingWork}</div>}
+                    {h.challenges && <div className="text-amber-700">Challenges: {h.challenges}</div>}
+                    {h.feedback && <div className="text-rose-700 bg-rose-50 border border-rose-200 rounded px-2 py-1">Feedback: {h.feedback}</div>}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

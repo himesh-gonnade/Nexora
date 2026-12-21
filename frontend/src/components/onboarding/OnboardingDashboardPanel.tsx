@@ -19,6 +19,7 @@ import type {
   OnboardingStageConfig,
 } from '../../types/platform';
 import { formatStatusLabel, getInitials, getStatusBadgeClass } from './onboardingUtils';
+import { ScrollableTableWrapper } from '../common/ScrollableTableWrapper';
 
 interface Props {
   departments: Department[];
@@ -225,7 +226,7 @@ export const OnboardingDashboardPanel: React.FC<Props> = ({
 
       {/* Main Employee Onboarding Table */}
       <div className="bg-white rounded-xl border border-slate-200/90 overflow-hidden">
-        <div className="overflow-x-auto">
+        <ScrollableTableWrapper>
           <table className="w-full text-left text-sm">
             <thead className="bg-slate-50/80 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
               <tr>
@@ -288,13 +289,13 @@ export const OnboardingDashboardPanel: React.FC<Props> = ({
                         <span className="text-xs font-medium text-slate-700 tabular-nums">{row.completionPercentage}%</span>
                       </div>
                     </td>
-                    <td className="px-4 py-3.5">
-                      <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-medium">
+                    <td className="px-4 py-3.5 whitespace-nowrap">
+                      <span className="inline-flex items-center whitespace-nowrap px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-[11px] font-medium leading-none">
                         {row.responsiblePerson}
                       </span>
                     </td>
-                    <td className="px-4 py-3.5">
-                      <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium ${getStatusBadgeClass(row.status)}`}>
+                    <td className="px-4 py-3.5 whitespace-nowrap">
+                      <span className={`inline-flex items-center whitespace-nowrap px-2.5 py-1 rounded-full text-[11px] font-medium leading-none ${getStatusBadgeClass(row.status)}`}>
                         {formatStatusLabel(row.status)}
                       </span>
                     </td>
@@ -308,7 +309,7 @@ export const OnboardingDashboardPanel: React.FC<Props> = ({
               )}
             </tbody>
           </table>
-        </div>
+        </ScrollableTableWrapper>
       </div>
 
       {/* Actionable Bottom Sections */}

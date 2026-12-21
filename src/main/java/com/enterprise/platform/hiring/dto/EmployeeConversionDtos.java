@@ -124,4 +124,28 @@ public class EmployeeConversionDtos {
         private String activationLink;
         private Instant activationExpiresAt;
     }
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class EligibleCandidateDto {
+        private UUID candidateId;
+        private String fullName;
+        private String email;
+        private String phone;
+        private String location;
+        private String appliedPosition;
+        private UUID departmentId;
+        private String departmentName;
+        private String recruitmentStatus;
+        private boolean offerAccepted;
+        private boolean alreadyConverted;
+        private String skills;
+        private Integer experienceYears;
+        private String highestEducation;
+        private String linkedinUrl;
+        private UUID applicationId;
+        private UUID offerId;
+    }
 }

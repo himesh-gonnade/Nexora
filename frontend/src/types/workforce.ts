@@ -1,6 +1,17 @@
 export type ProjectStatus = 'NOT_STARTED' | 'IN_PROGRESS' | 'ON_HOLD' | 'COMPLETED' | 'CANCELLED';
 export type WorkPriority = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
-export type ProjectTaskStatus = 'PENDING' | 'IN_PROGRESS' | 'SUBMITTED_FOR_REVIEW' | 'APPROVED' | 'REJECTED' | 'COMPLETED';
+export type ProjectTaskStatus =
+  | 'PENDING'
+  | 'ASSIGNED'
+  | 'IN_PROGRESS'
+  | 'REPORT_SUBMITTED'
+  | 'UNDER_REVIEW'
+  | 'SUBMITTED_FOR_REVIEW'
+  | 'REVISION_REQUIRED'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'COMPLETED'
+  | 'OVERDUE';
 export type MilestoneStatus = 'PENDING' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'PAID';
 export type ActivityType = 'PROJECT' | 'TEAM_MEETING' | 'TRAINING' | 'DOCUMENTATION' | 'ADMIN' | 'OTHER_INTERNAL';
 export type WorkReportStatus = 'DRAFT' | 'SUBMITTED' | 'APPROVED' | 'REJECTED' | 'CORRECTION_REQUESTED' | 'FINALIZED';
@@ -61,6 +72,21 @@ export interface WfProjectTask {
   hasAttachment?: boolean;
   createdByName?: string;
   createdAt?: string;
+  overdue?: boolean;
+  reviewedByName?: string;
+  reviewedAt?: string;
+  completedAt?: string;
+  reportCount?: number;
+}
+
+export interface WfTaskOverview {
+  totalTasks: number;
+  assignedCount: number;
+  inProgressCount: number;
+  pendingReviewCount: number;
+  revisionRequiredCount: number;
+  completedCount: number;
+  overdueCount: number;
 }
 
 export interface WfProjectDocument {
@@ -132,10 +158,15 @@ export interface WfWorkReportEntry {
   deliverableNotes?: string;
   attachmentUrl?: string;
   remarks?: string;
+  pendingWork?: string;
+  challenges?: string;
+  workDate?: string;
+  employeeName?: string;
   approverName?: string;
   status: WorkEntryStatus;
   feedback?: string;
   reviewedByName?: string;
+  reviewedAt?: string;
 }
 
 export interface WfWorkReport {
@@ -182,17 +213,37 @@ export interface WfHoliday {
   holidayDate: string;
   name: string;
   optional: boolean;
+  description?: string;
+  holidayType?: string;
+  status?: string;
+  applicableDepartmentIds?: string[];
+}
+
+export interface WfLeaveBalance {
+  leaveType: string;
+  annualAllowance: number;
+  usedDays: number;
+  pendingDays: number;
+  remainingDays: number;
 }
 
 export interface WfLeave {
   id: string;
   membershipId: string;
   employeeName: string;
+  departmentId?: string;
+  departmentName?: string;
   startDate: string;
   endDate: string;
+  daysCount?: number;
   leaveType: string;
   status: string;
   reason?: string;
+  rejectionReason?: string;
+  approvedByName?: string;
+  reviewedAt?: string;
+  cancelledAt?: string;
+  conflictCount?: number;
 }
 
 export interface WfAttendanceRecord {

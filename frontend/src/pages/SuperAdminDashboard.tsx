@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Building2, Layers, ShieldAlert, UserPlus, Plus, CheckSquare, Trash2 } from 'lucide-react';
+import { Building2, Layers, ShieldAlert, UserPlus, Plus, CheckSquare, Trash2, Eye, Pencil, X } from 'lucide-react';
 import { AppShell, type ToastMessage } from '../components/AppShell';
+import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal';
+import { ScrollableTableWrapper } from '../components/common/ScrollableTableWrapper';
 import { platformApi } from '../api/platformApi';
 import type {
   AuditLog,
@@ -25,12 +27,31 @@ export const SuperAdminDashboard: React.FC = () => {
   const [newDomain, setNewDomain] = useState('');
   const [newIndustry, setNewIndustry] = useState('');
 
-  // Company Admins (company-wise list + add + delete)
+  // View / Edit / Delete Company modals
+  const [viewingCompany, setViewingCompany] = useState<Company | null>(null);
+  const [editingCompany, setEditingCompany] = useState<Company | null>(null);
+  const [editCompName, setEditCompName] = useState('');
+  const [editCompDomain, setEditCompDomain] = useState('');
+  const [editCompIndustry, setEditCompIndustry] = useState('');
+  const [editCompSize, setEditCompSize] = useState('');
+  const [savingCompanyEdit, setSavingCompanyEdit] = useState(false);
+  const [deletingCompany, setDeletingCompany] = useState<Company | null>(null);
+  const [busyDeleteCompany, setBusyDeleteCompany] = useState(false);
+
+  // Company Admins (company-wise list + add + edit + delete)
   const [selectedCompanyId, setSelectedCompanyId] = useState<string>('');
   const [companyAdmins, setCompanyAdmins] = useState<CompanyAdminInfo[]>([]);
   const [adminName, setAdminName] = useState('');
   const [adminEmail, setAdminEmail] = useState('');
   const [adminPassword, setAdminPassword] = useState('');
+  const [editingAdmin, setEditingAdmin] = useState<CompanyAdminInfo | null>(null);
+  const [editAdminName, setEditAdminName] = useState('');
+  const [editAdminEmail, setEditAdminEmail] = useState('');
+  const [editAdminPhone, setEditAdminPhone] = useState('');
+  const [editAdminStatus, setEditAdminStatus] = useState<'ACTIVE' | 'INVITED' | 'SUSPENDED'>('ACTIVE');
+  const [savingAdminEdit, setSavingAdminEdit] = useState(false);
+  const [deletingAdmin, setDeletingAdmin] = useState<CompanyAdminInfo | null>(null);
+  const [busyDeleteAdmin, setBusyDeleteAdmin] = useState(false);
 
   // Module assignment (company-wise assigned modules + add/remove + custom module)
   const [moduleTargetCompanyId, setModuleTargetCompanyId] = useState<string>('');
@@ -270,7 +291,7 @@ export const SuperAdminDashboard: React.FC = () => {
             </div>
           </form>
 
-          <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+          <ScrollableTableWrapper className="bg-white rounded-xl border border-slate-200">
             <table className="w-full text-sm text-left">
               <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
                 <tr>
@@ -278,18 +299,18 @@ export const SuperAdminDashboard: React.FC = () => {
                   <th className="px-4 py-3 font-medium">Slug</th>
                   <th className="px-4 py-3 font-medium">Industry</th>
                   <th className="px-4 py-3 font-medium">Status</th>
-                  <th className="px-4 py-3 font-medium">Actions</th>
+                  <th className="px-4 py-3 font-medium text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
                 {companies.map((c) => (
-                  <tr key={c.id}>
+                  <tr key={c.id} className="hover:bg-slate-50/70">
                     <td className="px-4 py-3 font-medium text-slate-900">{c.name}</td>
                     <td className="px-4 py-3 font-mono text-xs text-slate-500">{c.slug}</td>
                     <td className="px-4 py-3 text-slate-600">{c.industry || '—'}</td>
-                    <td className="px-4 py-3">
+                    <td className="px-4 py-3 whitespace-nowrap">
                       <span
-                        className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+                        className={`inline-flex items-center whitespace-nowrap px-2.5 py-0.5 rounded-full text-xs font-medium ${
                           c.status === 'ACTIVE'
                             ? 'bg-emerald-100 text-emerald-700'
                             : c.status === 'SUSPENDED'
@@ -300,29 +321,63 @@ export const SuperAdminDashboard: React.FC = () => {
                         {c.status}
                       </span>
                     </td>
-                    <td className="px-4 py-3 flex gap-2">
-                      {c.status !== 'ACTIVE' && (
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center justify-end gap-1.5">
                         <button
-                          onClick={() => void handleStatusChange(c.id, 'ACTIVE')}
-                          className="text-xs px-2.5 py-1 rounded bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                          type="button"
+                          onClick={() => setViewingCompany(c)}
+                          className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                          title="View company details"
                         >
-                          Activate
+                          <Eye className="h-3.5 w-3.5" /> View
                         </button>
-                      )}
-                      {c.status !== 'SUSPENDED' && (
                         <button
-                          onClick={() => void handleStatusChange(c.id, 'SUSPENDED')}
-                          className="text-xs px-2.5 py-1 rounded bg-amber-50 text-amber-700 hover:bg-amber-100"
+                          type="button"
+                          onClick={() => {
+                            setEditingCompany(c);
+                            setEditCompName(c.name);
+                            setEditCompDomain(c.domain || '');
+                            setEditCompIndustry(c.industry || '');
+                            setEditCompSize(c.size || '');
+                          }}
+                          className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                          title="Edit company details"
                         >
-                          Suspend
+                          <Pencil className="h-3.5 w-3.5" /> Edit
                         </button>
-                      )}
+                        {c.status !== 'ACTIVE' && (
+                          <button
+                            type="button"
+                            onClick={() => void handleStatusChange(c.id, 'ACTIVE')}
+                            className="text-xs px-2.5 py-1 rounded bg-emerald-50 text-emerald-700 hover:bg-emerald-100 font-medium"
+                          >
+                            Activate
+                          </button>
+                        )}
+                        {c.status !== 'SUSPENDED' && (
+                          <button
+                            type="button"
+                            onClick={() => void handleStatusChange(c.id, 'SUSPENDED')}
+                            className="text-xs px-2.5 py-1 rounded bg-amber-50 text-amber-700 hover:bg-amber-100 font-medium"
+                          >
+                            Suspend
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setDeletingCompany(c)}
+                          className="inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded bg-red-50 text-red-700 hover:bg-red-100 font-medium"
+                          title="Delete / Deactivate company"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" /> Delete
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollableTableWrapper>
         </div>
       )}
 
@@ -397,13 +452,30 @@ export const SuperAdminDashboard: React.FC = () => {
                         {admin.joinedAt ? ` · Joined ${new Date(admin.joinedAt).toLocaleDateString()}` : ''}
                       </div>
                     </div>
-                    <button
-                      onClick={() => void handleDeleteAdmin(admin.membershipId)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-red-50 px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      Delete
-                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingAdmin(admin);
+                          setEditAdminName(admin.fullName);
+                          setEditAdminEmail(admin.email);
+                          setEditAdminPhone(admin.phone || '');
+                          setEditAdminStatus((admin.status as 'ACTIVE' | 'INVITED' | 'SUSPENDED') || 'ACTIVE');
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeletingAdmin(admin)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-red-50 px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Delete
+                      </button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -575,7 +647,7 @@ export const SuperAdminDashboard: React.FC = () => {
       )}
 
       {activeTab === 'audit' && (
-        <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+        <ScrollableTableWrapper className="bg-white rounded-xl border border-slate-200">
           <table className="w-full text-sm text-left">
             <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
               <tr>
@@ -598,8 +670,266 @@ export const SuperAdminDashboard: React.FC = () => {
               ))}
             </tbody>
           </table>
+        </ScrollableTableWrapper>
+      )}
+
+      {/* View Company Details Modal */}
+      {viewingCompany && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" onClick={() => setViewingCompany(null)}>
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-lg w-full shadow-xl overflow-hidden" onClick={(e) => e.stopPropagation()}>
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">{viewingCompany.name}</h3>
+                <p className="text-xs font-mono text-slate-500">{viewingCompany.slug}</p>
+              </div>
+              <button type="button" onClick={() => setViewingCompany(null)} className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4 text-sm">
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <div className="text-xs text-slate-500">Status</div>
+                  <div className="font-semibold text-slate-900 mt-0.5">{viewingCompany.status}</div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-500">Domain</div>
+                  <div className="font-medium text-slate-900 mt-0.5">{viewingCompany.domain || '—'}</div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-500">Industry</div>
+                  <div className="font-medium text-slate-900 mt-0.5">{viewingCompany.industry || '—'}</div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-500">Company Size</div>
+                  <div className="font-medium text-slate-900 mt-0.5">{viewingCompany.size || '—'}</div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-500">Members / Admins</div>
+                  <div className="font-medium text-slate-900 mt-0.5">
+                    {viewingCompany.memberCount ?? 0} members · {viewingCompany.adminCount ?? 0} admins
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-500">Enabled Modules</div>
+                  <div className="font-medium text-slate-900 mt-0.5">{viewingCompany.enabledModuleCount ?? 0} modules</div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-500">Created At</div>
+                  <div className="text-xs text-slate-700 mt-0.5">{new Date(viewingCompany.createdAt).toLocaleString()}</div>
+                </div>
+                {viewingCompany.updatedAt && (
+                  <div>
+                    <div className="text-xs text-slate-500">Last Updated</div>
+                    <div className="text-xs text-slate-700 mt-0.5">{new Date(viewingCompany.updatedAt).toLocaleString()}</div>
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className="px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = viewingCompany;
+                  setViewingCompany(null);
+                  setEditingCompany(target);
+                  setEditCompName(target.name);
+                  setEditCompDomain(target.domain || '');
+                  setEditCompIndustry(target.industry || '');
+                  setEditCompSize(target.size || '');
+                }}
+                className="px-4 py-2 rounded-lg bg-brand-600 text-white text-xs font-semibold hover:bg-brand-700"
+              >
+                Edit Company
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewingCompany(null)}
+                className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold hover:bg-slate-50"
+              >
+                Close
+              </button>
+            </div>
+          </div>
         </div>
       )}
+
+      {/* Edit Company Modal */}
+      {editingCompany && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" onClick={() => setEditingCompany(null)}>
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSavingCompanyEdit(true);
+              try {
+                await platformApi.updateCompany(editingCompany.id, {
+                  name: editCompName.trim(),
+                  domain: editCompDomain.trim() || undefined,
+                  industry: editCompIndustry.trim() || undefined,
+                  size: editCompSize.trim() || undefined,
+                });
+                setToast({ type: 'success', text: 'Company updated successfully' });
+                setEditingCompany(null);
+                await loadData();
+              } catch (err: unknown) {
+                setToast({ type: 'error', text: err instanceof Error ? err.message : 'Failed to update company' });
+              } finally {
+                setSavingCompanyEdit(false);
+              }
+            }}
+            className="bg-white rounded-2xl border border-slate-200 max-w-md w-full shadow-xl overflow-hidden"
+          >
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+              <h3 className="text-base font-bold text-slate-900">Edit Company</h3>
+              <button type="button" onClick={() => setEditingCompany(null)} className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-6 space-y-3 text-sm">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Company Name *</label>
+                <input required value={editCompName} onChange={(e) => setEditCompName(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Domain</label>
+                <input value={editCompDomain} onChange={(e) => setEditCompDomain(e.target.value)} placeholder="e.g. acme.com" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Industry</label>
+                <input value={editCompIndustry} onChange={(e) => setEditCompIndustry(e.target.value)} placeholder="e.g. Technology" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Company Size</label>
+                <input value={editCompSize} onChange={(e) => setEditCompSize(e.target.value)} placeholder="e.g. 50-200" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              </div>
+            </div>
+            <div className="px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex justify-end gap-2">
+              <button type="button" onClick={() => setEditingCompany(null)} className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700">
+                Cancel
+              </button>
+              <button type="submit" disabled={savingCompanyEdit} className="px-4 py-2 rounded-lg bg-brand-600 text-white text-xs font-semibold hover:bg-brand-700 disabled:opacity-50">
+                {savingCompanyEdit ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Edit Company Admin Modal */}
+      {editingAdmin && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" onClick={() => setEditingAdmin(null)}>
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setSavingAdminEdit(true);
+              try {
+                await platformApi.updateCompanyAdmin(editingAdmin.companyId, editingAdmin.membershipId, {
+                  fullName: editAdminName.trim(),
+                  email: editAdminEmail.trim(),
+                  phone: editAdminPhone.trim() || undefined,
+                  status: editAdminStatus,
+                });
+                setToast({ type: 'success', text: 'Company Admin updated successfully' });
+                setEditingAdmin(null);
+                if (selectedCompanyId) {
+                  await loadCompanyAdmins(selectedCompanyId);
+                }
+              } catch (err: unknown) {
+                setToast({ type: 'error', text: err instanceof Error ? err.message : 'Failed to update Company Admin' });
+              } finally {
+                setSavingAdminEdit(false);
+              }
+            }}
+            className="bg-white rounded-2xl border border-slate-200 max-w-md w-full shadow-xl overflow-hidden"
+          >
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Edit Company Admin</h3>
+                <p className="text-xs text-slate-500">{editingAdmin.companyName}</p>
+              </div>
+              <button type="button" onClick={() => setEditingAdmin(null)} className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-6 space-y-3 text-sm">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Full Name *</label>
+                <input required value={editAdminName} onChange={(e) => setEditAdminName(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Email Address *</label>
+                <input required type="email" value={editAdminEmail} onChange={(e) => setEditAdminEmail(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Phone</label>
+                <input value={editAdminPhone} onChange={(e) => setEditAdminPhone(e.target.value)} placeholder="Contact phone" className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Membership Status</label>
+                <select value={editAdminStatus} onChange={(e) => setEditAdminStatus(e.target.value as 'ACTIVE' | 'INVITED' | 'SUSPENDED')} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white">
+                  <option value="ACTIVE">ACTIVE</option>
+                  <option value="INVITED">INVITED</option>
+                  <option value="SUSPENDED">SUSPENDED</option>
+                </select>
+              </div>
+            </div>
+            <div className="px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex justify-end gap-2">
+              <button type="button" onClick={() => setEditingAdmin(null)} className="px-4 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700">
+                Cancel
+              </button>
+              <button type="submit" disabled={savingAdminEdit} className="px-4 py-2 rounded-lg bg-brand-600 text-white text-xs font-semibold hover:bg-brand-700 disabled:opacity-50">
+                {savingAdminEdit ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Delete Company Confirmation */}
+      <ConfirmDeleteModal
+        open={Boolean(deletingCompany)}
+        title="Delete / Deactivate Company"
+        message={`Are you sure you want to delete "${deletingCompany?.name}"? To preserve historical tenant records and prevent data loss, companies with existing members or business data will be deactivated (set to INACTIVE).`}
+        confirmLabel="Confirm Delete"
+        busy={busyDeleteCompany}
+        onCancel={() => setDeletingCompany(null)}
+        onConfirm={async () => {
+          if (!deletingCompany) return;
+          setBusyDeleteCompany(true);
+          try {
+            const res = await platformApi.deleteCompany(deletingCompany.id);
+            setToast({ type: 'success', text: res.message || 'Company deactivated' });
+            setDeletingCompany(null);
+            await loadData();
+          } catch (err: unknown) {
+            setToast({ type: 'error', text: err instanceof Error ? err.message : 'Failed to delete company' });
+          } finally {
+            setBusyDeleteCompany(false);
+          }
+        }}
+      />
+
+      {/* Delete Company Admin Confirmation */}
+      <ConfirmDeleteModal
+        open={Boolean(deletingAdmin)}
+        title="Remove Company Admin"
+        message={`Are you sure you want to remove "${deletingAdmin?.fullName}" (${deletingAdmin?.email}) as Company Admin from ${deletingAdmin?.companyName}?`}
+        confirmLabel="Remove Admin"
+        busy={busyDeleteAdmin}
+        onCancel={() => setDeletingAdmin(null)}
+        onConfirm={async () => {
+          if (!deletingAdmin) return;
+          setBusyDeleteAdmin(true);
+          try {
+            await handleDeleteAdmin(deletingAdmin.membershipId);
+            setDeletingAdmin(null);
+          } finally {
+            setBusyDeleteAdmin(false);
+          }
+        }}
+      />
     </AppShell>
   );
 };

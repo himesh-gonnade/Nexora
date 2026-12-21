@@ -41,6 +41,7 @@ public class WorkforceProjectService {
     private final WfProjectMilestoneRepository milestoneRepository;
     private final WfProjectDocumentRepository documentRepository;
     private final WfProjectActivityRepository activityRepository;
+    private final WfWorkReportEntryRepository workReportEntryRepository;
     private final AuditService auditService;
 
     private void validateProjectDates(LocalDate startDate, LocalDate deadline) {
@@ -239,7 +240,8 @@ public class WorkforceProjectService {
                 .dueDate(req.getDueDate())
                 .estimatedHours(req.getEstimatedHours() != null ? req.getEstimatedHours() : BigDecimal.ZERO)
                 .priority(req.getPriority() != null ? req.getPriority() : WorkPriority.MEDIUM)
-                .status(req.getStatus() != null ? req.getStatus() : ProjectTaskStatus.PENDING)
+                .status(req.getStatus() != null ? req.getStatus()
+                        : (assignee != null ? ProjectTaskStatus.ASSIGNED : ProjectTaskStatus.PENDING))
                 .progressPercent(req.getProgressPercent() != null ? Math.max(0, Math.min(100, req.getProgressPercent())) : 0)
                 .feedback(req.getFeedback())
                 .createdBy(creator)
@@ -258,9 +260,14 @@ public class WorkforceProjectService {
             if (task.getAssignee() == null || !task.getAssignee().getId().equals(me.getId())) {
                 throw ApiException.forbidden("You can only update your own assigned tasks");
             }
-            if (req.getProgressPercent() != null) task.setProgressPercent(Math.max(0, Math.min(100, req.getProgressPercent())));
-            if (req.getStatus() == ProjectTaskStatus.IN_PROGRESS || req.getStatus() == ProjectTaskStatus.SUBMITTED_FOR_REVIEW || req.getStatus() == ProjectTaskStatus.COMPLETED) {
-                task.setStatus(req.getStatus());
+            if (req.getStatus() == ProjectTaskStatus.COMPLETED || req.getStatus() == ProjectTaskStatus.APPROVED) {
+                throw ApiException.badRequest("Tasks cannot be marked as completed directly. Submit a daily work report for manager approval.");
+            }
+            if (req.getProgressPercent() != null) {
+                task.setProgressPercent(Math.max(0, Math.min(99, req.getProgressPercent())));
+            }
+            if (req.getStatus() == ProjectTaskStatus.IN_PROGRESS) {
+                task.setStatus(ProjectTaskStatus.IN_PROGRESS);
             }
         } else {
             if (req.getTitle() != null && !req.getTitle().isBlank()) task.setTitle(req.getTitle().trim());
@@ -369,7 +376,7 @@ public class WorkforceProjectService {
                     .dueDate(req.getDueDate())
                     .estimatedHours(req.getEstimatedHours() != null ? req.getEstimatedHours() : BigDecimal.ZERO)
                     .priority(req.getPriority() != null ? req.getPriority() : WorkPriority.MEDIUM)
-                    .status(req.getStatus() != null ? req.getStatus() : ProjectTaskStatus.PENDING)
+                    .status(req.getStatus() != null ? req.getStatus() : ProjectTaskStatus.ASSIGNED)
                     .progressPercent(0)
                     .attachmentName(attachmentName)
                     .attachmentContentType(attachmentMime)
@@ -393,7 +400,7 @@ public class WorkforceProjectService {
                     .dueDate(req.getDueDate())
                     .estimatedHours(req.getEstimatedHours() != null ? req.getEstimatedHours() : BigDecimal.ZERO)
                     .priority(req.getPriority() != null ? req.getPriority() : WorkPriority.MEDIUM)
-                    .status(req.getStatus() != null ? req.getStatus() : ProjectTaskStatus.PENDING)
+                    .status(req.getStatus() != null ? req.getStatus() : ProjectTaskStatus.ASSIGNED)
                     .progressPercent(0)
                     .attachmentName(attachmentName)
                     .attachmentContentType(attachmentMime)
@@ -620,7 +627,93 @@ public class WorkforceProjectService {
                 .build();
     }
 
+    @Transactional(readOnly = true)
+    public List<WorkReportEntryDto> listTaskReports(UUID taskId, UserPrincipal actor, boolean canManage) {
+        UUID companyId = TenantContext.requireCompanyId();
+        WfProjectTask task = taskRepository.findByIdAndCompanyId(taskId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Task not found"));
+        if (!canManage) {
+            CompanyMembership me = requireMembership(companyId, actor.getId());
+            if (task.getAssignee() == null || !task.getAssignee().getId().equals(me.getId())) {
+                throw ApiException.forbidden("You can only view reports for your own assigned tasks");
+            }
+        }
+        return workReportEntryRepository.findAllByTaskIdAndCompanyIdOrderByCreatedAtDesc(taskId, companyId).stream()
+                .map(e -> WorkReportEntryDto.builder()
+                        .id(e.getId())
+                        .projectId(e.getProject() != null ? e.getProject().getId() : null)
+                        .projectName(e.getProject() != null ? e.getProject().getName() : null)
+                        .taskId(taskId)
+                        .taskTitle(task.getTitle())
+                        .activityType(e.getActivityType())
+                        .description(e.getDescription())
+                        .durationMinutes(e.getDurationMinutes())
+                        .progressPercent(e.getProgressPercent())
+                        .deliverableNotes(e.getDeliverableNotes())
+                        .attachmentUrl(e.getAttachmentUrl())
+                        .remarks(e.getRemarks())
+                        .pendingWork(e.getPendingWork())
+                        .challenges(e.getChallenges())
+                        .workDate(e.getReport().getWorkDate())
+                        .employeeName(e.getReport().getMembership().getUser().getFullName())
+                        .approverUserId(e.getApproverUser() != null ? e.getApproverUser().getId() : null)
+                        .approverName(e.getApproverUser() != null ? e.getApproverUser().getFullName() : null)
+                        .status(e.getStatus())
+                        .feedback(e.getFeedback())
+                        .reviewedByName(e.getReviewedBy() != null ? e.getReviewedBy().getFullName() : null)
+                        .reviewedAt(e.getReviewedAt())
+                        .build())
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public TaskOverviewDto getTaskOverview(UserPrincipal actor, boolean canManage) {
+        UUID companyId = TenantContext.requireCompanyId();
+        List<WfProjectTask> tasks;
+        if (canManage) {
+            tasks = taskRepository.findAllByCompanyIdAndProjectIsNullOrderByCreatedAtDesc(companyId);
+            // Include project tasks too
+            List<WfProjectTask> allProjectTasks = projectRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId).stream()
+                    .flatMap(p -> taskRepository.findAllByProjectIdOrderByCreatedAtAsc(p.getId()).stream())
+                    .toList();
+            List<WfProjectTask> combined = new ArrayList<>(tasks);
+            combined.addAll(allProjectTasks);
+            tasks = combined;
+        } else {
+            CompanyMembership me = requireMembership(companyId, actor.getId());
+            tasks = taskRepository.findAllByCompanyIdAndAssigneeIdOrderByDueDateAsc(companyId, me.getId());
+        }
+        LocalDate today = LocalDate.now();
+        long assigned = 0, inProg = 0, pendingReview = 0, revision = 0, completed = 0, overdue = 0;
+        for (WfProjectTask t : tasks) {
+            ProjectTaskStatus s = t.getStatus();
+            if (s == ProjectTaskStatus.COMPLETED) completed++;
+            else {
+                if (t.getDueDate() != null && t.getDueDate().isBefore(today)) overdue++;
+                if (s == ProjectTaskStatus.ASSIGNED || s == ProjectTaskStatus.PENDING) assigned++;
+                else if (s == ProjectTaskStatus.IN_PROGRESS || s == ProjectTaskStatus.APPROVED) inProg++;
+                else if (s == ProjectTaskStatus.REPORT_SUBMITTED || s == ProjectTaskStatus.UNDER_REVIEW || s == ProjectTaskStatus.SUBMITTED_FOR_REVIEW) pendingReview++;
+                else if (s == ProjectTaskStatus.REVISION_REQUIRED || s == ProjectTaskStatus.REJECTED) revision++;
+            }
+        }
+        return TaskOverviewDto.builder()
+                .totalTasks(tasks.size())
+                .assignedCount(assigned)
+                .inProgressCount(inProg)
+                .pendingReviewCount(pendingReview)
+                .revisionRequiredCount(revision)
+                .completedCount(completed)
+                .overdueCount(overdue)
+                .build();
+    }
+
     private ProjectTaskDto toTaskDto(WfProjectTask t) {
+        boolean isOverdue = t.getDueDate() != null
+                && t.getDueDate().isBefore(LocalDate.now())
+                && t.getStatus() != ProjectTaskStatus.COMPLETED;
+        long reportCount = t.getCompany() != null
+                ? workReportEntryRepository.countByTaskIdAndCompanyId(t.getId(), t.getCompany().getId())
+                : 0L;
         return ProjectTaskDto.builder()
                 .id(t.getId())
                 .projectId(t.getProject() != null ? t.getProject().getId() : null)
@@ -641,6 +734,11 @@ public class WorkforceProjectService {
                 .hasAttachment(t.getAttachmentData() != null && t.getAttachmentData().length > 0)
                 .createdByName(t.getCreatedBy() != null ? t.getCreatedBy().getFullName() : null)
                 .createdAt(t.getCreatedAt())
+                .overdue(isOverdue)
+                .reviewedByName(t.getReviewedBy() != null ? t.getReviewedBy().getFullName() : null)
+                .reviewedAt(t.getReviewedAt())
+                .completedAt(t.getCompletedAt())
+                .reportCount(reportCount)
                 .build();
     }
 

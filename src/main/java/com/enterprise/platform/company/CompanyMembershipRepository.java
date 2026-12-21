@@ -43,5 +43,7 @@ public interface CompanyMembershipRepository extends JpaRepository<CompanyMember
     boolean existsByCompanyIdAndEmployeeIdIgnoreCase(UUID companyId, String employeeId);
     boolean existsBySourceOfferId(UUID sourceOfferId);
     Optional<CompanyMembership> findBySourceOfferId(UUID sourceOfferId);
+    boolean existsBySourceCandidateRecordId(UUID sourceCandidateRecordId);
+    Optional<CompanyMembership> findBySourceCandidateRecordId(UUID sourceCandidateRecordId);
     long countByCompanyId(UUID companyId);
 }

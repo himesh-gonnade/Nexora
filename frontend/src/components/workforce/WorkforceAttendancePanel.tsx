@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { CalendarCheck2, Download, Settings, CalendarPlus, History, Trash2, Filter, X, ArrowUpDown, Search } from 'lucide-react';
 import { workforceApi } from '../../api/workforceApi';
+import { ScrollableTableWrapper } from '../common/ScrollableTableWrapper';
 import type {
   AttendanceStatus,
   WfAttendanceCorrection,
@@ -19,6 +21,7 @@ interface Props {
 }
 
 export const WorkforceAttendancePanel: React.FC<Props> = ({ hasPerm, onNotify }) => {
+  const navigate = useNavigate();
   const now = new Date();
   const defaultFrom = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
   const defaultTo = now.toISOString().slice(0, 10);
@@ -277,30 +280,28 @@ export const WorkforceAttendancePanel: React.FC<Props> = ({ hasPerm, onNotify })
           >
             <Download className="h-3.5 w-3.5" /> Export CSV
           </button>
+          <button
+            type="button"
+            onClick={() => navigate('/dashboard/hr/workforce/holidays')}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-indigo-50 hover:border-indigo-300 hover:text-indigo-700 font-medium transition"
+          >
+            <CalendarPlus className="h-3.5 w-3.5" /> Holidays ({holidays.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('/dashboard/hr/workforce/leaves')}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-indigo-50 hover:border-indigo-300 hover:text-indigo-700 font-medium transition"
+          >
+            Leaves ({leaves.length})
+          </button>
           {canManage && (
-            <>
-              <button
-                type="button"
-                onClick={() => setActiveConfigTab((v) => (v === 'policy' ? 'none' : 'policy'))}
-                className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg font-medium ${activeConfigTab === 'policy' ? 'bg-indigo-600 text-white' : 'bg-slate-900 text-white'}`}
-              >
-                <Settings className="h-3.5 w-3.5" /> Policy
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveConfigTab((v) => (v === 'holidays' ? 'none' : 'holidays'))}
-                className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border font-medium ${activeConfigTab === 'holidays' ? 'border-indigo-500 bg-indigo-50 text-indigo-700' : 'border-slate-200 bg-white text-slate-700'}`}
-              >
-                <CalendarPlus className="h-3.5 w-3.5" /> Holidays ({holidays.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveConfigTab((v) => (v === 'leaves' ? 'none' : 'leaves'))}
-                className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border font-medium ${activeConfigTab === 'leaves' ? 'border-indigo-500 bg-indigo-50 text-indigo-700' : 'border-slate-200 bg-white text-slate-700'}`}
-              >
-                Leaves ({leaves.length})
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={() => setActiveConfigTab((v) => (v === 'policy' ? 'none' : 'policy'))}
+              className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg font-medium ${activeConfigTab === 'policy' ? 'bg-indigo-600 text-white' : 'bg-slate-900 text-white'}`}
+            >
+              <Settings className="h-3.5 w-3.5" /> Policy
+            </button>
           )}
         </div>
       </div>
@@ -593,7 +594,7 @@ export const WorkforceAttendancePanel: React.FC<Props> = ({ hasPerm, onNotify })
         </div>
       </div>
 
-      <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+      <ScrollableTableWrapper className="bg-white rounded-xl border border-slate-200">
         <table className="w-full text-left text-xs">
           <thead className="bg-slate-50 border-b border-slate-200 uppercase text-slate-500">
             <tr>
@@ -715,7 +716,7 @@ export const WorkforceAttendancePanel: React.FC<Props> = ({ hasPerm, onNotify })
             </div>
           </div>
         )}
-      </div>
+      </ScrollableTableWrapper>
 
       {correctModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">

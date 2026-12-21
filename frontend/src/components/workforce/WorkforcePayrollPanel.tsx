@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Wallet, Calculator, Play, Lock, Download, Plus, CheckCircle2, CreditCard, PauseCircle, ExternalLink, FlaskConical, X, AlertCircle } from 'lucide-react';
 import { workforceApi } from '../../api/workforceApi';
+import { ScrollableTableWrapper } from '../common/ScrollableTableWrapper';
 import type {
   CompensationModel,
   WfCompensation,
@@ -536,7 +537,7 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
                   </div>
                 )}
               </div>
-              <div className="overflow-x-auto">
+              <ScrollableTableWrapper>
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-50 border-b border-slate-200 uppercase text-slate-500">
                     <tr>
@@ -604,7 +605,7 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
                     )}
                   </tbody>
                 </table>
-              </div>
+              </ScrollableTableWrapper>
             </div>
           )}
         </div>
@@ -775,7 +776,7 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
             </form>
           )}
 
-          <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+          <ScrollableTableWrapper className="bg-white rounded-xl border border-slate-200">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 border-b border-slate-200 uppercase text-slate-500">
                 <tr>
@@ -816,7 +817,7 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollableTableWrapper>
         </div>
       )}
 

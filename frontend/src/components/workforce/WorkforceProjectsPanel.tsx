@@ -20,6 +20,7 @@ import type {
   WfEmployeeOption,
   WfProject,
   WfProjectTask,
+  WfTaskOverview,
   WorkPriority,
 } from '../../types/workforce';
 import { formatStatusLabel, getStatusBadgeClass } from '../onboarding/onboardingUtils';
@@ -36,6 +37,7 @@ export const WorkforceProjectsPanel: React.FC<Props> = ({ hasPerm, onNotify }) =
   const [activeSubTab, setActiveSubTab] = useState<'projects' | 'independent'>('projects');
   const [projects, setProjects] = useState<WfProject[]>([]);
   const [employees, setEmployees] = useState<WfEmployeeOption[]>([]);
+  const [taskOverview, setTaskOverview] = useState<WfTaskOverview | null>(null);
   const [loading, setLoading] = useState(true);
 
   // Listing filters & sort
@@ -75,12 +77,14 @@ export const WorkforceProjectsPanel: React.FC<Props> = ({ hasPerm, onNotify }) =
   const loadProjects = useCallback(async () => {
     setLoading(true);
     try {
-      const [projs, emps] = await Promise.all([
+      const [projs, emps, ov] = await Promise.all([
         workforceApi.listProjects(false),
         workforceApi.listEmployees().catch(() => []),
+        workforceApi.getTaskOverview().catch(() => null),
       ]);
       setProjects(projs);
       setEmployees(emps);
+      setTaskOverview(ov);
     } catch {
       onNotify('error', 'Failed to load projects');
     } finally {
@@ -549,6 +553,23 @@ export const WorkforceProjectsPanel: React.FC<Props> = ({ hasPerm, onNotify }) =
       {/* ================================================================= */}
       {activeSubTab === 'independent' && (
         <div className="space-y-5">
+          {taskOverview && (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+              {[
+                { label: 'Assigned', val: taskOverview.assignedCount, cls: 'text-slate-800' },
+                { label: 'In Progress', val: taskOverview.inProgressCount, cls: 'text-indigo-700' },
+                { label: 'Pending Review', val: taskOverview.pendingReviewCount, cls: 'text-amber-700' },
+                { label: 'Revision Req.', val: taskOverview.revisionRequiredCount, cls: 'text-rose-700' },
+                { label: 'Overdue', val: taskOverview.overdueCount, cls: 'text-rose-600' },
+                { label: 'Completed', val: taskOverview.completedCount, cls: 'text-emerald-700' },
+              ].map((card) => (
+                <div key={card.label} className="bg-white rounded-xl border border-slate-200 p-3.5">
+                  <div className="text-[11px] font-medium text-slate-500">{card.label}</div>
+                  <div className={`text-xl font-bold mt-1 tabular-nums ${card.cls}`}>{card.val}</div>
+                </div>
+              ))}
+            </div>
+          )}
           {showNewInd && canManage && (
             <form onSubmit={(e) => void handleCreateIndependentTask(e)} className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
               <h3 className="text-base font-bold text-slate-900">Assign Independent Task (No Project Required)</h3>
