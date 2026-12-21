@@ -130,7 +130,9 @@ public class WorkforceReportService {
             if (req.isSubmit() && task != null && task.getStatus() != ProjectTaskStatus.COMPLETED) {
                 task.setStatus(ProjectTaskStatus.REPORT_SUBMITTED);
                 if (input.getProgressPercent() != null) {
-                    task.setProgressPercent(Math.max(0, Math.min(100, input.getProgressPercent())));
+                    int clamped = Math.max(0, Math.min(100, input.getProgressPercent()));
+                    task.setReportedProgressPercent(clamped);
+                    task.setLastProgressAt(Instant.now());
                 }
                 taskRepository.save(task);
             }
@@ -248,11 +250,15 @@ public class WorkforceReportService {
             linkedTask.setReviewedAt(Instant.now());
             if (req.getStatus() == WorkEntryStatus.APPROVED) {
                 if (entry.getProgressPercent() != null) {
-                    linkedTask.setProgressPercent(Math.max(linkedTask.getProgressPercent(), entry.getProgressPercent()));
+                    int approvedPct = Math.min(100, Math.max(linkedTask.getProgressPercent(), entry.getProgressPercent()));
+                    linkedTask.setProgressPercent(approvedPct);
+                    linkedTask.setReportedProgressPercent(approvedPct);
                 }
+                linkedTask.setLastProgressAt(Instant.now());
                 if (req.isMarkTaskCompleted() || linkedTask.getProgressPercent() >= 100) {
                     linkedTask.setStatus(ProjectTaskStatus.COMPLETED);
                     linkedTask.setProgressPercent(100);
+                    linkedTask.setReportedProgressPercent(100);
                     linkedTask.setCompletedAt(Instant.now());
                 } else {
                     linkedTask.setStatus(ProjectTaskStatus.APPROVED);
@@ -260,6 +266,8 @@ public class WorkforceReportService {
                 linkedTask.setFeedback(req.getFeedback());
             } else if (req.getStatus() == WorkEntryStatus.REJECTED || req.getStatus() == WorkEntryStatus.CORRECTION_REQUESTED) {
                 linkedTask.setStatus(ProjectTaskStatus.REVISION_REQUIRED);
+                linkedTask.setReportedProgressPercent(null);
+                linkedTask.setLastProgressAt(Instant.now());
                 linkedTask.setFeedback(req.getFeedback());
             }
             taskRepository.save(linkedTask);

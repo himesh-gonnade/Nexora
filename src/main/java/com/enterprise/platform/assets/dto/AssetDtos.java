@@ -18,8 +18,25 @@ public final class AssetDtos {
     private AssetDtos() {}
 
     @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class AssetCategoryDto {
+        private UUID id;
+        private String name;
+        private String code;
+        private boolean systemDefault;
+        private long assetCount;
+        private Instant createdAt;
+    }
+
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class SaveAssetCategoryRequest {
+        @NotBlank(message = "Category name is required")
+        @jakarta.validation.constraints.Size(max = 100)
+        private String name;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
     public static class CategoryAvailabilityDto {
-        private AssetCategory category;
+        private String category;
         private long total;
         private long reserved;
         private long allocated;
@@ -46,7 +63,7 @@ public final class AssetDtos {
         private UUID id;
         private String assetCode;
         private String name;
-        private AssetCategory category;
+        private String category;
         private String brand;
         private String model;
         private String serialNumber;
@@ -72,7 +89,7 @@ public final class AssetDtos {
     @Data @NoArgsConstructor @AllArgsConstructor
     public static class SaveAssetRequest {
         @NotBlank private String name;
-        @NotNull private AssetCategory category;
+        @NotBlank private String category;
         private String brand;
         private String model;
         private String serialNumber;
@@ -91,7 +108,7 @@ public final class AssetDtos {
         private UUID assetId;
         private String assetCode;
         private String assetName;
-        private AssetCategory assetCategory;
+        private String assetCategory;
         private String assetBrand;
         private String assetModel;
         private String serialNumber;
@@ -155,7 +172,7 @@ public final class AssetDtos {
         private UUID assetId;
         private String assetCode;
         private String assetName;
-        private AssetCategory assetCategory;
+        private String assetCategory;
         private String issueDescription;
         private MaintenanceType maintenanceType;
         private String vendor;

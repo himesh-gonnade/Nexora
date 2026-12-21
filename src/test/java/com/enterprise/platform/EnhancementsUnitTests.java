@@ -158,7 +158,7 @@ class EnhancementsUnitTests {
         CompanyMembership mem1 = CompanyMembership.builder().company(company).user(u1).employeeId("EMP-1").build();
         mem1.setId(UUID.randomUUID());
 
-        Asset asset = Asset.builder().company(company).assetCode("AST-001").name("Laptop").category(AssetCategory.LAPTOP)
+        Asset asset = Asset.builder().company(company).assetCode("AST-001").name("Laptop").category("LAPTOP")
                 .condition(AssetCondition.NEW).status(AssetStatus.ALLOCATED).build();
         asset.setId(UUID.randomUUID());
 

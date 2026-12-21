@@ -150,6 +150,7 @@ public class EmployeeConversionService {
         UUID companyId = TenantContext.requireCompanyId();
         List<Candidate> all = candidateRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
         List<EligibleCandidateDto> eligible = new ArrayList<>();
+        String nextEmpId = generateNextEmployeeId(companyId);
         for (Candidate c : all) {
             if ("ARCHIVED".equalsIgnoreCase(c.getStatus())) {
                 continue;
@@ -202,6 +203,7 @@ public class EmployeeConversionService {
                     .linkedinUrl(c.getLinkedinUrl())
                     .applicationId(latestApp != null ? latestApp.getId() : null)
                     .offerId(acceptedOffer != null ? acceptedOffer.getId() : null)
+                    .suggestedEmployeeId(nextEmpId)
                     .build());
         }
         return eligible;
@@ -214,7 +216,7 @@ public class EmployeeConversionService {
             UserPrincipal actor
     ) {
         UUID companyId = TenantContext.requireCompanyId();
-        Company company = companyRepository.findById(companyId)
+        Company company = companyRepository.findByIdForUpdate(companyId)
                 .orElseThrow(() -> ApiException.notFound("Company not found"));
         Candidate candidate = candidateRepository.findByIdAndCompanyId(candidateId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Candidate not found"));
@@ -253,9 +255,7 @@ public class EmployeeConversionService {
             throw ApiException.conflict("Official email '" + officialEmail + "' is already in use");
         }
 
-        String employeeId = (request.getEmployeeId() != null && !request.getEmployeeId().isBlank())
-                ? request.getEmployeeId().trim().toUpperCase(Locale.ROOT)
-                : generateNextEmployeeId(companyId);
+        String employeeId = generateNextEmployeeId(companyId);
         if (membershipRepository.existsByCompanyIdAndEmployeeIdIgnoreCase(companyId, employeeId)) {
             throw ApiException.conflict("Employee ID '" + employeeId + "' already exists in this company");
         }
@@ -413,7 +413,7 @@ public class EmployeeConversionService {
             UserPrincipal actor
     ) {
         UUID companyId = TenantContext.requireCompanyId();
-        Company company = companyRepository.findById(companyId)
+        Company company = companyRepository.findByIdForUpdate(companyId)
                 .orElseThrow(() -> ApiException.notFound("Company not found"));
 
         OfferLetter offer = offerLetterRepository.findById(offerId)
@@ -432,9 +432,7 @@ public class EmployeeConversionService {
             throw ApiException.conflict("Official email '" + officialEmail + "' is already in use");
         }
 
-        String employeeId = (request.getEmployeeId() != null && !request.getEmployeeId().isBlank())
-                ? request.getEmployeeId().trim().toUpperCase(Locale.ROOT)
-                : generateNextEmployeeId(companyId);
+        String employeeId = generateNextEmployeeId(companyId);
         if (membershipRepository.existsByCompanyIdAndEmployeeIdIgnoreCase(companyId, employeeId)) {
             throw ApiException.conflict("Employee ID '" + employeeId + "' already exists in this company");
         }

@@ -1,6 +1,5 @@
 package com.enterprise.platform.assets.model;
 
-import com.enterprise.platform.assets.model.AssetEnums.AssetCategory;
 import com.enterprise.platform.assets.model.AssetEnums.AssetCondition;
 import com.enterprise.platform.assets.model.AssetEnums.AssetStatus;
 import com.enterprise.platform.common.BaseEntity;
@@ -26,9 +25,8 @@ public class Asset extends BaseEntity {
     @Column(name = "name", nullable = false, length = 200)
     private String name;
 
-    @Enumerated(EnumType.STRING)
     @Column(name = "category", nullable = false, length = 80)
-    private AssetCategory category;
+    private String category;
 
     @Column(name = "brand", length = 120)
     private String brand;

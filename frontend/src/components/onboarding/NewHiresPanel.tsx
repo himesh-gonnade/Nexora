@@ -10,6 +10,7 @@ import type {
 } from '../../types/platform';
 import { formatStatusLabel, getInitials, getStatusBadgeClass } from './onboardingUtils';
 import { ScrollableTableWrapper } from '../common/ScrollableTableWrapper';
+import { ConfirmDeleteModal } from '../ConfirmDeleteModal';
 
 interface Props {
   onboards: OnboardingRecord[];
@@ -117,16 +118,20 @@ export const NewHiresPanel: React.FC<Props> = ({
     }
   };
 
+  const [deletingRecord, setDeletingRecord] = useState<OnboardingRecord | null>(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
+
   const handleDelete = async (rec: OnboardingRecord) => {
-    if (!window.confirm(`Delete onboarding record for ${rec.candidateName}? Candidate and Core HR records will be preserved.`)) {
-      return;
-    }
+    setDeletingBusy(true);
     try {
       await platformApi.deleteOnboarding(rec.id);
       onNotify('success', 'Onboarding record removed');
+      setDeletingRecord(null);
       await onRefresh();
     } catch {
       onNotify('error', 'Failed to delete onboarding record');
+    } finally {
+      setDeletingBusy(false);
     }
   };
 
@@ -382,7 +387,7 @@ export const NewHiresPanel: React.FC<Props> = ({
                             {hasPerm('onboarding.hires.delete') && (
                               <button
                                 type="button"
-                                onClick={() => void handleDelete(rec)}
+                                onClick={() => setDeletingRecord(rec)}
                                 className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
                                 title="Delete onboarding record"
                               >
@@ -472,6 +477,17 @@ export const NewHiresPanel: React.FC<Props> = ({
           </form>
         </div>
       )}
+      <ConfirmDeleteModal
+        open={Boolean(deletingRecord)}
+        title="Delete Onboarding Record"
+        message={`Are you sure you want to delete the onboarding record for "${deletingRecord?.candidateName}"? Candidate and Core HR records will be preserved.`}
+        confirmLabel="Delete Record"
+        busy={deletingBusy}
+        onCancel={() => setDeletingRecord(null)}
+        onConfirm={() => {
+          if (deletingRecord) void handleDelete(deletingRecord);
+        }}
+      />
     </div>
   );
 };

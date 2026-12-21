@@ -253,6 +253,7 @@ export interface EligibleCandidateForConversion {
   linkedinUrl?: string;
   applicationId?: string;
   offerId?: string;
+  suggestedEmployeeId?: string;
 }
 
 export interface ManagerTeamMember {

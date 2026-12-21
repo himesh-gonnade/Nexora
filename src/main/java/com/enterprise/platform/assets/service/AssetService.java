@@ -34,6 +34,7 @@ import java.util.*;
 public class AssetService {
 
     private final AssetRepository assetRepository;
+    private final AssetCategoryRepository categoryRepository;
     private final AssetAllocationRepository allocationRepository;
     private final AssetMaintenanceRepository maintenanceRepository;
     private final AssetHistoryRepository historyRepository;
@@ -56,7 +57,7 @@ public class AssetService {
         long damaged = assets.stream().filter(a -> a.getStatus() == AssetStatus.DAMAGED).count();
         long retired = assets.stream().filter(a -> a.getStatus() == AssetStatus.RETIRED).count();
 
-        Map<AssetCategory, List<Asset>> byCat = new EnumMap<>(AssetCategory.class);
+        Map<String, List<Asset>> byCat = new LinkedHashMap<>();
         for (Asset a : assets) {
             byCat.computeIfAbsent(a.getCategory(), k -> new ArrayList<>()).add(a);
         }
@@ -75,7 +76,7 @@ public class AssetService {
                             .retired(list.stream().filter(a -> a.getStatus() == AssetStatus.RETIRED).count())
                             .build();
                 })
-                .sorted(Comparator.comparing(c -> c.getCategory().name()))
+                .sorted(Comparator.comparing(CategoryAvailabilityDto::getCategory))
                 .toList();
 
         return AssetDashboardDto.builder()
@@ -91,11 +92,11 @@ public class AssetService {
     }
 
     @Transactional(readOnly = true)
-    public List<AssetDto> listAssets(String search, AssetCategory category, AssetCondition condition, AssetStatus status) {
+    public List<AssetDto> listAssets(String search, String category, AssetCondition condition, AssetStatus status) {
         UUID companyId = TenantContext.requireCompanyId();
         String q = search != null ? search.trim().toLowerCase(Locale.ROOT) : "";
         return assetRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId).stream()
-                .filter(a -> category == null || a.getCategory() == category)
+                .filter(a -> category == null || category.isBlank() || category.equalsIgnoreCase(a.getCategory()))
                 .filter(a -> condition == null || a.getCondition() == condition)
                 .filter(a -> status == null || a.getStatus() == status)
                 .filter(a -> q.isEmpty() || matchesSearch(a, q))
@@ -627,16 +628,150 @@ public class AssetService {
     }
 
     @Transactional(readOnly = true)
-    public List<AssetMaintenanceDto> listMaintenance(UUID assetId, MaintenanceStatus status, AssetCategory category) {
+    public List<AssetMaintenanceDto> listMaintenance(UUID assetId, MaintenanceStatus status, String category) {
         UUID companyId = TenantContext.requireCompanyId();
         List<AssetMaintenance> list = assetId != null
                 ? maintenanceRepository.findAllByCompanyIdAndAssetIdOrderByCreatedAtDesc(companyId, assetId)
                 : maintenanceRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
         return list.stream()
                 .filter(m -> status == null || m.getStatus() == status)
-                .filter(m -> category == null || m.getAsset().getCategory() == category)
+                .filter(m -> category == null || category.isBlank() || category.equalsIgnoreCase(m.getAsset().getCategory()))
                 .map(this::toMaintenanceDto)
                 .toList();
+    }
+
+    @Transactional
+    public List<AssetCategoryDto> listCategories() {
+        UUID companyId = TenantContext.requireCompanyId();
+        Company company = companyRepository.findById(companyId)
+                .orElseThrow(() -> ApiException.notFound("Company not found"));
+        ensureDefaultCategories(company);
+        return categoryRepository.findAllByCompanyIdOrderByNameAsc(companyId).stream()
+                .map(c -> AssetCategoryDto.builder()
+                        .id(c.getId())
+                        .name(c.getName())
+                        .code(c.getCode())
+                        .systemDefault(c.isSystemDefault())
+                        .assetCount(assetRepository.countByCompanyIdAndCategoryIgnoreCase(companyId, c.getCode()))
+                        .createdAt(c.getCreatedAt())
+                        .build())
+                .toList();
+    }
+
+    @Transactional
+    public AssetCategoryDto createCategory(SaveAssetCategoryRequest req, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        Company company = companyRepository.findById(companyId)
+                .orElseThrow(() -> ApiException.notFound("Company not found"));
+        ensureDefaultCategories(company);
+        String name = req.getName().trim();
+        if (categoryRepository.existsByCompanyIdAndNameIgnoreCase(companyId, name)) {
+            throw ApiException.conflict("Category '" + name + "' already exists");
+        }
+        String code = name.toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]+", "_").replaceAll("^_|_$", "");
+        if (code.isBlank()) {
+            code = "CUSTOM_" + System.currentTimeMillis();
+        }
+        if (categoryRepository.existsByCompanyIdAndCodeIgnoreCase(companyId, code)) {
+            throw ApiException.conflict("A category with code '" + code + "' already exists");
+        }
+        AssetCategoryEntity saved = categoryRepository.save(AssetCategoryEntity.builder()
+                .company(company)
+                .name(name)
+                .code(code)
+                .systemDefault(false)
+                .build());
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "ASSET_CATEGORY_CREATED", "ASSET_CATEGORY", saved.getId().toString(),
+                "Created asset category: " + saved.getName(), null);
+        return AssetCategoryDto.builder()
+                .id(saved.getId())
+                .name(saved.getName())
+                .code(saved.getCode())
+                .systemDefault(saved.isSystemDefault())
+                .assetCount(0L)
+                .createdAt(saved.getCreatedAt())
+                .build();
+    }
+
+    @Transactional
+    public AssetCategoryDto updateCategory(UUID categoryId, SaveAssetCategoryRequest req, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        AssetCategoryEntity cat = categoryRepository.findByIdAndCompanyId(categoryId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Asset category not found"));
+        String newName = req.getName().trim();
+        if (!cat.getName().equalsIgnoreCase(newName)
+                && categoryRepository.existsByCompanyIdAndNameIgnoreCase(companyId, newName)) {
+            throw ApiException.conflict("Category '" + newName + "' already exists");
+        }
+        cat.setName(newName);
+        AssetCategoryEntity saved = categoryRepository.save(cat);
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "ASSET_CATEGORY_UPDATED", "ASSET_CATEGORY", saved.getId().toString(),
+                "Updated asset category name to: " + saved.getName(), null);
+        return AssetCategoryDto.builder()
+                .id(saved.getId())
+                .name(saved.getName())
+                .code(saved.getCode())
+                .systemDefault(saved.isSystemDefault())
+                .assetCount(assetRepository.countByCompanyIdAndCategoryIgnoreCase(companyId, saved.getCode()))
+                .createdAt(saved.getCreatedAt())
+                .build();
+    }
+
+    @Transactional
+    public void deleteCategory(UUID categoryId, String reassignToCode, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        AssetCategoryEntity cat = categoryRepository.findByIdAndCompanyId(categoryId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Asset category not found"));
+        long count = assetRepository.countByCompanyIdAndCategoryIgnoreCase(companyId, cat.getCode());
+        if (count > 0) {
+            if (reassignToCode == null || reassignToCode.isBlank()) {
+                throw ApiException.conflict("Cannot delete category '" + cat.getName() + "' because " + count
+                        + " asset(s) are assigned to it. Reassign those assets before deleting.");
+            }
+            String targetCode = reassignToCode.trim().toUpperCase(Locale.ROOT);
+            if (targetCode.equalsIgnoreCase(cat.getCode())) {
+                throw ApiException.badRequest("Cannot reassign assets to the category being deleted");
+            }
+            categoryRepository.findByCompanyIdAndCodeIgnoreCase(companyId, targetCode)
+                    .orElseThrow(() -> ApiException.notFound("Target reassignment category not found"));
+            List<Asset> toMove = assetRepository.findAllByCompanyIdAndCategoryIgnoreCase(companyId, cat.getCode());
+            for (Asset a : toMove) {
+                a.setCategory(targetCode);
+            }
+            assetRepository.saveAll(toMove);
+        }
+        categoryRepository.delete(cat);
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "ASSET_CATEGORY_DELETED", "ASSET_CATEGORY", categoryId.toString(),
+                "Deleted asset category: " + cat.getName(), null);
+    }
+
+    private void ensureDefaultCategories(Company company) {
+        if (categoryRepository.countByCompanyId(company.getId()) > 0) {
+            return;
+        }
+        List<String[]> defaults = List.of(
+                new String[]{"LAPTOP", "Laptop"},
+                new String[]{"DESKTOP", "Desktop"},
+                new String[]{"MOBILE", "Mobile"},
+                new String[]{"MONITOR", "Monitor"},
+                new String[]{"KEYBOARD", "Keyboard"},
+                new String[]{"MOUSE", "Mouse"},
+                new String[]{"ACCESSORY", "Accessory"},
+                new String[]{"PRINTER", "Printer"},
+                new String[]{"OFFICE_EQUIPMENT", "Office Equipment"},
+                new String[]{"OTHER_IT", "Other"}
+        );
+        for (String[] def : defaults) {
+            categoryRepository.save(AssetCategoryEntity.builder()
+                    .company(company)
+                    .code(def[0])
+                    .name(def[1])
+                    .systemDefault(true)
+                    .build());
+        }
     }
 
     @Transactional

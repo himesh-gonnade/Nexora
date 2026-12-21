@@ -81,6 +81,8 @@ public final class WorkforceDtos {
         private WorkPriority priority;
         private ProjectTaskStatus status;
         private int progressPercent;
+        private Integer reportedProgressPercent;
+        private Instant lastProgressAt;
         private String feedback;
         private String attachmentName;
         private boolean hasAttachment;

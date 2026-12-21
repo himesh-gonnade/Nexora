@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { assetsApi } from '../../api/assetsApi';
 import { formatStatusLabel, getStatusBadgeClass } from '../onboarding/onboardingUtils';
-import type { AssetCategory, AssetItem } from '../../types/assets';
+import type { AssetCategory, AssetCategoryRecord, AssetItem } from '../../types/assets';
 
 export const ASSET_CATEGORIES: AssetCategory[] = [
   'LAPTOP',
@@ -38,6 +38,14 @@ export const CategoryAssetSelector: React.FC<Props> = ({
 }) => {
   const [fetchedAssets, setFetchedAssets] = useState<AssetItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [categories, setCategories] = useState<AssetCategoryRecord[]>([]);
+
+  useEffect(() => {
+    void assetsApi
+      .listCategories()
+      .then(setCategories)
+      .catch(() => setCategories([]));
+  }, []);
 
   useEffect(() => {
     if (!selectedCategory) {
@@ -89,9 +97,12 @@ export const CategoryAssetSelector: React.FC<Props> = ({
             className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white disabled:bg-slate-100"
           >
             <option value="">-- Select Asset Category --</option>
-            {ASSET_CATEGORIES.map((c) => (
-              <option key={c} value={c}>
-                {formatStatusLabel(c)}
+            {(categories.length > 0
+              ? categories.map((c) => ({ code: c.code, name: c.name }))
+              : ASSET_CATEGORIES.map((c) => ({ code: c, name: formatStatusLabel(c) }))
+            ).map((c) => (
+              <option key={c.code} value={c.code}>
+                {c.name}
               </option>
             ))}
           </select>

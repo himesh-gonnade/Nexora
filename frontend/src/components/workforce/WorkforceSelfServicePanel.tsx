@@ -13,6 +13,7 @@ import type {
 } from '../../types/workforce';
 import { formatDurationHM, formatDurationLong, formatStatusLabel, getStatusBadgeClass } from '../onboarding/onboardingUtils';
 import { PayslipModal } from './PayslipModal';
+import { TaskProgressBar } from './TaskProgressBar';
 
 interface Props {
   onNotify: (type: 'success' | 'error', text: string) => void;
@@ -278,6 +279,11 @@ export const WorkforceSelfServicePanel: React.FC<Props> = ({ onNotify }) => {
                         </span>
                       </div>
                       {t.dueDate && <div className="text-[11px] text-slate-500">Due: {t.dueDate}</div>}
+                      <TaskProgressBar
+                        progressPercent={t.progressPercent}
+                        reportedProgressPercent={t.reportedProgressPercent}
+                        lastProgressAt={t.lastProgressAt}
+                      />
                       {t.feedback && (
                         <div className="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded px-2 py-1">
                           Manager Feedback: {t.feedback}

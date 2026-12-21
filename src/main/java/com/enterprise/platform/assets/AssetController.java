@@ -45,10 +45,44 @@ public class AssetController {
     @PreAuthorize("hasAnyAuthority('assets.view','assets.manage','assets.allocate','onboarding.it.view','onboarding.it.assign','onboarding.it.create')")
     public ResponseEntity<ApiResponse<List<AssetDto>>> listAssets(
             @RequestParam(required = false) String search,
-            @RequestParam(required = false) AssetCategory category,
+            @RequestParam(required = false) String category,
             @RequestParam(required = false) AssetCondition condition,
             @RequestParam(required = false) AssetStatus status) {
         return ResponseEntity.ok(ApiResponse.ok(assetService.listAssets(search, category, condition, status)));
+    }
+
+    @GetMapping("/categories")
+    @PreAuthorize("hasAnyAuthority('assets.view','assets.manage','assets.allocate','onboarding.it.view','onboarding.it.assign','onboarding.it.create')")
+    public ResponseEntity<ApiResponse<List<AssetCategoryDto>>> listCategories() {
+        return ResponseEntity.ok(ApiResponse.ok(assetService.listCategories()));
+    }
+
+    @PostMapping("/categories")
+    @PreAuthorize("hasAuthority('assets.manage')")
+    public ResponseEntity<ApiResponse<AssetCategoryDto>> createCategory(
+            @Valid @RequestBody SaveAssetCategoryRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Asset category created", assetService.createCategory(req, principal)));
+    }
+
+    @PutMapping("/categories/{categoryId}")
+    @PreAuthorize("hasAuthority('assets.manage')")
+    public ResponseEntity<ApiResponse<AssetCategoryDto>> updateCategory(
+            @PathVariable UUID categoryId,
+            @Valid @RequestBody SaveAssetCategoryRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.ok("Asset category updated", assetService.updateCategory(categoryId, req, principal)));
+    }
+
+    @DeleteMapping("/categories/{categoryId}")
+    @PreAuthorize("hasAuthority('assets.manage')")
+    public ResponseEntity<ApiResponse<Void>> deleteCategory(
+            @PathVariable UUID categoryId,
+            @RequestParam(required = false) String reassignTo,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        assetService.deleteCategory(categoryId, reassignTo, principal);
+        return ResponseEntity.ok(ApiResponse.ok("Asset category deleted", null));
     }
 
     @GetMapping("/{assetId}")
@@ -193,7 +227,7 @@ public class AssetController {
     public ResponseEntity<ApiResponse<List<AssetMaintenanceDto>>> listMaintenance(
             @RequestParam(required = false) UUID assetId,
             @RequestParam(required = false) MaintenanceStatus status,
-            @RequestParam(required = false) AssetCategory category) {
+            @RequestParam(required = false) String category) {
         return ResponseEntity.ok(ApiResponse.ok(assetService.listMaintenance(assetId, status, category)));
     }
 

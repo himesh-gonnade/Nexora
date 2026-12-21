@@ -147,5 +147,6 @@ public class EmployeeConversionDtos {
         private String linkedinUrl;
         private UUID applicationId;
         private UUID offerId;
+        private String suggestedEmployeeId;
     }
 }

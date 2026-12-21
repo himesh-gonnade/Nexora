@@ -31,6 +31,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { AppShell, type ToastMessage } from '../components/AppShell';
+import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal';
 import { EmployeeAllocatedAssetsCard } from '../components/assets/EmployeeAllocatedAssetsCard';
 import { platformApi } from '../api/platformApi';
 import { CategoryAssetSelector } from '../components/assets/CategoryAssetSelector';
@@ -158,6 +159,7 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
   const [reserveNewAsset, setReserveNewAsset] = useState(false);
   const [assetSelectorKey, setAssetSelectorKey] = useState(0);
   const [editingPayroll, setEditingPayroll] = useState(false);
+  const [editingIt, setEditingIt] = useState(false);
   const [showReqDoc, setShowReqDoc] = useState(false);
   const [reqDocCategory, setReqDocCategory] = useState('IDENTITY_PROOF');
   const [reqDocName, setReqDocName] = useState('');
@@ -393,14 +395,20 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
     }
   };
 
+  const [deletingTaskId, setDeletingTaskId] = useState<string | null>(null);
+  const [deletingTaskBusy, setDeletingTaskBusy] = useState(false);
+
   const handleDeleteTask = async (taskId: string) => {
-    if (!window.confirm('Delete this onboarding task?')) return;
+    setDeletingTaskBusy(true);
     try {
       await platformApi.deleteOnboardingTask(taskId);
       notify('success', 'Task deleted');
+      setDeletingTaskId(null);
       await refreshRecordSummary();
     } catch {
       notify('error', 'Failed to delete task');
+    } finally {
+      setDeletingTaskBusy(false);
     }
   };
 
@@ -466,7 +474,8 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
         idCardStatus: itIdCardStatus,
       });
       setItProv(updatedIt);
-      notify('success', 'IT setup updated');
+      setEditingIt(false);
+      notify('success', 'IT setup saved');
     } catch {
       notify('error', 'Failed to update IT setup');
     }
@@ -1809,7 +1818,7 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
                         {hasPerm('onboarding.tasks.delete') && (
                           <button
                             type="button"
-                            onClick={() => void handleDeleteTask(t.id)}
+                            onClick={() => setDeletingTaskId(t.id)}
                             className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -1837,47 +1846,115 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
               {hasPerm('onboarding.it.view') && (
                 <div className="bg-white rounded-xl border border-slate-200/90 p-5 sm:p-6 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <Laptop className="h-4 w-4 text-indigo-600" />
-                      <h2 className="text-base font-semibold text-slate-900">IT & Assets</h2>
-                    </div>
-                    {hasPerm('onboarding.it.edit') && (
-                      <button type="button" onClick={() => void handleSaveIT()} className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700">
-                        Save IT Setup
-                      </button>
-                    )}
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                    <label className="space-y-1 sm:col-span-2">
-                      <span className="font-medium text-slate-600">Company Email</span>
-                      <input value={itEmail} onChange={(e) => setItEmail(e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2" />
-                    </label>
-                    <label className="space-y-1">
-                      <span className="font-medium text-slate-600">Email Status</span>
-                      <select value={itEmailStatus} onChange={(e) => setItEmailStatus(e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 bg-white">
-                        <option value="PENDING">Pending</option>
-                        <option value="PROVISIONED">Provisioned</option>
-                      </select>
-                    </label>
-                    <label className="space-y-1">
-                      <span className="font-medium text-slate-600">System / SSO Access</span>
-                      <select value={itSsoStatus} onChange={(e) => setItSsoStatus(e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 bg-white">
-                        <option value="PENDING">Pending</option>
-                        <option value="PROVISIONED">Provisioned</option>
-                      </select>
-                    </label>
-                    <label className="space-y-1">
-                      <span className="font-medium text-slate-600">ID Card</span>
-                      <select value={itIdCardStatus} onChange={(e) => setItIdCardStatus(e.target.value)} className="w-full rounded-lg border border-slate-200 px-3 py-2 bg-white">
-                        <option value="PENDING">Pending</option>
-                        <option value="ISSUED">Issued</option>
-                      </select>
-                    </label>
-                    <div className="flex items-end text-xs text-slate-500">
-                      Current IT Status: <strong className="ml-1 text-slate-800">{formatStatusLabel(itProv?.emailStatus || 'PENDING')}</strong>
-                    </div>
-                  </div>
+                  {(() => {
+                    const isItSaved = Boolean(
+                      itProv &&
+                        (itProv.corporateEmail ||
+                          itProv.emailStatus === 'PROVISIONED' ||
+                          itProv.ssoStatus === 'PROVISIONED' ||
+                          itProv.idCardStatus === 'ISSUED')
+                    );
+                    const itFormEditable = editingIt || !isItSaved;
+                    return (
+                      <>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <Laptop className="h-4 w-4 text-indigo-600" />
+                            <div>
+                              <h2 className="text-base font-semibold text-slate-900">IT &amp; Assets</h2>
+                              {isItSaved && (
+                                <span className="inline-flex items-center mt-0.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                  Saved &amp; Configured
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          {hasPerm('onboarding.it.edit') && (
+                            <div className="flex items-center gap-2">
+                              {isItSaved && !editingIt ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingIt(true)}
+                                  className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium hover:bg-slate-50"
+                                >
+                                  Edit
+                                </button>
+                              ) : (
+                                <>
+                                  {isItSaved && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingIt(false)}
+                                      className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium hover:bg-slate-50"
+                                    >
+                                      Cancel
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleSaveIT()}
+                                    className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-medium hover:bg-indigo-700"
+                                  >
+                                    {isItSaved ? 'Save Changes' : 'Save IT Setup'}
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                          <label className="space-y-1 sm:col-span-2">
+                            <span className="font-medium text-slate-600">Company Email</span>
+                            <input
+                              disabled={!itFormEditable}
+                              value={itEmail}
+                              onChange={(e) => setItEmail(e.target.value)}
+                              className="w-full rounded-lg border border-slate-200 px-3 py-2 disabled:bg-slate-50 disabled:text-slate-700"
+                            />
+                          </label>
+                          <label className="space-y-1">
+                            <span className="font-medium text-slate-600">Email Status</span>
+                            <select
+                              disabled={!itFormEditable}
+                              value={itEmailStatus}
+                              onChange={(e) => setItEmailStatus(e.target.value)}
+                              className="w-full rounded-lg border border-slate-200 px-3 py-2 bg-white disabled:bg-slate-50 disabled:text-slate-700"
+                            >
+                              <option value="PENDING">Pending</option>
+                              <option value="PROVISIONED">Provisioned</option>
+                            </select>
+                          </label>
+                          <label className="space-y-1">
+                            <span className="font-medium text-slate-600">System / SSO Access</span>
+                            <select
+                              disabled={!itFormEditable}
+                              value={itSsoStatus}
+                              onChange={(e) => setItSsoStatus(e.target.value)}
+                              className="w-full rounded-lg border border-slate-200 px-3 py-2 bg-white disabled:bg-slate-50 disabled:text-slate-700"
+                            >
+                              <option value="PENDING">Pending</option>
+                              <option value="PROVISIONED">Provisioned</option>
+                            </select>
+                          </label>
+                          <label className="space-y-1">
+                            <span className="font-medium text-slate-600">ID Card</span>
+                            <select
+                              disabled={!itFormEditable}
+                              value={itIdCardStatus}
+                              onChange={(e) => setItIdCardStatus(e.target.value)}
+                              className="w-full rounded-lg border border-slate-200 px-3 py-2 bg-white disabled:bg-slate-50 disabled:text-slate-700"
+                            >
+                              <option value="PENDING">Pending</option>
+                              <option value="ISSUED">Issued</option>
+                            </select>
+                          </label>
+                          <div className="flex items-end text-xs text-slate-500">
+                            Current IT Status: <strong className="ml-1 text-slate-800">{formatStatusLabel(itProv?.emailStatus || 'PENDING')}</strong>
+                          </div>
+                        </div>
+                      </>
+                    );
+                  })()}
 
                   <div className="pt-3 border-t border-slate-100 space-y-3">
                     <div className="text-xs font-semibold text-slate-700">Allocated Assets ({assets.length})</div>
@@ -1973,7 +2050,7 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
                           </button>
                         </>
                       )}
-                      {hasPerm('onboarding.payroll.approve') && (
+                      {hasPerm('onboarding.payroll.approve') && payroll?.status !== 'VERIFIED' && (
                         <>
                           <button type="button" onClick={() => void handleReviewPayroll('VERIFIED')} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700">
                             Verify &amp; Approve
@@ -2352,6 +2429,17 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
           </form>
         </div>
       )}
+      <ConfirmDeleteModal
+        open={Boolean(deletingTaskId)}
+        title="Delete Onboarding Task"
+        message="Are you sure you want to delete this onboarding task?"
+        confirmLabel="Confirm Delete"
+        busy={deletingTaskBusy}
+        onCancel={() => setDeletingTaskId(null)}
+        onConfirm={() => {
+          if (deletingTaskId) void handleDeleteTask(deletingTaskId);
+        }}
+      />
     </AppShell>
   );
 };

@@ -2,6 +2,7 @@ import { apiClient } from './client';
 import type {
   AssetAllocationItem,
   AssetCategory,
+  AssetCategoryRecord,
   AssetCondition,
   AssetDashboard,
   AssetHistoryItem,
@@ -21,6 +22,20 @@ interface ApiResponse<T> {
 export const assetsApi = {
   getDashboard: async () =>
     (await apiClient.get<ApiResponse<AssetDashboard>>('/api/v1/assets/dashboard')).data.data,
+
+  listCategories: async () =>
+    (await apiClient.get<ApiResponse<AssetCategoryRecord[]>>('/api/v1/assets/categories')).data.data,
+
+  createCategory: async (name: string) =>
+    (await apiClient.post<ApiResponse<AssetCategoryRecord>>('/api/v1/assets/categories', { name })).data.data,
+
+  updateCategory: async (categoryId: string, name: string) =>
+    (await apiClient.put<ApiResponse<AssetCategoryRecord>>(`/api/v1/assets/categories/${categoryId}`, { name })).data.data,
+
+  deleteCategory: async (categoryId: string, reassignTo?: string) => {
+    const qs = reassignTo ? `?reassignTo=${encodeURIComponent(reassignTo)}` : '';
+    await apiClient.delete(`/api/v1/assets/categories/${categoryId}${qs}`);
+  },
 
   listAssets: async (params?: { search?: string; category?: AssetCategory; condition?: AssetCondition; status?: AssetStatus }) => {
     const q = new URLSearchParams();

@@ -159,13 +159,14 @@ export const CustomizeTableModal: React.FC<Props> = ({
           visible: fVisible,
         });
         updatedDefs = draftDefs.map((d) => (d.id === editingFieldId ? updated : d));
-        setDraftCols((prev) =>
-          prev.map((c) =>
-            c.key === `custom:${updated.fieldName}`
-              ? { ...c, label: updated.displayLabel, fieldType: updated.fieldType, visible: updated.visible }
-              : c
-          )
+        const nextCols = draftCols.map((c) =>
+          c.key === `custom:${updated.fieldName}`
+            ? { ...c, label: updated.displayLabel, fieldType: updated.fieldType, visible: updated.visible }
+            : c
         );
+        setDraftCols(nextCols);
+        await platformApi.saveCandidateTableConfig(nextCols).catch(() => {});
+        onSaved(nextCols, updatedDefs);
         onNotify('success', `Updated field "${updated.displayLabel}"`);
       } else {
         const created = await platformApi.createCandidateFieldDefinition({
@@ -179,7 +180,10 @@ export const CustomizeTableModal: React.FC<Props> = ({
           displayOrder: draftDefs.length,
         });
         updatedDefs = [...draftDefs, created];
-        setDraftCols((prev) => mergeCandidateTableColumns(prev, updatedDefs));
+        const nextCols = mergeCandidateTableColumns(draftCols, updatedDefs);
+        setDraftCols(nextCols);
+        await platformApi.saveCandidateTableConfig(nextCols).catch(() => {});
+        onSaved(nextCols, updatedDefs);
         onNotify('success', `Created custom field "${created.displayLabel}"`);
       }
       setDraftDefs(updatedDefs);
@@ -205,8 +209,13 @@ export const CustomizeTableModal: React.FC<Props> = ({
     try {
       await platformApi.deleteCandidateFieldDefinition(deleteTarget.id);
       const nextDefs = draftDefs.filter((d) => d.id !== deleteTarget.id);
+      const nextCols = draftCols
+        .filter((c) => c.key !== `custom:${deleteTarget.fieldName}`)
+        .map((c, i) => ({ ...c, order: i }));
       setDraftDefs(nextDefs);
-      setDraftCols((prev) => prev.filter((c) => c.key !== `custom:${deleteTarget.fieldName}`));
+      setDraftCols(nextCols);
+      await platformApi.saveCandidateTableConfig(nextCols).catch(() => {});
+      onSaved(nextCols, nextDefs);
       onNotify('success', `Removed "${deleteTarget.displayLabel}" (stored candidate values preserved)`);
       setDeleteTarget(null);
     } catch {

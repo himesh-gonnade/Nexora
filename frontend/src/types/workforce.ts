@@ -67,6 +67,8 @@ export interface WfProjectTask {
   priority: WorkPriority;
   status: ProjectTaskStatus;
   progressPercent: number;
+  reportedProgressPercent?: number;
+  lastProgressAt?: string;
   feedback?: string;
   attachmentName?: string;
   hasAttachment?: boolean;

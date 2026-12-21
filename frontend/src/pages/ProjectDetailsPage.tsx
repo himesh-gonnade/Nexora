@@ -17,7 +17,9 @@ import {
 import { useNavigate, useParams } from 'react-router-dom';
 import { workforceApi } from '../api/workforceApi';
 import { HrWorkspaceShell } from '../components/HrWorkspaceShell';
+import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal';
 import { formatStatusLabel, getStatusBadgeClass } from '../components/onboarding/onboardingUtils';
+import { TaskProgressBar } from '../components/workforce/TaskProgressBar';
 import { useAuth } from '../context/AuthContext';
 import type {
   MilestoneStatus,
@@ -215,13 +217,20 @@ export const ProjectDetailsPage: React.FC = () => {
     }
   };
 
+  const [deletingTask, setDeletingTask] = useState<{ id: string; title: string } | null>(null);
+  const [deletingTaskBusy, setDeletingTaskBusy] = useState(false);
+
   const handleDeleteTask = async (taskId: string) => {
+    setDeletingTaskBusy(true);
     try {
       await workforceApi.deleteTask(taskId);
       setToast({ type: 'success', text: 'Task deleted' });
+      setDeletingTask(null);
       await loadAll();
     } catch {
       setToast({ type: 'error', text: 'Failed to delete task' });
+    } finally {
+      setDeletingTaskBusy(false);
     }
   };
 
@@ -667,6 +676,13 @@ export const ProjectDetailsPage: React.FC = () => {
                         <span>Start: {t.startDate || '—'}</span>
                         <span>Due: {t.dueDate || '—'}</span>
                       </div>
+                      <div className="pt-1 max-w-md">
+                        <TaskProgressBar
+                          progressPercent={t.progressPercent}
+                          reportedProgressPercent={t.reportedProgressPercent}
+                          lastProgressAt={t.lastProgressAt}
+                        />
+                      </div>
                     </div>
                     <div className="flex items-center gap-2">
                       <select
@@ -679,8 +695,12 @@ export const ProjectDetailsPage: React.FC = () => {
                         className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium"
                       >
                         <option value="PENDING">To Do</option>
+                        <option value="ASSIGNED">Assigned</option>
                         <option value="IN_PROGRESS">In Progress</option>
+                        <option value="REPORT_SUBMITTED">Report Submitted</option>
                         <option value="SUBMITTED_FOR_REVIEW">In Review</option>
+                        <option value="REVISION_REQUIRED">Revision Required</option>
+                        <option value="APPROVED">Approved</option>
                         <option value="COMPLETED">Completed</option>
                       </select>
                       {canManage && (
@@ -703,7 +723,7 @@ export const ProjectDetailsPage: React.FC = () => {
                           </button>
                           <button
                             type="button"
-                            onClick={() => void handleDeleteTask(t.id)}
+                            onClick={() => setDeletingTask({ id: t.id, title: t.title })}
                             className="p-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50"
                             title="Delete task"
                           >
@@ -963,6 +983,17 @@ export const ProjectDetailsPage: React.FC = () => {
           </div>
         </div>
       )}
+      <ConfirmDeleteModal
+        open={Boolean(deletingTask)}
+        title="Delete Project Task"
+        message={`Are you sure you want to delete the task "${deletingTask?.title}"? Associated task report references will be unlinked.`}
+        confirmLabel="Confirm Delete"
+        busy={deletingTaskBusy}
+        onCancel={() => setDeletingTask(null)}
+        onConfirm={() => {
+          if (deletingTask) void handleDeleteTask(deletingTask.id);
+        }}
+      />
     </HrWorkspaceShell>
   );
 };

@@ -200,7 +200,7 @@ export const EmployeeConversionPanel: React.FC<Props> = ({
       offeredCtc: 'As per offer',
       joiningDate: new Date().toISOString().slice(0, 10),
       offerSentAt: new Date().toISOString(),
-      suggestedEmployeeId: '',
+      suggestedEmployeeId: cand.suggestedEmployeeId || 'Auto-generated',
       conversionStatus: 'PENDING_ACCOUNT_CREATION',
       recruitmentStatus: cand.recruitmentStatus || 'Selected',
       accountActivationStatus: 'NOT_CREATED',
@@ -222,7 +222,6 @@ export const EmployeeConversionPanel: React.FC<Props> = ({
         phone: phone.trim() || undefined,
         address: address.trim() || undefined,
         officialEmail: officialEmail.trim(),
-        employeeId: employeeId.trim() || undefined,
         departmentId: departmentId || undefined,
         designation: designation.trim(),
         employmentType: employmentType || undefined,
@@ -582,15 +581,15 @@ export const EmployeeConversionPanel: React.FC<Props> = ({
                   </p>
                 </div>
                 <div>
-                  <label className="block font-semibold text-slate-700 mb-1">Employee ID</label>
-                  <input
-                    value={employeeId}
-                    onChange={(e) => setEmployeeId(e.target.value)}
-                    placeholder={selected.suggestedEmployeeId}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono"
-                  />
+                  <label className="block font-semibold text-slate-700 mb-1">Employee ID (Auto-Generated)</label>
+                  <div className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-mono text-slate-700 flex items-center justify-between">
+                    <span>{selected.suggestedEmployeeId || 'Auto-generated on conversion'}</span>
+                    <span className="text-[10px] font-sans font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
+                      System Generated
+                    </span>
+                  </div>
                   <p className="text-[11px] text-slate-400 mt-1">
-                    Auto-generated ({selected.suggestedEmployeeId}) or customize manually.
+                    Automatically generated and locked to prevent duplicates across the company.
                   </p>
                 </div>
               </div>

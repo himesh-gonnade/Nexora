@@ -584,7 +584,7 @@ public class OnboardingOpsService {
         AssetAllocationReference saved = assetAllocationRepository.save(AssetAllocationReference.builder()
                 .onboarding(record)
                 .company(record.getCompany())
-                .assetType(invAsset.getCategory().name())
+                .assetType(invAsset.getCategory())
                 .assetName(invAsset.getName())
                 .assetTag(invAsset.getAssetCode())
                 .externalAssetId(invAsset.getId())
@@ -700,7 +700,18 @@ public class OnboardingOpsService {
                         .offeredCtc(record.getOfferedCtc())
                         .build());
 
+        boolean wasVerified = payroll.getStatus() == PayrollSetupStatus.VERIFIED;
+        String prevBank = String.valueOf(payroll.getBankName()) + "|" + String.valueOf(payroll.getAccountHolderName())
+                + "|" + String.valueOf(payroll.getIfscOrRoutingCode()) + "|" + String.valueOf(payroll.getPanNumber());
         applyPayrollUpdate(payroll, request);
+        String nextBank = String.valueOf(payroll.getBankName()) + "|" + String.valueOf(payroll.getAccountHolderName())
+                + "|" + String.valueOf(payroll.getIfscOrRoutingCode()) + "|" + String.valueOf(payroll.getPanNumber());
+        if (wasVerified && (!prevBank.equals(nextBank) || (request.getAccountNumber() != null && !request.getAccountNumber().isBlank()))) {
+            payroll.setStatus(PayrollSetupStatus.AWAITING_REVERIFICATION);
+            User actorUser = userRepository.findById(actor.getId()).orElse(null);
+            recordBankHistory(payroll, "EDITED_REQUIRES_REVERIFICATION", payroll.getStatus().name(), actorUser,
+                    "Verified bank details modified by HR; re-verification required");
+        }
         PayrollOnboardingDetails saved = payrollRepository.save(payroll);
         onboardingService.logActivity(record.getCompany(), record, actor.getId(), actor.getEmail(),
                 "PAYROLL_DETAILS_UPDATED", "PAYROLL_ONBOARDING", saved.getId().toString(),

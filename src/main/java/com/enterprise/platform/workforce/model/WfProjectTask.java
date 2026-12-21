@@ -62,6 +62,12 @@ public class WfProjectTask extends BaseEntity {
     @Builder.Default
     private int progressPercent = 0;
 
+    @Column(name = "reported_progress_percent")
+    private Integer reportedProgressPercent;
+
+    @Column(name = "last_progress_at")
+    private java.time.Instant lastProgressAt;
+
     @Column(name = "feedback", columnDefinition = "TEXT")
     private String feedback;
 

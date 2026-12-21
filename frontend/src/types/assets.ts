@@ -1,14 +1,13 @@
-export type AssetCategory =
-  | 'LAPTOP'
-  | 'DESKTOP'
-  | 'MOBILE'
-  | 'MONITOR'
-  | 'KEYBOARD'
-  | 'MOUSE'
-  | 'ACCESSORY'
-  | 'PRINTER'
-  | 'OFFICE_EQUIPMENT'
-  | 'OTHER_IT';
+export type AssetCategory = string;
+
+export interface AssetCategoryRecord {
+  id: string;
+  name: string;
+  code: string;
+  systemDefault: boolean;
+  assetCount: number;
+  createdAt: string;
+}
 
 export type AssetCondition = 'NEW' | 'GOOD' | 'FAIR' | 'DAMAGED';
 export type AssetStatus = 'AVAILABLE' | 'RESERVED' | 'ALLOCATED' | 'UNDER_MAINTENANCE' | 'DAMAGED' | 'RETIRED';

@@ -18,12 +18,14 @@ import {
 } from 'lucide-react';
 import { assetsApi } from '../../api/assetsApi';
 import { ScrollableTableWrapper } from '../common/ScrollableTableWrapper';
+import { ConfirmDeleteModal } from '../ConfirmDeleteModal';
 import { workforceApi } from '../../api/workforceApi';
 import { formatStatusLabel, getStatusBadgeClass } from '../onboarding/onboardingUtils';
 import { ASSET_CATEGORIES, CategoryAssetSelector } from './CategoryAssetSelector';
 import type {
   AssetAllocationItem,
   AssetCategory,
+  AssetCategoryRecord,
   AssetCondition,
   AssetDashboard,
   AssetHistoryItem,
@@ -51,14 +53,24 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
   const canAllocate = hasPerm('assets.allocate') || canManage;
   const canMaint = hasPerm('assets.maintenance') || canManage;
 
-  const [tab, setTab] = useState<'overview' | 'all' | 'allocation' | 'employee' | 'maintenance' | 'history'>('overview');
+  const [tab, setTab] = useState<'overview' | 'all' | 'allocation' | 'employee' | 'maintenance' | 'history' | 'categories'>('overview');
   const [dashboard, setDashboard] = useState<AssetDashboard | null>(null);
   const [assets, setAssets] = useState<AssetItem[]>([]);
+  const [categories, setCategories] = useState<AssetCategoryRecord[]>([]);
   const [allocations, setAllocations] = useState<AssetAllocationItem[]>([]);
   const [maintenance, setMaintenance] = useState<AssetMaintenanceItem[]>([]);
   const [history, setHistory] = useState<AssetHistoryItem[]>([]);
   const [employees, setEmployees] = useState<WfEmployeeOption[]>([]);
   const [loading, setLoading] = useState(true);
+
+  // Category Management State
+  const [newCatName, setNewCatName] = useState('');
+  const [savingCat, setSavingCat] = useState(false);
+  const [editingCat, setEditingCat] = useState<AssetCategoryRecord | null>(null);
+  const [editCatName, setEditCatName] = useState('');
+  const [deletingCat, setDeletingCat] = useState<AssetCategoryRecord | null>(null);
+  const [reassignCatCode, setReassignCatCode] = useState('');
+  const [busyDeleteCat, setBusyDeleteCat] = useState(false);
 
   // Filters
   const [search, setSearch] = useState('');
@@ -123,7 +135,7 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [dash, list, allocs, maint, hist, emps] = await Promise.all([
+      const [dash, list, cats, allocs, maint, hist, emps] = await Promise.all([
         assetsApi.getDashboard(),
         assetsApi.listAssets({
           search: search || undefined,
@@ -131,6 +143,7 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
           condition: (fCond as AssetCondition) || undefined,
           status: (fStatus as AssetStatus) || undefined,
         }),
+        assetsApi.listCategories().catch(() => [] as AssetCategoryRecord[]),
         assetsApi.listAllocations(),
         assetsApi.listMaintenance(),
         assetsApi.listHistory(histAssetId || undefined),
@@ -138,6 +151,7 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
       ]);
       setDashboard(dash);
       setAssets(list);
+      setCategories(cats);
       setAllocations(allocs);
       setMaintenance(maint);
       setHistory(hist);
@@ -334,6 +348,59 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
     ? allocations.filter((al) => al.membershipId === empFilterId)
     : allocations.filter((al) => al.status === 'ACTIVE');
 
+  const categoryOptions = categories.length > 0
+    ? categories.map((c) => ({ code: c.code, name: c.name }))
+    : CATEGORIES.map((c) => ({ code: c, name: formatStatusLabel(c) }));
+
+  const handleCreateCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCatName.trim()) return;
+    setSavingCat(true);
+    try {
+      await assetsApi.createCategory(newCatName.trim());
+      setNewCatName('');
+      onNotify('success', 'Asset category created');
+      await loadAll();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      onNotify('error', msg || 'Failed to create category');
+    } finally {
+      setSavingCat(false);
+    }
+  };
+
+  const handleUpdateCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCat || !editCatName.trim()) return;
+    try {
+      await assetsApi.updateCategory(editingCat.id, editCatName.trim());
+      setEditingCat(null);
+      setEditCatName('');
+      onNotify('success', 'Asset category updated');
+      await loadAll();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      onNotify('error', msg || 'Failed to update category');
+    }
+  };
+
+  const handleConfirmDeleteCategory = async () => {
+    if (!deletingCat) return;
+    setBusyDeleteCat(true);
+    try {
+      await assetsApi.deleteCategory(deletingCat.id, deletingCat.assetCount > 0 ? reassignCatCode : undefined);
+      setDeletingCat(null);
+      setReassignCatCode('');
+      onNotify('success', 'Asset category deleted');
+      await loadAll();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      onNotify('error', msg || 'Failed to delete category');
+    } finally {
+      setBusyDeleteCat(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {/* Header & Navigation Tabs */}
@@ -347,6 +414,7 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
               { id: 'employee', label: '4. Employee Assets', icon: UserCheck },
               { id: 'maintenance', label: '5. Maintenance & Repairs', icon: Wrench },
               { id: 'history', label: '6. Asset History', icon: History },
+              { id: 'categories', label: '7. Categories', icon: Plus },
             ] as const
           ).map((t) => {
             const Icon = t.icon;
@@ -454,8 +522,8 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
             </div>
             <select value={fCat} onChange={(e) => setFCat(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2 bg-white">
               <option value="">All Categories</option>
-              {CATEGORIES.map((c) => (
-                <option key={c} value={c}>{formatStatusLabel(c)}</option>
+              {categoryOptions.map((c) => (
+                <option key={c.code} value={c.code}>{c.name}</option>
               ))}
             </select>
             <select value={fCond} onChange={(e) => setFCond(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2 bg-white">
@@ -843,9 +911,14 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
               className="rounded-lg border border-slate-300 px-3 py-2 bg-white"
             >
               <option value="">All Categories</option>
-              {Array.from(new Set([...CATEGORIES, ...assets.map((a) => a.category)])).map((c) => (
-                <option key={c} value={c}>{formatStatusLabel(c)}</option>
-              ))}
+              {Array.from(new Set([...categoryOptions.map((c) => c.code), ...assets.map((a) => a.category)])).map((c) => {
+                const match = categoryOptions.find((opt) => opt.code === c);
+                return (
+                  <option key={c} value={c}>
+                    {match ? match.name : formatStatusLabel(c)}
+                  </option>
+                );
+              })}
             </select>
             <select
               value={mFilterStatus}
@@ -955,6 +1028,91 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
         </div>
       )}
 
+      {/* 7. DYNAMIC ASSET CATEGORIES */}
+      {tab === 'categories' && (
+        <div className="space-y-5">
+          {canManage && (
+            <form onSubmit={(e) => void handleCreateCategory(e)} className="bg-white rounded-2xl border border-slate-200 p-5 flex flex-wrap items-end gap-3 text-xs">
+              <div className="flex-1 min-w-[220px]">
+                <label className="block font-semibold text-slate-700 mb-1">New Custom Asset Category Name *</label>
+                <input
+                  required
+                  maxLength={100}
+                  value={newCatName}
+                  onChange={(e) => setNewCatName(e.target.value)}
+                  placeholder="e.g. T-Shirt, Hoodies, Uniform, ID Card, Headphones, Safety Equipment"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={savingCat}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-brand-600 text-white text-xs font-semibold hover:bg-brand-700 disabled:opacity-50"
+              >
+                <Plus className="h-3.5 w-3.5" /> {savingCat ? 'Adding...' : 'Add Category'}
+              </button>
+            </form>
+          )}
+
+          <ScrollableTableWrapper className="bg-white rounded-2xl border border-slate-200">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 border-b border-slate-200 uppercase text-slate-500">
+                <tr>
+                  <th className="px-4 py-3">Category Name</th>
+                  <th className="px-4 py-3">Code</th>
+                  <th className="px-4 py-3">Assets Count</th>
+                  <th className="px-4 py-3">Type</th>
+                  <th className="px-4 py-3">Created</th>
+                  <th className="px-4 py-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {categories.map((cat) => (
+                  <tr key={cat.id} className="hover:bg-slate-50/70">
+                    <td className="px-4 py-3 font-semibold text-slate-900">{cat.name}</td>
+                    <td className="px-4 py-3 font-mono text-slate-500">{cat.code}</td>
+                    <td className="px-4 py-3 font-semibold text-slate-800">{cat.assetCount}</td>
+                    <td className="px-4 py-3">
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${cat.systemDefault ? 'bg-slate-100 text-slate-700' : 'bg-indigo-50 text-indigo-700'}`}>
+                        {cat.systemDefault ? 'Default' : 'Custom'}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 text-slate-500">{new Date(cat.createdAt).toLocaleDateString()}</td>
+                    <td className="px-4 py-3 text-right space-x-2 whitespace-nowrap">
+                      {canManage && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingCat(cat);
+                              setEditCatName(cat.name);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-200 text-slate-700 hover:bg-slate-50"
+                          >
+                            <Pencil className="h-3 w-3" /> Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDeletingCat(cat);
+                              const fallback = categories.find((other) => other.id !== cat.id);
+                              setReassignCatCode(fallback ? fallback.code : '');
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                          >
+                            <Trash2 className="h-3 w-3" /> Delete
+                          </button>
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </ScrollableTableWrapper>
+        </div>
+      )}
+
       {/* Add/Edit Asset Modal */}
       {assetModalOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
@@ -964,7 +1122,7 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <input required value={aName} onChange={(e) => setAName(e.target.value)} placeholder="Asset Name * (e.g. MacBook Pro 14)" className="rounded-lg border border-slate-300 px-3 py-2" />
                 <select value={aCat} onChange={(e) => setACat(e.target.value as AssetCategory)} className="rounded-lg border border-slate-300 px-3 py-2 bg-white">
-                  {CATEGORIES.map((c) => <option key={c} value={c}>{formatStatusLabel(c)}</option>)}
+                  {categoryOptions.map((c) => <option key={c.code} value={c.code}>{c.name}</option>)}
                 </select>
                 <input value={aBrand} onChange={(e) => setABrand(e.target.value)} placeholder="Brand (e.g. Apple, Dell)" className="rounded-lg border border-slate-300 px-3 py-2" />
                 <input value={aModel} onChange={(e) => setAModel(e.target.value)} placeholder="Model" className="rounded-lg border border-slate-300 px-3 py-2" />
@@ -1237,6 +1395,85 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
             </div>
           </div>
         </div>
+      )}
+      {/* Edit Category Modal */}
+      {editingCat && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" onClick={() => setEditingCat(null)}>
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => void handleUpdateCategory(e)}
+            className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 space-y-4 shadow-xl"
+          >
+            <h3 className="text-base font-bold text-slate-900">Edit Asset Category</h3>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Category Name *</label>
+              <input
+                required
+                maxLength={100}
+                value={editCatName}
+                onChange={(e) => setEditCatName(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setEditingCat(null)} className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700">
+                Cancel
+              </button>
+              <button type="submit" className="px-4 py-2 rounded-lg bg-brand-600 text-white text-xs font-semibold hover:bg-brand-700">
+                Save Category
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Delete Category Modal (with reassignment if assets exist) */}
+      {deletingCat && deletingCat.assetCount > 0 ? (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" onClick={() => setDeletingCat(null)}>
+          <div className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 space-y-4 shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-base font-bold text-slate-900">Reassign &amp; Delete Category</h3>
+            <p className="text-xs text-slate-600">
+              Category <strong>{deletingCat.name}</strong> currently has <strong>{deletingCat.assetCount}</strong> asset(s).
+              Select a target category to reassign those assets before deleting:
+            </p>
+            <select
+              value={reassignCatCode}
+              onChange={(e) => setReassignCatCode(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
+            >
+              {categories
+                .filter((c) => c.id !== deletingCat.id)
+                .map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.name} ({c.code})
+                  </option>
+                ))}
+            </select>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setDeletingCat(null)} className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700">
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busyDeleteCat || !reassignCatCode}
+                onClick={() => void handleConfirmDeleteCategory()}
+                className="px-4 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700 disabled:opacity-50"
+              >
+                {busyDeleteCat ? 'Deleting...' : 'Reassign & Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <ConfirmDeleteModal
+          open={Boolean(deletingCat)}
+          title="Delete Asset Category"
+          message={`Are you sure you want to delete the "${deletingCat?.name}" asset category?`}
+          confirmLabel="Confirm Delete"
+          busy={busyDeleteCat}
+          onCancel={() => setDeletingCat(null)}
+          onConfirm={() => void handleConfirmDeleteCategory()}
+        />
       )}
     </div>
   );

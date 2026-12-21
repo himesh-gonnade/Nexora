@@ -21,6 +21,7 @@ import {
   type TrainingSessionType,
 } from '../../api/orientationTrainingApi';
 import { formatStatusLabel, getStatusBadgeClass } from '../onboarding/onboardingUtils';
+import { ConfirmDeleteModal } from '../ConfirmDeleteModal';
 
 interface Props {
   hasPerm: (code: string) => boolean;
@@ -190,13 +191,20 @@ export const HrOrientationTrainingPanel: React.FC<Props> = ({ hasPerm, onNotify 
     }
   };
 
+  const [deletingSession, setDeletingSession] = useState<OrientationTrainingSessionItem | null>(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
+
   const handleDelete = async (s: OrientationTrainingSessionItem) => {
+    setDeletingBusy(true);
     try {
       await orientationTrainingApi.deleteSession(s.id);
       onNotify('success', `Session "${s.title}" deleted`);
+      setDeletingSession(null);
       await load();
     } catch {
       onNotify('error', 'Failed to delete session');
+    } finally {
+      setDeletingBusy(false);
     }
   };
 
@@ -342,7 +350,7 @@ export const HrOrientationTrainingPanel: React.FC<Props> = ({ hasPerm, onNotify 
                   )}
                   <button
                     type="button"
-                    onClick={() => void handleDelete(s)}
+                    onClick={() => setDeletingSession(s)}
                     className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50"
                     title="Delete session"
                   >
@@ -547,6 +555,17 @@ export const HrOrientationTrainingPanel: React.FC<Props> = ({ hasPerm, onNotify 
           </form>
         </div>
       )}
+      <ConfirmDeleteModal
+        open={Boolean(deletingSession)}
+        title="Delete Training Session"
+        message={`Are you sure you want to delete the session "${deletingSession?.title}"?`}
+        confirmLabel="Confirm Delete"
+        busy={deletingBusy}
+        onCancel={() => setDeletingSession(null)}
+        onConfirm={() => {
+          if (deletingSession) void handleDelete(deletingSession);
+        }}
+      />
     </div>
   );
 };

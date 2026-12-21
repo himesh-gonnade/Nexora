@@ -57,6 +57,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [toastExiting, setToastExiting] = useState(false);
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem('nexora_sidebar_collapsed') === 'true';
@@ -73,6 +74,21 @@ export const AppShell: React.FC<AppShellProps> = ({
       // ignore storage errors
     }
   }, [collapsed]);
+
+  useEffect(() => {
+    setToastExiting(false);
+    if (!toast || toast.type !== 'success') return;
+    const fadeTimer = window.setTimeout(() => {
+      setToastExiting(true);
+    }, 4750);
+    const dismissTimer = window.setTimeout(() => {
+      onDismissToast();
+    }, 5000);
+    return () => {
+      window.clearTimeout(fadeTimer);
+      window.clearTimeout(dismissTimer);
+    };
+  }, [toast, onDismissToast]);
 
   const handleLogout = async () => {
     await logout();
@@ -317,15 +333,6 @@ export const AppShell: React.FC<AppShellProps> = ({
             >
               <Menu className="h-5 w-5" />
             </button>
-            <button
-              type="button"
-              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              onClick={() => setCollapsed((c) => !c)}
-              className="hidden md:inline-flex p-2 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition shrink-0"
-            >
-              {collapsed ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
-            </button>
             <div className="min-w-0">
               <h1 className="text-sm sm:text-base md:text-lg font-semibold text-slate-900 truncate">{title}</h1>
               <p className="text-xs text-slate-500 hidden sm:block truncate">{subtitle}</p>
@@ -347,7 +354,11 @@ export const AppShell: React.FC<AppShellProps> = ({
         </header>
 
         {toast && (
-          <div className="px-3 sm:px-4 md:px-6 pt-3 sm:pt-4 shrink-0">
+          <div
+            className={`px-3 sm:px-4 md:px-6 pt-3 sm:pt-4 shrink-0 transition-all duration-300 ${
+              toastExiting ? 'opacity-0 -translate-y-1' : 'opacity-100 translate-y-0'
+            }`}
+          >
             <div
               className={`flex items-center justify-between rounded-xl border px-3 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm ${
                 toast.type === 'success'

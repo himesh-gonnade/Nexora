@@ -24,6 +24,7 @@ import type {
   WorkPriority,
 } from '../../types/workforce';
 import { formatStatusLabel, getStatusBadgeClass } from '../onboarding/onboardingUtils';
+import { TaskProgressBar } from './TaskProgressBar';
 
 interface Props {
   hasPerm: (code: string) => boolean;
@@ -754,6 +755,13 @@ export const WorkforceProjectsPanel: React.FC<Props> = ({ hasPerm, onNotify }) =
                         <span>Due: {t.dueDate || '—'}</span>
                         {t.createdByName && <span>Created by: {t.createdByName}</span>}
                       </div>
+                      <div className="pt-1 max-w-md">
+                        <TaskProgressBar
+                          progressPercent={t.progressPercent}
+                          reportedProgressPercent={t.reportedProgressPercent}
+                          lastProgressAt={t.lastProgressAt}
+                        />
+                      </div>
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -776,8 +784,12 @@ export const WorkforceProjectsPanel: React.FC<Props> = ({ hasPerm, onNotify }) =
                         className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium"
                       >
                         <option value="PENDING">To Do</option>
+                        <option value="ASSIGNED">Assigned</option>
                         <option value="IN_PROGRESS">In Progress</option>
+                        <option value="REPORT_SUBMITTED">Report Submitted</option>
                         <option value="SUBMITTED_FOR_REVIEW">In Review</option>
+                        <option value="REVISION_REQUIRED">Revision Required</option>
+                        <option value="APPROVED">Approved</option>
                         <option value="COMPLETED">Completed</option>
                       </select>
                       {canManage && (

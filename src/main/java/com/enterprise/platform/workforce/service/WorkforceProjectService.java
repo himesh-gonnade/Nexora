@@ -729,6 +729,8 @@ public class WorkforceProjectService {
                 .priority(t.getPriority())
                 .status(t.getStatus())
                 .progressPercent(t.getProgressPercent())
+                .reportedProgressPercent(t.getReportedProgressPercent())
+                .lastProgressAt(t.getLastProgressAt())
                 .feedback(t.getFeedback())
                 .attachmentName(t.getAttachmentName())
                 .hasAttachment(t.getAttachmentData() != null && t.getAttachmentData().length > 0)
