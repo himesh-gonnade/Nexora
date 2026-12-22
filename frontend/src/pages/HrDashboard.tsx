@@ -43,6 +43,9 @@ const CandidateOnboardingPanel = lazy(() =>
 const OnboardingModuleWorkspace = lazy(() =>
   import('../components/onboarding/OnboardingModuleWorkspace').then((m) => ({ default: m.OnboardingModuleWorkspace }))
 );
+const OffboardingModuleWorkspace = lazy(() =>
+  import('../components/offboarding/OffboardingModuleWorkspace').then((m) => ({ default: m.OffboardingModuleWorkspace }))
+);
 const WorkforceProjectsPanel = lazy(() =>
   import('../components/workforce/WorkforceProjectsPanel').then((m) => ({ default: m.WorkforceProjectsPanel }))
 );
@@ -253,6 +256,7 @@ export const HrDashboard: React.FC = () => {
     if (activeTab.startsWith('onboarding.') || activeTab === 'manager.team') {
       return !enabledModules.has('ONBOARDING');
     }
+    if (activeTab.startsWith('offboarding.')) return !enabledModules.has('OFFBOARDING');
     if (activeTab.startsWith('workforce.')) return !enabledModules.has('WORKFORCE');
     if (activeTab.startsWith('assets.')) return !enabledModules.has('ASSET_MANAGEMENT');
     if (activeTab.startsWith('finance.')) return !enabledModules.has('FINANCE');
@@ -542,6 +546,18 @@ export const HrDashboard: React.FC = () => {
             onRefresh={loadData}
             onNavigateTab={setActiveTab}
             onNotify={notify}
+          />
+        </Suspense>
+      )}
+
+      {/* Employee Off-Boarding Module */}
+      {!isTabModuleDisabled && activeTab.startsWith('offboarding.') && (
+        <Suspense fallback={<div className="p-8 text-center text-xs text-slate-500">Loading off-boarding...</div>}>
+          <OffboardingModuleWorkspace
+            activeTab={activeTab}
+            hasPerm={hasPerm}
+            onNotify={notify}
+            onNavigateTab={setActiveTab}
           />
         </Suspense>
       )}

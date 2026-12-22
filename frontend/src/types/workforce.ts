@@ -52,6 +52,15 @@ export interface WfProjectMember {
   active: boolean;
 }
 
+export interface WfAssigneeSummary {
+  membershipId: string;
+  userId: string;
+  employeeId?: string;
+  fullName: string;
+  designation?: string;
+  email?: string;
+}
+
 export interface WfProjectTask {
   id: string;
   projectId?: string;
@@ -61,6 +70,8 @@ export interface WfProjectTask {
   description?: string;
   assigneeMembershipId?: string;
   assigneeName?: string;
+  assigneeMembershipIds?: string[];
+  assignees?: WfAssigneeSummary[];
   startDate?: string;
   dueDate?: string;
   estimatedHours: number;
@@ -116,6 +127,8 @@ export interface WfProjectMilestone {
   projectName?: string;
   membershipId?: string;
   employeeName?: string;
+  membershipIds?: string[];
+  assignees?: WfAssigneeSummary[];
   title: string;
   description?: string;
   amount: number;

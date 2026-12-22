@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ClipboardCheck, CheckCircle2, XCircle, RotateCcw, Search, FilterX } from 'lucide-react';
+import { ClipboardCheck, CheckCircle2, XCircle, RotateCcw, Search, FilterX, ChevronDown, ChevronRight } from 'lucide-react';
 import { workforceApi } from '../../api/workforceApi';
 import type { WfEmployeeOption, WfProject, WfWorkReport, WorkEntryStatus } from '../../types/workforce';
 import { formatDurationHM, formatStatusLabel, getStatusBadgeClass } from '../onboarding/onboardingUtils';
@@ -32,6 +32,19 @@ export const WorkforceReportsPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
   const [amendHours, setAmendHours] = useState('0');
   const [amendMinutes, setAmendMinutes] = useState('0');
   const [amendReason, setAmendReason] = useState('');
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
+
+  const toggleExpand = (reportId: string) => {
+    setExpandedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(reportId)) {
+        next.delete(reportId);
+      } else {
+        next.add(reportId);
+      }
+      return next;
+    });
+  };
 
   const canReview = hasPerm('workforce.reports.review');
 
@@ -322,87 +335,122 @@ export const WorkforceReportsPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
       ) : filtered.length === 0 ? (
         <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-xs text-slate-500">No daily work reports found.</div>
       ) : (
-        <div className="space-y-4">
-          {filtered.map((rep) => (
-            <div key={rep.id} className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-              <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 text-xs">
-                <div>
-                  <span className="text-sm font-semibold text-slate-900">{rep.employeeName}</span>
-                  <span className="text-slate-500 ml-2">
-                    Submitted Date: <strong>{rep.workDate}</strong> · Total Working Time: <strong>{formatDurationHM(rep.totalMinutes)}</strong> · Approved: <strong className="text-emerald-700">{formatDurationHM(rep.approvedMinutes)}</strong>
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium ${getStatusBadgeClass(rep.status)}`}>
-                    {formatStatusLabel(rep.status)}
-                  </span>
-                  {canReview && rep.status === 'APPROVED' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAmendModal(rep);
-                        setAmendHours(String(Math.floor(rep.approvedMinutes / 60)));
-                        setAmendMinutes(String(rep.approvedMinutes % 60));
-                        setAmendReason('');
-                      }}
-                      className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-medium"
-                    >
-                      Amend
-                    </button>
-                  )}
-                </div>
-              </div>
-              <div className="divide-y divide-slate-100">
-                {rep.entries.map((e) => (
-                  <div key={e.id} className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                    <div className="space-y-0.5">
-                      <div className="font-medium text-slate-900">
-                        {e.projectName ? e.projectName : formatStatusLabel(e.activityType)}
-                        {e.taskTitle ? ` · ${e.taskTitle}` : ''}
-                        <span className="text-indigo-600 ml-2 font-semibold">{formatDurationHM(e.durationMinutes)}</span>
-                      </div>
-                      <div className="text-slate-600">{e.description}</div>
-                      {e.progressPercent != null && <div className="text-[11px] text-indigo-700">Reported Progress: {e.progressPercent}%</div>}
-                      {e.pendingWork && <div className="text-[11px] text-slate-500">Pending Work: {e.pendingWork}</div>}
-                      {e.challenges && <div className="text-[11px] text-amber-700">Challenges: {e.challenges}</div>}
-                      {e.feedback && <div className="text-rose-600 italic">Feedback: {e.feedback}</div>}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${getStatusBadgeClass(e.status)}`}>
-                        {formatStatusLabel(e.status)}
+        <div className="space-y-2.5">
+          {filtered.map((rep) => {
+            const isExpanded = expandedIds.has(rep.id);
+            return (
+              <div key={rep.id} className="bg-white rounded-xl border border-slate-200 overflow-hidden transition-shadow hover:shadow-sm">
+                <div
+                  role="button"
+                  tabIndex={0}
+                  aria-expanded={isExpanded}
+                  onClick={() => toggleExpand(rep.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      toggleExpand(rep.id);
+                    }
+                  }}
+                  className="px-4 py-3 bg-slate-50/80 hover:bg-slate-100/80 cursor-pointer select-none flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs transition-colors"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="text-slate-500 shrink-0" aria-hidden="true">
+                      {isExpanded ? <ChevronDown className="h-4 w-4 text-indigo-600" /> : <ChevronRight className="h-4 w-4 text-slate-400" />}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
+                      <span className="text-sm font-semibold text-slate-900 truncate">{rep.employeeName}</span>
+                      <span className="text-slate-300 hidden sm:inline">|</span>
+                      <span className="text-slate-600">
+                        Submitted Date: <strong className="text-slate-800">{rep.workDate}</strong>
                       </span>
-                      {canReview && rep.status !== 'FINALIZED' && e.status === 'PENDING' && (
-                        <>
-                          <button type="button" onClick={() => void handleReview(e.id, 'APPROVED', undefined, false)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-medium hover:bg-emerald-700">
-                            <CheckCircle2 className="h-3.5 w-3.5" /> Approve
-                          </button>
-                          {e.taskId && (
-                            <button type="button" onClick={() => void handleReview(e.id, 'APPROVED', undefined, true)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-medium hover:bg-indigo-700">
-                              <CheckCircle2 className="h-3.5 w-3.5" /> Approve &amp; Complete Task
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => { setReviewModal({ entryId: e.id, mode: 'CORRECTION_REQUESTED' }); setReviewReason(''); }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500 text-white font-medium hover:bg-amber-600"
-                          >
-                            <RotateCcw className="h-3.5 w-3.5" /> Request Correction
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => { setReviewModal({ entryId: e.id, mode: 'REJECTED' }); setReviewReason(''); }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 text-white font-medium hover:bg-rose-700"
-                          >
-                            <XCircle className="h-3.5 w-3.5" /> Reject
-                          </button>
-                        </>
-                      )}
+                      <span className="text-slate-300 hidden sm:inline">|</span>
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-200/70 text-slate-700">
+                        Total Working Time: <strong className="text-slate-900">{formatDurationHM(rep.totalMinutes)}</strong>
+                      </span>
+                      <span className="text-slate-300 hidden sm:inline">|</span>
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-700">
+                        Approved: <strong className="text-emerald-800">{formatDurationHM(rep.approvedMinutes)}</strong>
+                      </span>
                     </div>
                   </div>
-                ))}
+                  <div className="flex items-center gap-2 shrink-0 pl-6 sm:pl-0">
+                    <span className="text-[11px] text-slate-400">
+                      {rep.entries.length} {rep.entries.length === 1 ? 'entry' : 'entries'}
+                    </span>
+                    <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-medium ${getStatusBadgeClass(rep.status)}`}>
+                      {formatStatusLabel(rep.status)}
+                    </span>
+                    {canReview && rep.status === 'APPROVED' && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setAmendModal(rep);
+                          setAmendHours(String(Math.floor(rep.approvedMinutes / 60)));
+                          setAmendMinutes(String(rep.approvedMinutes % 60));
+                          setAmendReason('');
+                        }}
+                        className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-medium"
+                      >
+                        Amend
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {isExpanded && (
+                  <div className="divide-y divide-slate-100 border-t border-slate-200">
+                    {rep.entries.map((e) => (
+                      <div key={e.id} className="px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                        <div className="space-y-0.5">
+                          <div className="font-medium text-slate-900">
+                            {e.projectName ? e.projectName : formatStatusLabel(e.activityType)}
+                            {e.taskTitle ? ` · ${e.taskTitle}` : ''}
+                            <span className="text-indigo-600 ml-2 font-semibold">{formatDurationHM(e.durationMinutes)}</span>
+                          </div>
+                          <div className="text-slate-600">{e.description}</div>
+                          {e.progressPercent != null && <div className="text-[11px] text-indigo-700">Reported Progress: {e.progressPercent}%</div>}
+                          {e.pendingWork && <div className="text-[11px] text-slate-500">Pending Work: {e.pendingWork}</div>}
+                          {e.challenges && <div className="text-[11px] text-amber-700">Challenges: {e.challenges}</div>}
+                          {e.feedback && <div className="text-rose-600 italic">Feedback: {e.feedback}</div>}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${getStatusBadgeClass(e.status)}`}>
+                            {formatStatusLabel(e.status)}
+                          </span>
+                          {canReview && rep.status !== 'FINALIZED' && e.status === 'PENDING' && (
+                            <>
+                              <button type="button" onClick={() => void handleReview(e.id, 'APPROVED', undefined, false)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 text-white font-medium hover:bg-emerald-700">
+                                <CheckCircle2 className="h-3.5 w-3.5" /> Approve
+                              </button>
+                              {e.taskId && (
+                                <button type="button" onClick={() => void handleReview(e.id, 'APPROVED', undefined, true)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-medium hover:bg-indigo-700">
+                                  <CheckCircle2 className="h-3.5 w-3.5" /> Approve &amp; Complete Task
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => { setReviewModal({ entryId: e.id, mode: 'CORRECTION_REQUESTED' }); setReviewReason(''); }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500 text-white font-medium hover:bg-amber-600"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" /> Request Correction
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => { setReviewModal({ entryId: e.id, mode: 'REJECTED' }); setReviewReason(''); }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 text-white font-medium hover:bg-rose-700"
+                              >
+                                <XCircle className="h-3.5 w-3.5" /> Reject
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 

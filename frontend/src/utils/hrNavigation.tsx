@@ -16,6 +16,7 @@ import {
   CalendarCheck2,
   Wallet,
   User,
+  UserMinus,
 } from 'lucide-react';
 import type { NavItem } from '../components/AppShell';
 import type { CompanyModule } from '../types/platform';
@@ -114,6 +115,34 @@ export function buildHrNavItems(
         section: 'Assigned Modules',
         icon: <ClipboardList className="h-4 w-4" />,
         children: onboardingChildren,
+      });
+    }
+  }
+
+  if (enabledModules.has('OFFBOARDING')) {
+    const obChildren = [];
+    if (hasPerm('offboarding.dashboard.view')) {
+      obChildren.push({ id: 'offboarding.dashboard', label: 'Dashboard', icon: <LayoutDashboard className="h-3.5 w-3.5" /> });
+    }
+    if (hasPerm('offboarding.cases.view') || hasPerm('offboarding.cases.manage')) {
+      obChildren.push({ id: 'offboarding.cases', label: 'Exit Cases', icon: <UserMinus className="h-3.5 w-3.5" /> });
+    }
+    if (hasPerm('offboarding.tasks.view') || hasPerm('offboarding.tasks.manage')) {
+      obChildren.push({ id: 'offboarding.my_tasks', label: 'My Clearance Tasks', icon: <ClipboardCheck className="h-3.5 w-3.5" /> });
+    }
+    if (hasPerm('offboarding.self.view')) {
+      obChildren.push({ id: 'offboarding.self', label: 'My Exit Status', icon: <ClipboardList className="h-3.5 w-3.5" /> });
+    }
+    if (hasPerm('offboarding.settings.view') || hasPerm('offboarding.settings.manage')) {
+      obChildren.push({ id: 'offboarding.settings', label: 'Checklist Settings', icon: <Settings className="h-3.5 w-3.5" /> });
+    }
+    if (obChildren.length > 0) {
+      items.push({
+        id: 'mod.offboarding',
+        label: 'Off-Boarding',
+        section: 'Assigned Modules',
+        icon: <UserMinus className="h-4 w-4" />,
+        children: obChildren,
       });
     }
   }

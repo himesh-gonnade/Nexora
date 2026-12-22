@@ -20,6 +20,7 @@ import { HrWorkspaceShell } from '../components/HrWorkspaceShell';
 import { ConfirmDeleteModal } from '../components/ConfirmDeleteModal';
 import { formatStatusLabel, getStatusBadgeClass } from '../components/onboarding/onboardingUtils';
 import { TaskProgressBar } from '../components/workforce/TaskProgressBar';
+import { EmployeeMultiSelect } from '../components/workforce/EmployeeMultiSelect';
 import { useAuth } from '../context/AuthContext';
 import type {
   MilestoneStatus,
@@ -63,19 +64,20 @@ export const ProjectDetailsPage: React.FC = () => {
   // Task form & edit
   const [tTitle, setTTitle] = useState('');
   const [tDesc, setTDesc] = useState('');
-  const [tAssignee, setTAssignee] = useState('');
+  const [tAssignees, setTAssignees] = useState<string[]>([]);
   const [tPriority, setTPriority] = useState<WorkPriority>('MEDIUM');
   const [tStartDate, setTStartDate] = useState('');
   const [tDueDate, setTDueDate] = useState('');
   const [tEstHours, setTEstHours] = useState('4');
   const [editingTask, setEditingTask] = useState<WfProjectTask | null>(null);
 
-  // Milestone form
+  // Milestone form & edit
   const [mTitle, setMTitle] = useState('');
   const [mDesc, setMDesc] = useState('');
-  const [mEmp, setMEmp] = useState('');
+  const [mEmps, setMEmps] = useState<string[]>([]);
   const [mAmount, setMAmount] = useState('0');
   const [mDue, setMDue] = useState('');
+  const [editingMilestoneId, setEditingMilestoneId] = useState<string | null>(null);
 
   // Project edit
   const [editOpen, setEditOpen] = useState(false);
@@ -186,7 +188,7 @@ export const ProjectDetailsPage: React.FC = () => {
         await workforceApi.updateTask(editingTask.id, {
           title: tTitle.trim(),
           description: tDesc.trim() || undefined,
-          assigneeMembershipId: tAssignee || undefined,
+          assigneeMembershipIds: tAssignees,
           priority: tPriority,
           startDate: tStartDate || undefined,
           dueDate: tDueDate || undefined,
@@ -196,7 +198,7 @@ export const ProjectDetailsPage: React.FC = () => {
         await workforceApi.createTask(project.id, {
           title: tTitle.trim(),
           description: tDesc.trim() || undefined,
-          assigneeMembershipId: tAssignee || undefined,
+          assigneeMembershipIds: tAssignees,
           priority: tPriority,
           startDate: tStartDate || undefined,
           dueDate: tDueDate || undefined,
@@ -207,7 +209,7 @@ export const ProjectDetailsPage: React.FC = () => {
       setEditingTask(null);
       setTTitle('');
       setTDesc('');
-      setTAssignee('');
+      setTAssignees([]);
       setTPriority('MEDIUM');
       setTStartDate('');
       setTDueDate('');
@@ -234,26 +236,38 @@ export const ProjectDetailsPage: React.FC = () => {
     }
   };
 
-  const handleCreateMilestone = async (e: React.FormEvent) => {
+  const handleSaveMilestone = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!project || !mTitle.trim()) return;
     try {
-      await workforceApi.createMilestone(project.id, {
-        title: mTitle.trim(),
-        description: mDesc.trim() || undefined,
-        membershipId: mEmp || undefined,
-        amount: Number(mAmount) || 0,
-        dueDate: mDue || undefined,
-      });
+      if (editingMilestoneId) {
+        await workforceApi.updateMilestone(editingMilestoneId, {
+          title: mTitle.trim(),
+          description: mDesc.trim() || undefined,
+          membershipIds: mEmps,
+          amount: Number(mAmount) || 0,
+          dueDate: mDue || undefined,
+        });
+        setToast({ type: 'success', text: 'Milestone updated' });
+      } else {
+        await workforceApi.createMilestone(project.id, {
+          title: mTitle.trim(),
+          description: mDesc.trim() || undefined,
+          membershipIds: mEmps,
+          amount: Number(mAmount) || 0,
+          dueDate: mDue || undefined,
+        });
+        setToast({ type: 'success', text: 'Milestone created' });
+      }
+      setEditingMilestoneId(null);
       setMTitle('');
       setMDesc('');
-      setMEmp('');
+      setMEmps([]);
       setMAmount('0');
       setMDue('');
-      setToast({ type: 'success', text: 'Milestone created' });
       await loadAll();
     } catch {
-      setToast({ type: 'error', text: 'Failed to create milestone' });
+      setToast({ type: 'error', text: 'Failed to save milestone' });
     }
   };
 
@@ -575,18 +589,12 @@ export const ProjectDetailsPage: React.FC = () => {
                     placeholder="Task Title *"
                     className="rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
                   />
-                  <select
-                    value={tAssignee}
-                    onChange={(e) => setTAssignee(e.target.value)}
-                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
-                  >
-                    <option value="">Unassigned</option>
-                    {project.members.map((m) => (
-                      <option key={m.membershipId} value={m.membershipId}>
-                        {m.fullName}
-                      </option>
-                    ))}
-                  </select>
+                  <EmployeeMultiSelect
+                    options={employees.length > 0 ? employees : project.members}
+                    selectedIds={tAssignees}
+                    onChange={setTAssignees}
+                    placeholder="Assign employees (multi-select)..."
+                  />
                   <select
                     value={tPriority}
                     onChange={(e) => setTPriority(e.target.value as WorkPriority)}
@@ -641,7 +649,7 @@ export const ProjectDetailsPage: React.FC = () => {
                         setEditingTask(null);
                         setTTitle('');
                         setTDesc('');
-                        setTAssignee('');
+                        setTAssignees([]);
                         setTStartDate('');
                         setTDueDate('');
                       }}
@@ -671,10 +679,24 @@ export const ProjectDetailsPage: React.FC = () => {
                         </span>
                       </div>
                       {t.description && <p className="text-xs text-slate-600">{t.description}</p>}
-                      <div className="text-xs text-slate-500 flex flex-wrap gap-3">
-                        <span>Assignee: {t.assigneeName || 'Unassigned'}</span>
-                        <span>Start: {t.startDate || '—'}</span>
-                        <span>Due: {t.dueDate || '—'}</span>
+                      <div className="text-xs text-slate-500 flex flex-wrap items-center gap-2">
+                        <span>Assignees:</span>
+                        {t.assignees && t.assignees.length > 0 ? (
+                          <div className="flex flex-wrap gap-1">
+                            {t.assignees.map((a) => (
+                              <span
+                                key={a.membershipId}
+                                className="inline-flex items-center px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-medium"
+                              >
+                                {a.fullName}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span>{t.assigneeName || 'Unassigned'}</span>
+                        )}
+                        <span>· Start: {t.startDate || '—'}</span>
+                        <span>· Due: {t.dueDate || '—'}</span>
                       </div>
                       <div className="pt-1 max-w-md">
                         <TaskProgressBar
@@ -711,7 +733,13 @@ export const ProjectDetailsPage: React.FC = () => {
                               setEditingTask(t);
                               setTTitle(t.title);
                               setTDesc(t.description || '');
-                              setTAssignee(t.assigneeMembershipId || '');
+                              setTAssignees(
+                                t.assigneeMembershipIds && t.assigneeMembershipIds.length > 0
+                                  ? t.assigneeMembershipIds
+                                  : t.assigneeMembershipId
+                                    ? [t.assigneeMembershipId]
+                                    : []
+                              );
                               setTPriority(t.priority);
                               setTStartDate(t.startDate || '');
                               setTDueDate(t.dueDate || '');
@@ -751,41 +779,58 @@ export const ProjectDetailsPage: React.FC = () => {
               </div>
             </div>
             {canManage && (
-              <form onSubmit={(e) => void handleCreateMilestone(e)} className="grid grid-cols-1 md:grid-cols-5 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
-                <input
-                  required
-                  value={mTitle}
-                  onChange={(e) => setMTitle(e.target.value)}
-                  placeholder="Milestone Name *"
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
-                />
-                <input
-                  value={mDesc}
-                  onChange={(e) => setMDesc(e.target.value)}
-                  placeholder="Description"
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
-                />
-                <select
-                  value={mEmp}
-                  onChange={(e) => setMEmp(e.target.value)}
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
-                >
-                  <option value="">Responsible Employee...</option>
-                  {project.members.map((m) => (
-                    <option key={m.membershipId} value={m.membershipId}>
-                      {m.fullName}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="date"
-                  value={mDue}
-                  onChange={(e) => setMDue(e.target.value)}
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
-                />
-                <button type="submit" className="rounded-lg bg-brand-600 text-white px-4 py-2 text-xs font-semibold">
-                  Create Milestone
-                </button>
+              <form onSubmit={(e) => void handleSaveMilestone(e)} className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
+                <div className="text-xs font-semibold text-slate-700">
+                  {editingMilestoneId ? 'Edit Milestone' : 'Create New Milestone'}
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                  <input
+                    required
+                    value={mTitle}
+                    onChange={(e) => setMTitle(e.target.value)}
+                    placeholder="Milestone Name *"
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
+                  />
+                  <input
+                    value={mDesc}
+                    onChange={(e) => setMDesc(e.target.value)}
+                    placeholder="Description"
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
+                  />
+                  <EmployeeMultiSelect
+                    options={employees.length > 0 ? employees : project.members}
+                    selectedIds={mEmps}
+                    onChange={setMEmps}
+                    placeholder="Assign employees (multi-select)..."
+                  />
+                  <input
+                    type="date"
+                    value={mDue}
+                    onChange={(e) => setMDue(e.target.value)}
+                    className="rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
+                  />
+                </div>
+                <div className="flex justify-end gap-2">
+                  {editingMilestoneId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingMilestoneId(null);
+                        setMTitle('');
+                        setMDesc('');
+                        setMEmps([]);
+                        setMAmount('0');
+                        setMDue('');
+                      }}
+                      className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                  <button type="submit" className="rounded-lg bg-brand-600 text-white px-4 py-1.5 text-xs font-semibold">
+                    {editingMilestoneId ? 'Save Milestone' : 'Create Milestone'}
+                  </button>
+                </div>
               </form>
             )}
             <div className="space-y-2.5">
@@ -797,8 +842,23 @@ export const ProjectDetailsPage: React.FC = () => {
                     <div>
                       <div className="font-semibold text-sm text-slate-900">{ms.title}</div>
                       {ms.description && <p className="text-xs text-slate-600 mt-0.5">{ms.description}</p>}
-                      <div className="text-xs text-slate-500 mt-1">
-                        Responsible: {ms.employeeName || 'Unassigned'} · Target Date: {ms.dueDate || '—'}
+                      <div className="text-xs text-slate-500 mt-1 flex flex-wrap items-center gap-2">
+                        <span>Responsible:</span>
+                        {ms.assignees && ms.assignees.length > 0 ? (
+                          <div className="flex flex-wrap gap-1">
+                            {ms.assignees.map((a) => (
+                              <span
+                                key={a.membershipId}
+                                className="inline-flex items-center px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-medium"
+                              >
+                                {a.fullName}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span>{ms.employeeName || 'Unassigned'}</span>
+                        )}
+                        <span>· Target Date: {ms.dueDate || '—'}</span>
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
@@ -806,21 +866,44 @@ export const ProjectDetailsPage: React.FC = () => {
                         {formatStatusLabel(ms.status)}
                       </span>
                       {canManage && (
-                        <select
-                          value={ms.status}
-                          onChange={(e) =>
-                            void workforceApi
-                              .updateMilestoneStatus(ms.id, e.target.value as MilestoneStatus)
-                              .then(() => void loadAll())
-                          }
-                          className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
-                        >
-                          <option value="PENDING">Pending</option>
-                          <option value="SUBMITTED">Submitted</option>
-                          <option value="APPROVED">Completed / Approved</option>
-                          <option value="REJECTED">Rejected</option>
-                          <option value="PAID">Paid</option>
-                        </select>
+                        <>
+                          <select
+                            value={ms.status}
+                            onChange={(e) =>
+                              void workforceApi
+                                .updateMilestoneStatus(ms.id, e.target.value as MilestoneStatus)
+                                .then(() => void loadAll())
+                            }
+                            className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs"
+                          >
+                            <option value="PENDING">Pending</option>
+                            <option value="SUBMITTED">Submitted</option>
+                            <option value="APPROVED">Completed / Approved</option>
+                            <option value="REJECTED">Rejected</option>
+                            <option value="PAID">Paid</option>
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingMilestoneId(ms.id);
+                              setMTitle(ms.title);
+                              setMDesc(ms.description || '');
+                              setMEmps(
+                                ms.membershipIds && ms.membershipIds.length > 0
+                                  ? ms.membershipIds
+                                  : ms.membershipId
+                                    ? [ms.membershipId]
+                                    : []
+                              );
+                              setMAmount(String(ms.amount ?? 0));
+                              setMDue(ms.dueDate || '');
+                            }}
+                            className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"
+                            title="Edit milestone"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>

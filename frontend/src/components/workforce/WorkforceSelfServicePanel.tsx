@@ -37,6 +37,7 @@ export const WorkforceSelfServicePanel: React.FC<Props> = ({ onNotify }) => {
   const [tab, setTab] = useState<'overview' | 'projects' | 'reports' | 'attendance' | 'salary'>('overview');
   const [dash, setDash] = useState<WfEmployeeSelfDashboard | null>(null);
   const [projects, setProjects] = useState<WfProject[]>([]);
+  const [myTasks, setMyTasks] = useState<WfProjectTask[]>([]);
   const [reports, setReports] = useState<WfWorkReport[]>([]);
   const [attendance, setAttendance] = useState<WfAttendanceRecord[]>([]);
   const [payroll, setPayroll] = useState<WfPayrollRecord[]>([]);
@@ -67,14 +68,15 @@ export const WorkforceSelfServicePanel: React.FC<Props> = ({ onNotify }) => {
     const from = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10);
     const to = now.toISOString().slice(0, 10);
     try {
-      const [d, p, r, a, pay] = await Promise.all([
+      const [d, p, t, r, a, pay] = await Promise.all([
         workforceApi.myDashboard(),
         workforceApi.myProjects(),
+        workforceApi.myTasks().catch(() => [] as WfProjectTask[]),
         workforceApi.myReports(),
         workforceApi.myAttendance(from, to),
         workforceApi.myPayroll(),
       ]);
-      setDash(d); setProjects(p); setReports(r); setAttendance(a); setPayroll(pay);
+      setDash(d); setProjects(p); setMyTasks(t); setReports(r); setAttendance(a); setPayroll(pay);
     } catch {
       onNotify('error', 'Failed to load your workforce portal');
     }
@@ -251,7 +253,42 @@ export const WorkforceSelfServicePanel: React.FC<Props> = ({ onNotify }) => {
       )}
 
       {tab === 'projects' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="space-y-5">
+          {myTasks.filter((t) => !t.projectId).length > 0 && (
+            <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-3 text-xs">
+              <div className="font-semibold text-sm text-slate-900">Assigned Independent Tasks</div>
+              <div className="divide-y divide-slate-100">
+                {myTasks.filter((t) => !t.projectId).map((t) => (
+                  <div key={t.id} className="py-2.5 space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="font-medium text-slate-900">
+                        {t.title}
+                        {t.overdue && (
+                          <span className="ml-2 px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 text-[10px] font-semibold">Overdue</span>
+                        )}
+                      </div>
+                      <span className={`inline-flex items-center whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-medium ${getStatusBadgeClass(t.status)}`}>
+                        {formatStatusLabel(t.status)} ({t.progressPercent}%)
+                      </span>
+                    </div>
+                    {t.dueDate && <div className="text-[11px] text-slate-500">Due: {t.dueDate}</div>}
+                    <TaskProgressBar progressPercent={t.progressPercent} reportedProgressPercent={t.reportedProgressPercent} lastProgressAt={t.lastProgressAt} />
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      {(t.status === 'PENDING' || t.status === 'ASSIGNED' || t.status === 'REVISION_REQUIRED') && (
+                        <button type="button" onClick={() => void startTaskWork(t)} className="px-2 py-1 rounded border border-indigo-200 bg-indigo-50 text-indigo-700 text-[11px] font-medium hover:bg-indigo-100">Start Work</button>
+                      )}
+                      {t.status !== 'COMPLETED' && (
+                        <button type="button" onClick={() => prefillReportForTask('', t.id)} className="px-2 py-1 rounded bg-brand-600 text-white text-[11px] font-medium hover:bg-brand-700">Submit Work Report</button>
+                      )}
+                      <button type="button" onClick={() => void openTaskHistory(t)} className="px-2 py-1 rounded border border-slate-200 text-slate-600 text-[11px] font-medium hover:bg-slate-50">Reports ({t.reportCount ?? 0})</button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {projects.length === 0 ? (
             <div className="col-span-full bg-white rounded-xl border border-slate-200 p-8 text-center text-xs text-slate-400">No projects assigned yet.</div>
           ) : (
@@ -322,6 +359,7 @@ export const WorkforceSelfServicePanel: React.FC<Props> = ({ onNotify }) => {
               </div>
             ))
           )}
+          </div>
         </div>
       )}
 

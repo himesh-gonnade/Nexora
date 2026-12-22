@@ -48,6 +48,7 @@ public class WorkforcePayrollService {
     private final WfProjectMilestoneRepository milestoneRepository;
     private final WfProjectMemberRepository projectMemberRepository;
     private final WfProjectTaskRepository projectTaskRepository;
+    private final WfProjectTaskAssigneeRepository taskAssigneeRepository;
     private final WfProjectRepository projectRepository;
     private final WfDailyWorkReportRepository reportRepository;
     private final OnboardingRecordRepository onboardingRecordRepository;
@@ -761,9 +762,16 @@ public class WorkforcePayrollService {
         LocalDate today = LocalDate.now();
         LocalDate monthStart = today.withDayOfMonth(1);
 
-        int projCount = projectMemberRepository.findAllByCompanyIdAndMembershipIdAndActiveTrue(companyId, me.getId()).size();
-        int activeTasks = (int) projectTaskRepository.findAllByCompanyIdAndAssigneeIdOrderByDueDateAsc(companyId, me.getId()).stream()
-                .filter(t -> t.getStatus() != ProjectTaskStatus.COMPLETED && t.getStatus() != ProjectTaskStatus.APPROVED).count();
+        int projCount = projectService.listMyProjects(actor).size();
+        java.util.Set<UUID> myTaskIds = new java.util.HashSet<>();
+        taskAssigneeRepository.findAllByCompanyIdAndMembershipId(companyId, me.getId()).stream()
+                .map(WfProjectTaskAssignee::getTask)
+                .filter(t -> t.getStatus() != ProjectTaskStatus.COMPLETED && t.getStatus() != ProjectTaskStatus.APPROVED)
+                .forEach(t -> myTaskIds.add(t.getId()));
+        projectTaskRepository.findAllByCompanyIdAndAssigneeIdOrderByDueDateAsc(companyId, me.getId()).stream()
+                .filter(t -> t.getStatus() != ProjectTaskStatus.COMPLETED && t.getStatus() != ProjectTaskStatus.APPROVED)
+                .forEach(t -> myTaskIds.add(t.getId()));
+        int activeTasks = myTaskIds.size();
 
         Optional<WfDailyWorkReport> todayRep = reportRepository.findByCompanyIdAndMembershipIdAndWorkDate(companyId, me.getId(), today);
         int pendingApprovals = (int) reportRepository.findAllByCompanyIdAndMembershipIdOrderByWorkDateDesc(companyId, me.getId()).stream()

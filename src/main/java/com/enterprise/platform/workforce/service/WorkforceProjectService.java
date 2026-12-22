@@ -25,7 +25,11 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -38,7 +42,9 @@ public class WorkforceProjectService {
     private final WfProjectRepository projectRepository;
     private final WfProjectMemberRepository memberRepository;
     private final WfProjectTaskRepository taskRepository;
+    private final WfProjectTaskAssigneeRepository taskAssigneeRepository;
     private final WfProjectMilestoneRepository milestoneRepository;
+    private final WfProjectMilestoneAssigneeRepository milestoneAssigneeRepository;
     private final WfProjectDocumentRepository documentRepository;
     private final WfProjectActivityRepository activityRepository;
     private final WfWorkReportEntryRepository workReportEntryRepository;
@@ -82,10 +88,49 @@ public class WorkforceProjectService {
     public List<ProjectDto> listMyProjects(UserPrincipal actor) {
         UUID companyId = TenantContext.requireCompanyId();
         CompanyMembership me = requireMembership(companyId, actor.getId());
-        return memberRepository.findAllByCompanyIdAndMembershipIdAndActiveTrue(companyId, me.getId()).stream()
+        Map<UUID, WfProject> projectMap = new LinkedHashMap<>();
+
+        memberRepository.findAllByCompanyIdAndMembershipIdAndActiveTrue(companyId, me.getId()).stream()
                 .map(WfProjectMember::getProject)
-                .filter(p -> !p.isArchived())
-                .map(this::toProjectDto)
+                .filter(p -> p != null && !p.isArchived())
+                .forEach(p -> projectMap.putIfAbsent(p.getId(), p));
+
+        taskAssigneeRepository.findAllByCompanyIdAndMembershipId(companyId, me.getId()).stream()
+                .map(a -> a.getTask().getProject())
+                .filter(p -> p != null && !p.isArchived())
+                .forEach(p -> projectMap.putIfAbsent(p.getId(), p));
+
+        taskRepository.findAllByCompanyIdAndAssigneeIdOrderByDueDateAsc(companyId, me.getId()).stream()
+                .map(WfProjectTask::getProject)
+                .filter(p -> p != null && !p.isArchived())
+                .forEach(p -> projectMap.putIfAbsent(p.getId(), p));
+
+        milestoneAssigneeRepository.findAllByCompanyIdAndMembershipId(companyId, me.getId()).stream()
+                .map(a -> a.getMilestone().getProject())
+                .filter(p -> p != null && !p.isArchived())
+                .forEach(p -> projectMap.putIfAbsent(p.getId(), p));
+
+        milestoneRepository.findAllByCompanyIdAndMembershipId(companyId, me.getId()).stream()
+                .map(WfProjectMilestone::getProject)
+                .filter(p -> p != null && !p.isArchived())
+                .forEach(p -> projectMap.putIfAbsent(p.getId(), p));
+
+        return projectMap.values().stream()
+                .map(p -> toProjectDtoForEmployee(p, me.getId()))
+                .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<ProjectTaskDto> listMyTasks(UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        CompanyMembership me = requireMembership(companyId, actor.getId());
+        Map<UUID, WfProjectTask> taskMap = new LinkedHashMap<>();
+        taskAssigneeRepository.findAllByCompanyIdAndMembershipId(companyId, me.getId())
+                .forEach(a -> taskMap.putIfAbsent(a.getTask().getId(), a.getTask()));
+        taskRepository.findAllByCompanyIdAndAssigneeIdOrderByDueDateAsc(companyId, me.getId())
+                .forEach(t -> taskMap.putIfAbsent(t.getId(), t));
+        return taskMap.values().stream()
+                .map(this::toTaskDto)
                 .toList();
     }
 
@@ -98,7 +143,11 @@ public class WorkforceProjectService {
             CompanyMembership me = requireMembership(companyId, actor.getId());
             boolean isMember = memberRepository.existsByProjectIdAndMembershipIdAndActiveTrue(projectId, me.getId());
             boolean isMgr = project.getManagerUser() != null && project.getManagerUser().getId().equals(actor.getId());
-            if (!isMember && !isMgr) {
+            boolean hasTaskOrMilestone = taskAssigneeRepository.findAllByCompanyIdAndMembershipId(companyId, me.getId()).stream()
+                    .anyMatch(a -> a.getTask().getProject() != null && a.getTask().getProject().getId().equals(projectId))
+                    || milestoneAssigneeRepository.findAllByCompanyIdAndMembershipId(companyId, me.getId()).stream()
+                    .anyMatch(a -> a.getMilestone().getProject().getId().equals(projectId));
+            if (!isMember && !isMgr && !hasTaskOrMilestone) {
                 throw ApiException.forbidden("You are not assigned to this project");
             }
         }
@@ -218,6 +267,94 @@ public class WorkforceProjectService {
                 "Removed employee membership " + membershipId, null);
     }
 
+    private List<UUID> resolveDistinctMembershipIds(List<UUID> ids, UUID singleId) {
+        Set<UUID> unique = new LinkedHashSet<>();
+        if (ids != null) {
+            for (UUID id : ids) {
+                if (id != null) unique.add(id);
+            }
+        }
+        if (unique.isEmpty() && singleId != null) {
+            unique.add(singleId);
+        }
+        return new ArrayList<>(unique);
+    }
+
+    private void syncTaskAssignees(WfProjectTask task, List<UUID> targetMembershipIds) {
+        UUID companyId = task.getCompany().getId();
+        List<CompanyMembership> resolved = new ArrayList<>();
+        for (UUID memId : targetMembershipIds) {
+            CompanyMembership m = membershipRepository.findByIdAndCompanyId(memId, companyId)
+                    .orElseThrow(() -> ApiException.notFound("Employee membership not found: " + memId));
+            resolved.add(m);
+        }
+        Set<UUID> targetSet = new LinkedHashSet<>(targetMembershipIds);
+        List<WfProjectTaskAssignee> existing = taskAssigneeRepository.findAllByTaskIdOrderByAssignedAtAsc(task.getId());
+        for (WfProjectTaskAssignee a : existing) {
+            if (!targetSet.contains(a.getMembership().getId())) {
+                taskAssigneeRepository.delete(a);
+            }
+        }
+        taskAssigneeRepository.flush();
+        Set<UUID> existingSet = existing.stream()
+                .map(a -> a.getMembership().getId())
+                .filter(targetSet::contains)
+                .collect(java.util.stream.Collectors.toSet());
+        for (CompanyMembership m : resolved) {
+            if (!existingSet.contains(m.getId())) {
+                taskAssigneeRepository.save(WfProjectTaskAssignee.builder()
+                        .company(task.getCompany())
+                        .task(task)
+                        .membership(m)
+                        .assignedAt(Instant.now())
+                        .build());
+            }
+        }
+        task.setAssignee(resolved.isEmpty() ? null : resolved.get(0));
+        taskRepository.save(task);
+    }
+
+    private void syncMilestoneAssignees(WfProjectMilestone ms, List<UUID> targetMembershipIds) {
+        UUID companyId = ms.getCompany().getId();
+        List<CompanyMembership> resolved = new ArrayList<>();
+        for (UUID memId : targetMembershipIds) {
+            CompanyMembership m = membershipRepository.findByIdAndCompanyId(memId, companyId)
+                    .orElseThrow(() -> ApiException.notFound("Employee membership not found: " + memId));
+            resolved.add(m);
+        }
+        Set<UUID> targetSet = new LinkedHashSet<>(targetMembershipIds);
+        List<WfProjectMilestoneAssignee> existing = milestoneAssigneeRepository.findAllByMilestoneIdOrderByAssignedAtAsc(ms.getId());
+        for (WfProjectMilestoneAssignee a : existing) {
+            if (!targetSet.contains(a.getMembership().getId())) {
+                milestoneAssigneeRepository.delete(a);
+            }
+        }
+        milestoneAssigneeRepository.flush();
+        Set<UUID> existingSet = existing.stream()
+                .map(a -> a.getMembership().getId())
+                .filter(targetSet::contains)
+                .collect(java.util.stream.Collectors.toSet());
+        for (CompanyMembership m : resolved) {
+            if (!existingSet.contains(m.getId())) {
+                milestoneAssigneeRepository.save(WfProjectMilestoneAssignee.builder()
+                        .company(ms.getCompany())
+                        .milestone(ms)
+                        .membership(m)
+                        .assignedAt(Instant.now())
+                        .build());
+            }
+        }
+        ms.setMembership(resolved.isEmpty() ? null : resolved.get(0));
+        milestoneRepository.save(ms);
+    }
+
+    private boolean isTaskAssignedTo(WfProjectTask task, UUID membershipId) {
+        if (task.getAssignee() != null && task.getAssignee().getId().equals(membershipId)) {
+            return true;
+        }
+        return taskAssigneeRepository.existsByTaskIdAndMembershipId(task.getId(), membershipId);
+    }
+
     @Transactional
     public ProjectTaskDto createTask(UUID projectId, SaveProjectTaskRequest req, UserPrincipal actor) {
         UUID companyId = TenantContext.requireCompanyId();
@@ -225,8 +362,7 @@ public class WorkforceProjectService {
                 .orElseThrow(() -> ApiException.notFound("Project not found"));
         WfProjectTask parent = req.getParentTaskId() != null
                 ? taskRepository.findByIdAndCompanyId(req.getParentTaskId(), companyId).orElse(null) : null;
-        CompanyMembership assignee = req.getAssigneeMembershipId() != null
-                ? membershipRepository.findByIdAndCompanyId(req.getAssigneeMembershipId(), companyId).orElse(null) : null;
+        List<UUID> assigneeIds = resolveDistinctMembershipIds(req.getAssigneeMembershipIds(), req.getAssigneeMembershipId());
         User creator = userRepository.findById(actor.getId()).orElse(null);
 
         WfProjectTask saved = taskRepository.save(WfProjectTask.builder()
@@ -235,17 +371,19 @@ public class WorkforceProjectService {
                 .parentTask(parent)
                 .title(req.getTitle().trim())
                 .description(req.getDescription())
-                .assignee(assignee)
                 .startDate(req.getStartDate())
                 .dueDate(req.getDueDate())
                 .estimatedHours(req.getEstimatedHours() != null ? req.getEstimatedHours() : BigDecimal.ZERO)
                 .priority(req.getPriority() != null ? req.getPriority() : WorkPriority.MEDIUM)
                 .status(req.getStatus() != null ? req.getStatus()
-                        : (assignee != null ? ProjectTaskStatus.ASSIGNED : ProjectTaskStatus.PENDING))
+                        : (!assigneeIds.isEmpty() ? ProjectTaskStatus.ASSIGNED : ProjectTaskStatus.PENDING))
                 .progressPercent(req.getProgressPercent() != null ? Math.max(0, Math.min(100, req.getProgressPercent())) : 0)
                 .feedback(req.getFeedback())
                 .createdBy(creator)
                 .build());
+        if (!assigneeIds.isEmpty()) {
+            syncTaskAssignees(saved, assigneeIds);
+        }
         recordProjectActivity(project, creator, "TASK_CREATED", "Created task: " + saved.getTitle());
         return toTaskDto(saved);
     }
@@ -257,7 +395,7 @@ public class WorkforceProjectService {
                 .orElseThrow(() -> ApiException.notFound("Task not found"));
         if (!canManage) {
             CompanyMembership me = requireMembership(companyId, actor.getId());
-            if (task.getAssignee() == null || !task.getAssignee().getId().equals(me.getId())) {
+            if (!isTaskAssignedTo(task, me.getId())) {
                 throw ApiException.forbidden("You can only update your own assigned tasks");
             }
             if (req.getStatus() == ProjectTaskStatus.COMPLETED || req.getStatus() == ProjectTaskStatus.APPROVED) {
@@ -272,8 +410,10 @@ public class WorkforceProjectService {
         } else {
             if (req.getTitle() != null && !req.getTitle().isBlank()) task.setTitle(req.getTitle().trim());
             if (req.getDescription() != null) task.setDescription(req.getDescription());
-            if (req.getAssigneeMembershipId() != null) {
-                task.setAssignee(membershipRepository.findByIdAndCompanyId(req.getAssigneeMembershipId(), companyId).orElse(null));
+            if (req.getAssigneeMembershipIds() != null) {
+                syncTaskAssignees(task, resolveDistinctMembershipIds(req.getAssigneeMembershipIds(), null));
+            } else if (req.getAssigneeMembershipId() != null) {
+                syncTaskAssignees(task, List.of(req.getAssigneeMembershipId()));
             }
             if (req.getStartDate() != null) task.setStartDate(req.getStartDate());
             if (req.getDueDate() != null) task.setDueDate(req.getDueDate());
@@ -407,6 +547,7 @@ public class WorkforceProjectService {
                     .attachmentData(attachmentBytes)
                     .createdBy(creator)
                     .build());
+            syncTaskAssignees(saved, List.of(memId));
             created.add(toTaskDto(saved));
         }
         return created;
@@ -523,13 +664,11 @@ public class WorkforceProjectService {
         UUID companyId = TenantContext.requireCompanyId();
         WfProject project = projectRepository.findByIdAndCompanyId(projectId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Project not found"));
-        CompanyMembership member = req.getMembershipId() != null
-                ? membershipRepository.findByIdAndCompanyId(req.getMembershipId(), companyId).orElse(null) : null;
+        List<UUID> assigneeIds = resolveDistinctMembershipIds(req.getMembershipIds(), req.getMembershipId());
 
         WfProjectMilestone saved = milestoneRepository.save(WfProjectMilestone.builder()
                 .company(project.getCompany())
                 .project(project)
-                .membership(member)
                 .title(req.getTitle().trim())
                 .description(req.getDescription())
                 .amount(req.getAmount())
@@ -537,9 +676,35 @@ public class WorkforceProjectService {
                 .status(req.getStatus() != null ? req.getStatus() : MilestoneStatus.PENDING)
                 .deliverableNotes(req.getDeliverableNotes())
                 .build());
+        if (!assigneeIds.isEmpty()) {
+            syncMilestoneAssignees(saved, assigneeIds);
+        }
         auditService.log(companyId, actor.getId(), actor.getEmail(),
                 "WF_MILESTONE_CREATED", "WF_PROJECT", projectId.toString(),
                 "Created milestone '" + saved.getTitle() + "' amount=" + saved.getAmount(), null);
+        return toMilestoneDto(saved);
+    }
+
+    @Transactional
+    public MilestoneDto updateMilestone(UUID milestoneId, SaveMilestoneRequest req, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        WfProjectMilestone ms = milestoneRepository.findByIdAndCompanyId(milestoneId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Milestone not found"));
+        if (req.getTitle() != null && !req.getTitle().isBlank()) ms.setTitle(req.getTitle().trim());
+        if (req.getDescription() != null) ms.setDescription(req.getDescription());
+        if (req.getAmount() != null) ms.setAmount(req.getAmount());
+        if (req.getDueDate() != null) ms.setDueDate(req.getDueDate());
+        if (req.getStatus() != null) ms.setStatus(req.getStatus());
+        if (req.getDeliverableNotes() != null) ms.setDeliverableNotes(req.getDeliverableNotes());
+        if (req.getMembershipIds() != null) {
+            syncMilestoneAssignees(ms, resolveDistinctMembershipIds(req.getMembershipIds(), null));
+        } else if (req.getMembershipId() != null) {
+            syncMilestoneAssignees(ms, List.of(req.getMembershipId()));
+        }
+        WfProjectMilestone saved = milestoneRepository.save(ms);
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "WF_MILESTONE_UPDATED", "WF_PROJECT_MILESTONE", milestoneId.toString(),
+                "Updated milestone '" + saved.getTitle() + "'", null);
         return toMilestoneDto(saved);
     }
 
@@ -627,6 +792,19 @@ public class WorkforceProjectService {
                 .build();
     }
 
+    private ProjectDto toProjectDtoForEmployee(WfProject p, UUID myMembershipId) {
+        ProjectDto dto = toProjectDto(p);
+        List<ProjectTaskDto> myTasks = dto.getTasks().stream()
+                .filter(t -> t.getAssigneeMembershipIds() != null && t.getAssigneeMembershipIds().contains(myMembershipId))
+                .toList();
+        List<MilestoneDto> myMilestones = dto.getMilestones().stream()
+                .filter(m -> m.getMembershipIds() != null && m.getMembershipIds().contains(myMembershipId))
+                .toList();
+        dto.setTasks(myTasks);
+        dto.setMilestones(myMilestones);
+        return dto;
+    }
+
     @Transactional(readOnly = true)
     public List<WorkReportEntryDto> listTaskReports(UUID taskId, UserPrincipal actor, boolean canManage) {
         UUID companyId = TenantContext.requireCompanyId();
@@ -634,7 +812,7 @@ public class WorkforceProjectService {
                 .orElseThrow(() -> ApiException.notFound("Task not found"));
         if (!canManage) {
             CompanyMembership me = requireMembership(companyId, actor.getId());
-            if (task.getAssignee() == null || !task.getAssignee().getId().equals(me.getId())) {
+            if (!isTaskAssignedTo(task, me.getId())) {
                 throw ApiException.forbidden("You can only view reports for your own assigned tasks");
             }
         }
@@ -681,7 +859,12 @@ public class WorkforceProjectService {
             tasks = combined;
         } else {
             CompanyMembership me = requireMembership(companyId, actor.getId());
-            tasks = taskRepository.findAllByCompanyIdAndAssigneeIdOrderByDueDateAsc(companyId, me.getId());
+            Map<UUID, WfProjectTask> taskMap = new LinkedHashMap<>();
+            taskAssigneeRepository.findAllByCompanyIdAndMembershipId(companyId, me.getId())
+                    .forEach(a -> taskMap.putIfAbsent(a.getTask().getId(), a.getTask()));
+            taskRepository.findAllByCompanyIdAndAssigneeIdOrderByDueDateAsc(companyId, me.getId())
+                    .forEach(t -> taskMap.putIfAbsent(t.getId(), t));
+            tasks = new ArrayList<>(taskMap.values());
         }
         LocalDate today = LocalDate.now();
         long assigned = 0, inProg = 0, pendingReview = 0, revision = 0, completed = 0, overdue = 0;
@@ -707,6 +890,17 @@ public class WorkforceProjectService {
                 .build();
     }
 
+    private AssigneeSummaryDto toAssigneeSummary(CompanyMembership m) {
+        return AssigneeSummaryDto.builder()
+                .membershipId(m.getId())
+                .userId(m.getUser().getId())
+                .employeeId(m.getEmployeeId())
+                .fullName(m.getUser().getFullName())
+                .designation(m.getDesignation())
+                .email(m.getUser().getEmail())
+                .build();
+    }
+
     private ProjectTaskDto toTaskDto(WfProjectTask t) {
         boolean isOverdue = t.getDueDate() != null
                 && t.getDueDate().isBefore(LocalDate.now())
@@ -714,6 +908,22 @@ public class WorkforceProjectService {
         long reportCount = t.getCompany() != null
                 ? workReportEntryRepository.countByTaskIdAndCompanyId(t.getId(), t.getCompany().getId())
                 : 0L;
+        List<WfProjectTaskAssignee> assigneeRows = taskAssigneeRepository.findAllByTaskIdOrderByAssignedAtAsc(t.getId());
+        List<AssigneeSummaryDto> assignees = new ArrayList<>();
+        Set<UUID> seenIds = new LinkedHashSet<>();
+        for (WfProjectTaskAssignee row : assigneeRows) {
+            CompanyMembership m = row.getMembership();
+            if (m != null && seenIds.add(m.getId())) {
+                assignees.add(toAssigneeSummary(m));
+            }
+        }
+        if (assignees.isEmpty() && t.getAssignee() != null) {
+            seenIds.add(t.getAssignee().getId());
+            assignees.add(toAssigneeSummary(t.getAssignee()));
+        }
+        List<UUID> assigneeIds = new ArrayList<>(seenIds);
+        String joinedNames = assignees.isEmpty() ? null
+                : assignees.stream().map(AssigneeSummaryDto::getFullName).collect(java.util.stream.Collectors.joining(", "));
         return ProjectTaskDto.builder()
                 .id(t.getId())
                 .projectId(t.getProject() != null ? t.getProject().getId() : null)
@@ -721,8 +931,10 @@ public class WorkforceProjectService {
                 .parentTaskId(t.getParentTask() != null ? t.getParentTask().getId() : null)
                 .title(t.getTitle())
                 .description(t.getDescription())
-                .assigneeMembershipId(t.getAssignee() != null ? t.getAssignee().getId() : null)
-                .assigneeName(t.getAssignee() != null ? t.getAssignee().getUser().getFullName() : null)
+                .assigneeMembershipId(!assigneeIds.isEmpty() ? assigneeIds.get(0) : null)
+                .assigneeName(joinedNames)
+                .assigneeMembershipIds(assigneeIds)
+                .assignees(assignees)
                 .startDate(t.getStartDate())
                 .dueDate(t.getDueDate())
                 .estimatedHours(t.getEstimatedHours())
@@ -745,12 +957,30 @@ public class WorkforceProjectService {
     }
 
     private MilestoneDto toMilestoneDto(WfProjectMilestone ms) {
+        List<WfProjectMilestoneAssignee> assigneeRows = milestoneAssigneeRepository.findAllByMilestoneIdOrderByAssignedAtAsc(ms.getId());
+        List<AssigneeSummaryDto> assignees = new ArrayList<>();
+        Set<UUID> seenIds = new LinkedHashSet<>();
+        for (WfProjectMilestoneAssignee row : assigneeRows) {
+            CompanyMembership m = row.getMembership();
+            if (m != null && seenIds.add(m.getId())) {
+                assignees.add(toAssigneeSummary(m));
+            }
+        }
+        if (assignees.isEmpty() && ms.getMembership() != null) {
+            seenIds.add(ms.getMembership().getId());
+            assignees.add(toAssigneeSummary(ms.getMembership()));
+        }
+        List<UUID> membershipIds = new ArrayList<>(seenIds);
+        String joinedNames = assignees.isEmpty() ? null
+                : assignees.stream().map(AssigneeSummaryDto::getFullName).collect(java.util.stream.Collectors.joining(", "));
         return MilestoneDto.builder()
                 .id(ms.getId())
                 .projectId(ms.getProject().getId())
                 .projectName(ms.getProject().getName())
-                .membershipId(ms.getMembership() != null ? ms.getMembership().getId() : null)
-                .employeeName(ms.getMembership() != null ? ms.getMembership().getUser().getFullName() : null)
+                .membershipId(!membershipIds.isEmpty() ? membershipIds.get(0) : null)
+                .employeeName(joinedNames)
+                .membershipIds(membershipIds)
+                .assignees(assignees)
                 .title(ms.getTitle())
                 .description(ms.getDescription())
                 .amount(ms.getAmount())

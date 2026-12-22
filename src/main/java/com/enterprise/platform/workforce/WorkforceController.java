@@ -251,6 +251,14 @@ public class WorkforceController {
                 .body(ApiResponse.ok("Milestone created", projectService.saveMilestone(projectId, req, principal)));
     }
 
+    @PutMapping("/milestones/{milestoneId}")
+    @PreAuthorize("hasAuthority('workforce.projects.manage')")
+    public ResponseEntity<ApiResponse<MilestoneDto>> updateMilestone(
+            @PathVariable UUID milestoneId, @RequestBody SaveMilestoneRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.ok("Milestone updated", projectService.updateMilestone(milestoneId, req, principal)));
+    }
+
     @PatchMapping("/milestones/{milestoneId}/status")
     @PreAuthorize("hasAnyAuthority('workforce.projects.manage','workforce.payroll.manage')")
     public ResponseEntity<ApiResponse<MilestoneDto>> updateMilestoneStatus(
@@ -611,6 +619,12 @@ public class WorkforceController {
     @PreAuthorize("hasAuthority('workforce.self.access')")
     public ResponseEntity<ApiResponse<List<ProjectDto>>> myProjects(@AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(ApiResponse.ok(projectService.listMyProjects(principal)));
+    }
+
+    @GetMapping("/me/tasks")
+    @PreAuthorize("hasAuthority('workforce.self.access')")
+    public ResponseEntity<ApiResponse<List<ProjectTaskDto>>> myTasks(@AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.ok(projectService.listMyTasks(principal)));
     }
 
     @GetMapping("/me/reports")

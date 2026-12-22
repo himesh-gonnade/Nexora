@@ -66,6 +66,16 @@ public final class WorkforceDtos {
     }
 
     @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class AssigneeSummaryDto {
+        private UUID membershipId;
+        private UUID userId;
+        private String employeeId;
+        private String fullName;
+        private String designation;
+        private String email;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
     public static class ProjectTaskDto {
         private UUID id;
         private UUID projectId;
@@ -75,6 +85,8 @@ public final class WorkforceDtos {
         private String description;
         private UUID assigneeMembershipId;
         private String assigneeName;
+        private List<UUID> assigneeMembershipIds;
+        private List<AssigneeSummaryDto> assignees;
         private LocalDate startDate;
         private LocalDate dueDate;
         private BigDecimal estimatedHours;
@@ -129,6 +141,8 @@ public final class WorkforceDtos {
         private String projectName;
         private UUID membershipId;
         private String employeeName;
+        private List<UUID> membershipIds;
+        private List<AssigneeSummaryDto> assignees;
         private String title;
         private String description;
         private BigDecimal amount;
@@ -142,6 +156,7 @@ public final class WorkforceDtos {
     @Data @NoArgsConstructor @AllArgsConstructor
     public static class SaveMilestoneRequest {
         private UUID membershipId;
+        private List<UUID> membershipIds;
         @NotBlank private String title;
         private String description;
         @NotNull private BigDecimal amount;

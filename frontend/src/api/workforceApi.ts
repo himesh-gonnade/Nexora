@@ -60,12 +60,12 @@ export const workforceApi = {
   removeMember: async (projectId: string, membershipId: string) =>
     await apiClient.delete(`/api/v1/workforce/projects/${projectId}/members/${membershipId}`),
   createTask: async (projectId: string, payload: {
-    title: string; description?: string; assigneeMembershipId?: string; startDate?: string; dueDate?: string;
+    title: string; description?: string; assigneeMembershipId?: string; assigneeMembershipIds?: string[]; startDate?: string; dueDate?: string;
     estimatedHours?: number; priority?: WorkPriority; parentTaskId?: string;
   }) => (await apiClient.post<ApiResponse<WfProjectTask>>(`/api/v1/workforce/projects/${projectId}/tasks`, payload)).data.data,
   updateTask: async (taskId: string, payload: {
     title?: string; description?: string; startDate?: string; dueDate?: string; priority?: WorkPriority;
-    status?: ProjectTaskStatus; progressPercent?: number; feedback?: string; assigneeMembershipId?: string;
+    status?: ProjectTaskStatus; progressPercent?: number; feedback?: string; assigneeMembershipId?: string; assigneeMembershipIds?: string[];
   }) => (await apiClient.put<ApiResponse<WfProjectTask>>(`/api/v1/workforce/tasks/${taskId}`, payload)).data.data,
   deleteTask: async (taskId: string) =>
     await apiClient.delete(`/api/v1/workforce/tasks/${taskId}`),
@@ -120,8 +120,11 @@ export const workforceApi = {
   listProjectActivities: async (projectId: string) =>
     (await apiClient.get<ApiResponse<WfProjectActivity[]>>(`/api/v1/workforce/projects/${projectId}/activities`)).data.data,
   createMilestone: async (projectId: string, payload: {
-    title: string; description?: string; membershipId?: string; amount: number; dueDate?: string; deliverableNotes?: string;
+    title: string; description?: string; membershipId?: string; membershipIds?: string[]; amount: number; dueDate?: string; deliverableNotes?: string;
   }) => (await apiClient.post(`/api/v1/workforce/projects/${projectId}/milestones`, payload)).data.data,
+  updateMilestone: async (milestoneId: string, payload: {
+    title?: string; description?: string; membershipId?: string; membershipIds?: string[]; amount?: number; dueDate?: string; deliverableNotes?: string;
+  }) => (await apiClient.put(`/api/v1/workforce/milestones/${milestoneId}`, payload)).data.data,
   updateMilestoneStatus: async (milestoneId: string, status: MilestoneStatus) =>
     (await apiClient.patch(`/api/v1/workforce/milestones/${milestoneId}/status?status=${status}`)).data.data,
 
@@ -307,6 +310,8 @@ export const workforceApi = {
     (await apiClient.get<ApiResponse<WfEmployeeSelfDashboard>>('/api/v1/workforce/me/dashboard')).data.data,
   myProjects: async () =>
     (await apiClient.get<ApiResponse<WfProject[]>>('/api/v1/workforce/me/projects')).data.data,
+  myTasks: async () =>
+    (await apiClient.get<ApiResponse<WfProjectTask[]>>('/api/v1/workforce/me/tasks')).data.data,
   myReports: async () =>
     (await apiClient.get<ApiResponse<WfWorkReport[]>>('/api/v1/workforce/me/reports')).data.data,
   saveMyReport: async (payload: {
