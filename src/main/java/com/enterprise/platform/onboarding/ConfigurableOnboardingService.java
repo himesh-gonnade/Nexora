@@ -2,9 +2,13 @@ package com.enterprise.platform.onboarding;
 
 import com.enterprise.platform.audit.AuditService;
 import com.enterprise.platform.company.Company;
+import com.enterprise.platform.company.CompanyMembership;
+import com.enterprise.platform.company.CompanyMembershipRepository;
 import com.enterprise.platform.company.CompanyRepository;
 import com.enterprise.platform.company.Department;
 import com.enterprise.platform.company.DepartmentRepository;
+import com.enterprise.platform.company.MembershipStatus;
+import com.enterprise.platform.user.UserType;
 import com.enterprise.platform.exception.ApiException;
 import com.enterprise.platform.hiring.EmploymentType;
 import com.enterprise.platform.onboarding.dto.ConfigurableOnboardingDtos.*;
@@ -15,15 +19,22 @@ import com.enterprise.platform.user.UserRepository;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.*;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class ConfigurableOnboardingService {
@@ -42,8 +53,10 @@ public class ConfigurableOnboardingService {
     private final OnboardingActivityLogRepository activityLogRepository;
     private final DepartmentRepository departmentRepository;
     private final CompanyRepository companyRepository;
+    private final CompanyMembershipRepository membershipRepository;
     private final UserRepository userRepository;
     private final AuditService auditService;
+    private final PlatformTransactionManager transactionManager;
     private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     // =========================================================================
@@ -331,6 +344,19 @@ public class ConfigurableOnboardingService {
         return list.stream().map(this::toStageTaskDto).toList();
     }
 
+    private User requireCompanyUser(UUID userId, UUID companyId, String fieldLabel) {
+        CompanyMembership membership = membershipRepository.findByUserIdAndCompanyIdWithRoles(userId, companyId)
+                .orElseThrow(() -> ApiException.badRequest(fieldLabel + " does not belong to this company"));
+        if (membership.getStatus() != MembershipStatus.ACTIVE || "EXITED".equalsIgnoreCase(membership.getEmploymentStatus())) {
+            throw ApiException.badRequest(fieldLabel + " does not have an active membership in this company");
+        }
+        User user = membership.getUser();
+        if (user.getUserType() != UserType.COMPANY_USER) {
+            throw ApiException.badRequest(fieldLabel + " must be an internal company user");
+        }
+        return user;
+    }
+
     @Transactional
     public StageTaskConfigDto createStageTask(StageTaskConfigRequest request, UserPrincipal actor) {
         UUID companyId = TenantContext.requireCompanyId();
@@ -350,7 +376,7 @@ public class ConfigurableOnboardingService {
                 : null;
 
         User assignedUser = request.getAssignedUserId() != null
-                ? userRepository.findById(request.getAssignedUserId()).orElse(null)
+                ? requireCompanyUser(request.getAssignedUserId(), companyId, "Assigned user")
                 : null;
         int nextOrder = request.getSortOrder() != null ? request.getSortOrder()
                 : (int) (stageTaskRepository.countByStageIdAndCompanyId(stage.getId(), companyId) + 1);
@@ -399,7 +425,7 @@ public class ConfigurableOnboardingService {
             task.setAssignedToType(request.getAssignedToType().trim().toUpperCase(Locale.ROOT));
         }
         task.setAssignedUser(request.getAssignedUserId() != null
-                ? userRepository.findById(request.getAssignedUserId()).orElse(null)
+                ? requireCompanyUser(request.getAssignedUserId(), companyId, "Assigned user")
                 : null);
         if (request.getDueDaysOffset() != null) task.setDueDaysOffset(request.getDueDaysOffset());
         if (request.getDueDateRule() != null && !request.getDueDateRule().isBlank()) {
@@ -552,9 +578,23 @@ public class ConfigurableOnboardingService {
     }
 
     @Transactional(readOnly = true)
-    public List<FormFieldResponseDto> getFormResponsesForOnboarding(UUID onboardingId) {
+    public List<FormFieldResponseDto> getFormResponsesForOnboarding(UUID onboardingId, UserPrincipal actor) {
+        if (actor == null) {
+            throw ApiException.unauthorized("Authentication required");
+        }
         OnboardingRecord rec = recordRepository.findById(onboardingId)
                 .orElseThrow(() -> ApiException.notFound("Onboarding record not found"));
+        boolean isOwner = (rec.getCandidateUser() != null && rec.getCandidateUser().getId().equals(actor.getId()))
+                || (rec.getEmployeeUser() != null && rec.getEmployeeUser().getId().equals(actor.getId()));
+        boolean isAuthorizedHr = actor.getActiveCompanyId() != null
+                && actor.getActiveCompanyId().equals(rec.getCompany().getId())
+                && actor.getAuthorities().stream().anyMatch(a ->
+                        "onboarding.hires.view".equals(a.getAuthority())
+                                || "onboarding.hires.edit".equals(a.getAuthority())
+                                || "ROLE_COMPANY_ADMIN".equals(a.getAuthority()));
+        if (!isOwner && !isAuthorizedHr) {
+            throw ApiException.forbidden("Not authorized to view onboarding form responses");
+        }
         UUID companyId = rec.getCompany().getId();
         List<OnboardingFormField> rawFields = rec.getTemplate() != null
                 ? formFieldRepository.findAllByCompanyIdAndTemplateIdAndActiveTrueOrderBySortOrderAscCreatedAtAsc(companyId, rec.getTemplate().getId())
@@ -610,9 +650,13 @@ public class ConfigurableOnboardingService {
     public List<FormFieldResponseDto> saveFormResponses(UUID onboardingId, SaveFormResponsesRequest request, UserPrincipal actor) {
         OnboardingRecord rec = recordRepository.findById(onboardingId)
                 .orElseThrow(() -> ApiException.notFound("Onboarding record not found"));
-        boolean isOwner = rec.getCandidateUser().getId().equals(actor.getId())
+        boolean isOwner = (rec.getCandidateUser() != null && rec.getCandidateUser().getId().equals(actor.getId()))
                 || (rec.getEmployeeUser() != null && rec.getEmployeeUser().getId().equals(actor.getId()));
-        boolean isCompanyHr = actor.getActiveCompanyId() != null && actor.getActiveCompanyId().equals(rec.getCompany().getId());
+        boolean isCompanyHr = actor.getActiveCompanyId() != null
+                && actor.getActiveCompanyId().equals(rec.getCompany().getId())
+                && actor.getAuthorities().stream().anyMatch(a ->
+                        "onboarding.hires.edit".equals(a.getAuthority())
+                                || "ROLE_COMPANY_ADMIN".equals(a.getAuthority()));
         if (!isOwner && !isCompanyHr) {
             throw ApiException.forbidden("Not authorized to update onboarding form responses");
         }
@@ -637,7 +681,7 @@ public class ConfigurableOnboardingService {
                 formResponseRepository.save(resp);
             }
         }
-        return getFormResponsesForOnboarding(onboardingId);
+        return getFormResponsesForOnboarding(onboardingId, actor);
     }
 
     // =========================================================================
@@ -993,9 +1037,22 @@ public class ConfigurableOnboardingService {
     }
 
     @Scheduled(cron = "0 0 9 * * *")
-    @Transactional
     public void scheduledDueDateReminders() {
-        runDueDateRemindersInternal(null);
+        TransactionTemplate txTemplate = new TransactionTemplate(transactionManager);
+        txTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        int page = 0;
+        Page<Company> batch;
+        do {
+            batch = companyRepository.findAll(PageRequest.of(page, 50));
+            for (Company company : batch.getContent()) {
+                try {
+                    txTemplate.executeWithoutResult(status -> runDueDateRemindersInternal(company.getId()));
+                } catch (Exception ex) {
+                    log.error("Failed onboarding due-date reminder run for company {}: {}", company.getId(), ex.getMessage());
+                }
+            }
+            page++;
+        } while (batch.hasNext());
     }
 
     @Transactional

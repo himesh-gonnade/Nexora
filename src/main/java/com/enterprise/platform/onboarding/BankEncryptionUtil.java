@@ -53,9 +53,19 @@ public final class BankEncryptionUtil {
         }
     }
 
+    public static String decryptWithLegacyFallback(String cipherText, String primarySecret, String legacySecret) {
+        String decrypted = decrypt(cipherText, primarySecret);
+        if (decrypted != null || legacySecret == null || legacySecret.isBlank()) {
+            return decrypted;
+        }
+        return decrypt(cipherText, legacySecret);
+    }
+
     private static byte[] deriveKey(String secret) throws Exception {
-        String effective = (secret != null && !secret.isBlank()) ? secret : "nexora-default-bank-encryption-key";
+        if (secret == null || secret.isBlank()) {
+            throw new IllegalStateException("Bank encryption key must not be blank");
+        }
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        return digest.digest(effective.getBytes(StandardCharsets.UTF_8));
+        return digest.digest(secret.getBytes(StandardCharsets.UTF_8));
     }
 }

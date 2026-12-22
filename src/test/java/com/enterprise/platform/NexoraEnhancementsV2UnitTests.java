@@ -13,11 +13,15 @@ import com.enterprise.platform.assets.service.AssetService;
 import com.enterprise.platform.audit.AuditService;
 import com.enterprise.platform.company.*;
 import com.enterprise.platform.exception.ApiException;
+import com.enterprise.platform.exception.ErrorCode;
 import com.enterprise.platform.offboarding.dto.OffboardingDtos.*;
 import com.enterprise.platform.offboarding.model.*;
 import com.enterprise.platform.offboarding.model.OffboardingEnums.*;
 import com.enterprise.platform.offboarding.repo.*;
 import com.enterprise.platform.offboarding.service.OffboardingService;
+import com.enterprise.platform.onboarding.BankEncryptionUtil;
+import com.enterprise.platform.onboarding.OnboardingRecordRepository;
+import com.enterprise.platform.onboarding.PayrollOnboardingDetailsRepository;
 import com.enterprise.platform.security.UserPrincipal;
 import com.enterprise.platform.tenant.TenantContext;
 import com.enterprise.platform.user.User;
@@ -28,6 +32,8 @@ import com.enterprise.platform.workforce.dto.WorkforceDtos.*;
 import com.enterprise.platform.workforce.model.*;
 import com.enterprise.platform.workforce.model.WorkforceEnums.*;
 import com.enterprise.platform.workforce.repo.*;
+import com.enterprise.platform.workforce.service.WorkforceAttendanceService;
+import com.enterprise.platform.workforce.service.WorkforcePayrollService;
 import com.enterprise.platform.workforce.service.WorkforceProjectService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -300,5 +306,114 @@ class NexoraEnhancementsV2UnitTests {
         assertThat(completed.getStatus()).isEqualTo(OffboardingStatus.COMPLETED);
         assertThat(emp1Mem.getEmploymentStatus()).isEqualTo("EXITED");
         assertThat(emp1Mem.getStatus()).isEqualTo(MembershipStatus.INACTIVE);
+    }
+
+    @Test
+    void tenantContext_requireCompanyId_throwsTenantDeniedWhenMissing() {
+        TenantContext.clear();
+        assertThatThrownBy(TenantContext::requireCompanyId)
+                .isInstanceOf(ApiException.class)
+                .satisfies(ex -> assertThat(((ApiException) ex).getErrorCode()).isEqualTo(ErrorCode.TENANT_ACCESS_DENIED));
+    }
+
+    @Test
+    void bankEncryptionUtil_preservesLegacyFallbackDecryption() {
+        String legacyKey = "nexora-default-bank-encryption-key";
+        String newKey = "prod-dedicated-bank-key-64-chars-minimum-secret-value-for-aes-256";
+        String encryptedWithLegacy = BankEncryptionUtil.encrypt("123456789012", legacyKey);
+        assertThat(BankEncryptionUtil.decryptWithLegacyFallback(encryptedWithLegacy, newKey, legacyKey))
+                .isEqualTo("123456789012");
+
+        String encryptedWithNew = BankEncryptionUtil.encrypt("987654321098", newKey);
+        assertThat(BankEncryptionUtil.decryptWithLegacyFallback(encryptedWithNew, newKey, legacyKey))
+                .isEqualTo("987654321098");
+    }
+
+    @Test
+    void crossTenantUserAssignment_rejectedInWorkforceProjectService() {
+        UUID foreignUserId = UUID.randomUUID();
+        when(companyRepository.findById(company.getId())).thenReturn(Optional.of(company));
+        when(membershipRepository.findByUserIdAndCompanyIdWithRoles(foreignUserId, company.getId())).thenReturn(Optional.empty());
+
+        SaveProjectRequest req = new SaveProjectRequest();
+        req.setName("Cross-Tenant Test");
+        req.setManagerUserId(foreignUserId);
+
+        assertThatThrownBy(() -> projectService.createProject(req, hrPrincipal))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("does not belong to this company");
+    }
+
+    @Test
+    void payrollProcessPeriod_linksApprovedMilestoneAndPreventsDuplicatePayout() {
+        WfSalaryStructureRepository structureRepo = mock(WfSalaryStructureRepository.class);
+        WfSalaryStructureVersionRepository versionRepo = mock(WfSalaryStructureVersionRepository.class);
+        WfEmployeeCompensationRepository compRepo = mock(WfEmployeeCompensationRepository.class);
+        WfPayrollPeriodRepository periodRepo = mock(WfPayrollPeriodRepository.class);
+        WfPayrollRecordRepository recordRepo = mock(WfPayrollRecordRepository.class);
+        WfPayrollAdjustmentRepository adjRepo = mock(WfPayrollAdjustmentRepository.class);
+        WfDailyWorkReportRepository reportRepo = mock(WfDailyWorkReportRepository.class);
+        OnboardingRecordRepository obRepo = mock(OnboardingRecordRepository.class);
+        PayrollOnboardingDetailsRepository payObRepo = mock(PayrollOnboardingDetailsRepository.class);
+        WfAttendancePolicyRepository policyRepo = mock(WfAttendancePolicyRepository.class);
+        WfHolidayRepository holidayRepo = mock(WfHolidayRepository.class);
+        WorkforceAttendanceService attService = mock(WorkforceAttendanceService.class);
+
+        WorkforcePayrollService payrollSvc = new WorkforcePayrollService(
+                companyRepository, membershipRepository, userRepository,
+                structureRepo, versionRepo, compRepo, periodRepo, recordRepo, adjRepo,
+                milestoneRepository, memberRepository, taskRepository, taskAssigneeRepository,
+                projectRepository, reportRepo, obRepo, payObRepo, policyRepo, holidayRepo,
+                attService, projectService, auditService
+        );
+
+        UUID period1Id = UUID.randomUUID();
+        UUID period2Id = UUID.randomUUID();
+        WfPayrollPeriod period1 = WfPayrollPeriod.builder().company(company).name("Dec 2026").startDate(LocalDate.of(2026, 12, 1)).endDate(LocalDate.of(2026, 12, 31)).scheduledWorkingDays(22).status(PayrollPeriodStatus.DRAFT).build();
+        period1.setId(period1Id);
+        WfPayrollPeriod period2 = WfPayrollPeriod.builder().company(company).name("Jan 2027").startDate(LocalDate.of(2027, 1, 1)).endDate(LocalDate.of(2027, 1, 31)).scheduledWorkingDays(22).status(PayrollPeriodStatus.DRAFT).build();
+        period2.setId(period2Id);
+
+        WfEmployeeCompensation comp = WfEmployeeCompensation.builder()
+                .company(company).membership(emp1Mem)
+                .compensationModel(CompensationModel.MONTHLY_FIXED)
+                .monthlySalary(new BigDecimal("22000"))
+                .basicSalary(new BigDecimal("22000"))
+                .active(true)
+                .build();
+
+        WfProjectMilestone ms = WfProjectMilestone.builder()
+                .company(company).membership(emp1Mem).title("M1")
+                .amount(new BigDecimal("3000")).status(MilestoneStatus.APPROVED)
+                .build();
+        ms.setId(UUID.randomUUID());
+
+        when(periodRepo.findByIdAndCompanyIdForUpdate(period1Id, company.getId())).thenReturn(Optional.of(period1));
+        when(periodRepo.findByIdAndCompanyIdForUpdate(period2Id, company.getId())).thenReturn(Optional.of(period2));
+        when(policyRepo.findByCompanyId(company.getId())).thenReturn(Optional.of(WfAttendancePolicy.builder().company(company).weeklyOffDays("SATURDAY,SUNDAY").build()));
+        when(holidayRepo.findAllByCompanyIdAndHolidayDateBetweenOrderByHolidayDateAsc(eq(company.getId()), any(), any())).thenReturn(List.of());
+        when(compRepo.findAllByCompanyIdAndActiveTrueOrderByEffectiveFromDesc(company.getId())).thenReturn(List.of(comp));
+        when(attService.summarize(any(), any(), eq(emp1Mem.getId()))).thenReturn(
+                AttendanceSummaryDto.builder().totalPayableDays(new BigDecimal("22")).presentDays(22).halfDays(0).totalApprovedHours(new BigDecimal("176")).build()
+        );
+        when(milestoneRepository.findAllByCompanyIdAndMembershipIdAndStatus(company.getId(), emp1Mem.getId(), MilestoneStatus.APPROVED))
+                .thenReturn(List.of(ms));
+        when(recordRepo.save(any(WfPayrollRecord.class))).thenAnswer(inv -> {
+            WfPayrollRecord r = inv.getArgument(0);
+            if (r.getId() == null) r.setId(UUID.randomUUID());
+            return r;
+        });
+
+        List<PayrollRecordDto> p1Results = payrollSvc.processPeriod(period1Id, hrPrincipal);
+        assertThat(p1Results).hasSize(1);
+        assertThat(p1Results.get(0).getProjectEarnings()).isEqualByComparingTo("3000.00");
+        assertThat(p1Results.get(0).getNetSalary()).isEqualByComparingTo("25000.00");
+        assertThat(ms.getPayrollRecordId()).isEqualTo(p1Results.get(0).getId());
+
+        // Second period must NOT double-pay the already-linked milestone
+        List<PayrollRecordDto> p2Results = payrollSvc.processPeriod(period2Id, hrPrincipal);
+        assertThat(p2Results).hasSize(1);
+        assertThat(p2Results.get(0).getProjectEarnings()).isEqualByComparingTo("0");
+        assertThat(p2Results.get(0).getNetSalary()).isEqualByComparingTo("22000.00");
     }
 }

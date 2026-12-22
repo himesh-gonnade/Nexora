@@ -8,11 +8,13 @@ import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 import javax.crypto.SecretKey;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.UUID;
 
@@ -21,11 +23,17 @@ import java.util.UUID;
 public class JwtTokenProvider {
 
     private final JwtProperties jwtProperties;
+    private final Environment environment;
     private SecretKey secretKey;
 
     @PostConstruct
     void init() {
-        byte[] keyBytes = jwtProperties.getSecret().getBytes(StandardCharsets.UTF_8);
+        String secret = jwtProperties.getSecret();
+        boolean isProd = Arrays.asList(environment.getActiveProfiles()).contains("prod");
+        if (isProd && (secret == null || secret.isBlank() || secret.startsWith("dev-only"))) {
+            throw new IllegalStateException("JWT_SECRET (app.jwt.secret) must be explicitly configured with a secure secret in production");
+        }
+        byte[] keyBytes = secret.getBytes(StandardCharsets.UTF_8);
         this.secretKey = Keys.hmacShaKeyFor(keyBytes);
     }
 

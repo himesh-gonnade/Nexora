@@ -1,11 +1,25 @@
 spring:
   jpa:
     show-sql: false
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
 
 app:
+  security:
+    bank-encryption-key: ${BANK_ENCRYPTION_KEY}
+  jwt:
+    secret: ${JWT_SECRET}
   bootstrap:
     super-admin:
-      enabled: ${SUPER_ADMIN_BOOTSTRAP_ENABLED:true}
+      enabled: ${SUPER_ADMIN_BOOTSTRAP_ENABLED:false}
+      email: ${SUPER_ADMIN_EMAIL:}
+      password: ${SUPER_ADMIN_PASSWORD:}
 
 logging:
   level:

@@ -3,6 +3,7 @@ services:
     image: postgres:16-alpine
     container_name: nexora-postgres
     restart: unless-stopped
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "work_mem=4MB", "-c", "max_connections=50"]
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-nexora}
       POSTGRES_USER: ${POSTGRES_USER:-nexora}
@@ -30,10 +31,12 @@ services:
         condition: service_healthy
     environment:
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-dev}
+      JAVA_OPTS: ${JAVA_OPTS:--Xms128m -Xmx512m -XX:MaxMetaspaceSize=192m -XX:+UseG1GC}
       DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-nexora}
       DB_USERNAME: ${POSTGRES_USER:-nexora}
       DB_PASSWORD: ${POSTGRES_PASSWORD:-nexora_dev_password}
       JWT_SECRET: ${JWT_SECRET:-dev-only-super-secret-jwt-key-change-in-production-at-least-64-chars-long}
+      BANK_ENCRYPTION_KEY: ${BANK_ENCRYPTION_KEY:-}
       JWT_ACCESS_EXPIRATION_MS: ${JWT_ACCESS_EXPIRATION_MS:-900000}
       JWT_REFRESH_EXPIRATION_MS: ${JWT_REFRESH_EXPIRATION_MS:-604800000}
       SUPER_ADMIN_BOOTSTRAP_ENABLED: ${SUPER_ADMIN_BOOTSTRAP_ENABLED:-true}

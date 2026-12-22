@@ -1,6 +1,7 @@
 package com.enterprise.platform.training;
 
 import com.enterprise.platform.common.ApiResponse;
+import com.enterprise.platform.modulemanagement.RequiresAnyModule;
 import com.enterprise.platform.security.UserPrincipal;
 import com.enterprise.platform.training.OrientationTrainingDtos.*;
 import com.enterprise.platform.training.OrientationTrainingSession.SessionStatus;
@@ -20,6 +21,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/v1/orientation-training")
 @RequiredArgsConstructor
+@RequiresAnyModule({"ONBOARDING", "WORKFORCE"})
 @Tag(name = "Orientation & Training Sessions", description = "HR-managed and Employee self-service Orientation & Training sessions")
 public class OrientationTrainingController {
 

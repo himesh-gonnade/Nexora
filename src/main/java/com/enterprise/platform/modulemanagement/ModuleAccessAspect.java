@@ -8,6 +8,7 @@ import org.aspectj.lang.annotation.Aspect;
 import org.aspectj.lang.annotation.Before;
 import org.springframework.stereotype.Component;
 
+import java.util.Arrays;
 import java.util.UUID;
 
 @Aspect
@@ -27,6 +28,16 @@ public class ModuleAccessAspect {
         verifyModuleEnabled(requiresModule.value());
     }
 
+    @Before("@within(requiresAnyModule)")
+    public void checkClassLevelAny(RequiresAnyModule requiresAnyModule) {
+        verifyAnyModuleEnabled(requiresAnyModule.value());
+    }
+
+    @Before("@annotation(requiresAnyModule)")
+    public void checkMethodLevelAny(RequiresAnyModule requiresAnyModule) {
+        verifyAnyModuleEnabled(requiresAnyModule.value());
+    }
+
     private void verifyModuleEnabled(String moduleCode) {
         UUID companyId = TenantContext.getCompanyId();
         if (companyId == null) {
@@ -37,6 +48,21 @@ public class ModuleAccessAspect {
             throw new ApiException(
                     ErrorCode.MODULE_DISABLED,
                     "Module '" + moduleCode + "' is not assigned or is disabled for your company"
+            );
+        }
+    }
+
+    private void verifyAnyModuleEnabled(String[] moduleCodes) {
+        UUID companyId = TenantContext.getCompanyId();
+        if (companyId == null) {
+            throw ApiException.tenantDenied("Active company context is required to access this module");
+        }
+        boolean anyEnabled = Arrays.stream(moduleCodes)
+                .anyMatch(code -> companyModuleRepository.existsByCompanyIdAndModuleCodeAndEnabledTrue(companyId, code));
+        if (!anyEnabled) {
+            throw new ApiException(
+                    ErrorCode.MODULE_DISABLED,
+                    "Required module (" + String.join(" or ", moduleCodes) + ") is not assigned or is disabled for your company"
             );
         }
     }

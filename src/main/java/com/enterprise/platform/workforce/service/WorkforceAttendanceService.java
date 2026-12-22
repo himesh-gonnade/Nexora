@@ -6,6 +6,8 @@ import com.enterprise.platform.company.Company;
 import com.enterprise.platform.company.CompanyMembership;
 import com.enterprise.platform.company.CompanyMembershipRepository;
 import com.enterprise.platform.company.CompanyRepository;
+import com.enterprise.platform.company.MembershipStatus;
+import com.enterprise.platform.user.UserType;
 import com.enterprise.platform.exception.ApiException;
 import com.enterprise.platform.security.UserPrincipal;
 import com.enterprise.platform.tenant.TenantContext;
@@ -66,7 +68,13 @@ public class WorkforceAttendanceService {
         p.setMinReportRequired(req.isMinReportRequired());
         p.setReviewDeadlineDays(Math.max(1, req.getReviewDeadlineDays()));
         if (req.getDefaultInternalApproverId() != null) {
-            p.setDefaultInternalApprover(userRepository.findById(req.getDefaultInternalApproverId()).orElse(null));
+            CompanyMembership mgrMem = membershipRepository.findByUserIdAndCompanyIdWithRoles(req.getDefaultInternalApproverId(), companyId)
+                    .orElseThrow(() -> ApiException.badRequest("Default internal approver does not belong to this company"));
+            if (mgrMem.getStatus() != MembershipStatus.ACTIVE || "EXITED".equalsIgnoreCase(mgrMem.getEmploymentStatus())
+                    || mgrMem.getUser().getUserType() != UserType.COMPANY_USER) {
+                throw ApiException.badRequest("Default internal approver must be an active company user");
+            }
+            p.setDefaultInternalApprover(mgrMem.getUser());
         }
         if (req.getTimezone() != null && !req.getTimezone().isBlank()) p.setTimezone(req.getTimezone().trim());
         if (req.getBelowThresholdPolicy() != null && !req.getBelowThresholdPolicy().isBlank()) {

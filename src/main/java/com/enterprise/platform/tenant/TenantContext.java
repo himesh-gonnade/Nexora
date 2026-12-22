@@ -1,5 +1,7 @@
 package com.enterprise.platform.tenant;
 
+import com.enterprise.platform.exception.ApiException;
+
 import java.util.UUID;
 
 /**
@@ -24,7 +26,7 @@ public final class TenantContext {
     public static UUID requireCompanyId() {
         UUID companyId = CURRENT_TENANT.get();
         if (companyId == null) {
-            throw new IllegalStateException("No active tenant company context for current request");
+            throw ApiException.tenantDenied("No active tenant company context for current request");
         }
         return companyId;
     }

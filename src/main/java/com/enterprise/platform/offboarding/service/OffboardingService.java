@@ -26,6 +26,7 @@ import com.enterprise.platform.security.UserPrincipal;
 import com.enterprise.platform.tenant.TenantContext;
 import com.enterprise.platform.user.User;
 import com.enterprise.platform.user.UserRepository;
+import com.enterprise.platform.user.UserType;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -297,7 +298,7 @@ public class OffboardingService {
             LocalDate to
     ) {
         UUID companyId = TenantContext.requireCompanyId();
-        return caseRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId).stream()
+        List<OffboardingCase> filtered = caseRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId).stream()
                 .filter(c -> department == null || department.isBlank()
                         || (c.getDepartmentName() != null && c.getDepartmentName().equalsIgnoreCase(department.trim())))
                 .filter(c -> membershipId == null || c.getMembership().getId().equals(membershipId))
@@ -305,8 +306,8 @@ public class OffboardingService {
                 .filter(c -> status == null || c.getStatus() == status)
                 .filter(c -> from == null || (c.getProposedLastWorkingDay() != null && !c.getProposedLastWorkingDay().isBefore(from)))
                 .filter(c -> to == null || (c.getProposedLastWorkingDay() != null && !c.getProposedLastWorkingDay().isAfter(to)))
-                .map(c -> toCaseDto(c, false))
                 .toList();
+        return toCaseDtos(filtered);
     }
 
     @Transactional(readOnly = true)
@@ -448,11 +449,10 @@ public class OffboardingService {
 
         LocalDate today = LocalDate.now();
         LocalDate horizon = today.plusDays(14);
-        List<OffboardingCaseDto> approaching = all.stream()
+        List<OffboardingCaseDto> approaching = toCaseDtos(all.stream()
                 .filter(c -> ACTIVE_CASE_STATUSES.contains(c.getStatus()))
                 .filter(c -> c.getProposedLastWorkingDay() != null && !c.getProposedLastWorkingDay().isAfter(horizon))
-                .map(c -> toCaseDto(c, false))
-                .toList();
+                .toList());
 
         return OffboardingDashboardDto.builder()
                 .totalUndergoing(undergoing)
@@ -477,15 +477,27 @@ public class OffboardingService {
                 .toList();
     }
 
+    private CompanyMembership requireActiveCompanyMember(UUID userId, UUID companyId, String fieldLabel) {
+        CompanyMembership membership = membershipRepository.findByUserIdAndCompanyIdWithRoles(userId, companyId)
+                .orElseThrow(() -> ApiException.badRequest(fieldLabel + " does not belong to this company"));
+        if (membership.getStatus() != MembershipStatus.ACTIVE || "EXITED".equalsIgnoreCase(membership.getEmploymentStatus())) {
+            throw ApiException.badRequest(fieldLabel + " does not have an active membership in this company");
+        }
+        if (membership.getUser().getUserType() != UserType.COMPANY_USER) {
+            throw ApiException.badRequest(fieldLabel + " must be an internal company user");
+        }
+        return membership;
+    }
+
     @Transactional
     public OffboardingTaskDto createCustomTask(UUID caseId, CreateOffboardingTaskRequest req, UserPrincipal actor) {
         UUID companyId = TenantContext.requireCompanyId();
         OffboardingCase c = caseRepository.findByIdAndCompanyId(caseId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Off-boarding case not found"));
-        User assignee = req.getAssignedToUserId() != null ? userRepository.findById(req.getAssignedToUserId()).orElse(null) : null;
-        CompanyMembership assigneeMem = assignee != null
-                ? membershipRepository.findByUserIdAndCompanyIdWithRoles(assignee.getId(), companyId).orElse(null)
+        CompanyMembership assigneeMem = req.getAssignedToUserId() != null
+                ? requireActiveCompanyMember(req.getAssignedToUserId(), companyId, "Task assignee")
                 : null;
+        User assignee = assigneeMem != null ? assigneeMem.getUser() : null;
         OffboardingTask saved = taskRepository.save(OffboardingTask.builder()
                 .company(c.getCompany())
                 .offboardingCase(c)
@@ -520,11 +532,9 @@ public class OffboardingService {
 
         if (canManageAll) {
             if (req.getAssignedToUserId() != null) {
-                User assignee = userRepository.findById(req.getAssignedToUserId()).orElse(null);
-                task.setAssignedToUser(assignee);
-                task.setAssignedToMembership(assignee != null
-                        ? membershipRepository.findByUserIdAndCompanyIdWithRoles(assignee.getId(), companyId).orElse(null)
-                        : null);
+                CompanyMembership assigneeMem = requireActiveCompanyMember(req.getAssignedToUserId(), companyId, "Task assignee");
+                task.setAssignedToUser(assigneeMem.getUser());
+                task.setAssignedToMembership(assigneeMem);
             }
             if (req.getAssignedDepartment() != null) task.setAssignedDepartment(req.getAssignedDepartment());
             if (req.getDueDate() != null) task.setDueDate(req.getDueDate());
@@ -695,7 +705,7 @@ public class OffboardingService {
         Company company = companyRepository.findById(companyId)
                 .orElseThrow(() -> ApiException.notFound("Company not found"));
         User assignee = req.getDefaultAssigneeUserId() != null
-                ? userRepository.findById(req.getDefaultAssigneeUserId()).orElse(null) : null;
+                ? requireActiveCompanyMember(req.getDefaultAssigneeUserId(), companyId, "Default assignee").getUser() : null;
         OffboardingChecklistTemplate saved = templateRepository.save(OffboardingChecklistTemplate.builder()
                 .company(company)
                 .category(req.getCategory())
@@ -727,7 +737,7 @@ public class OffboardingService {
         item.setApprovalRequired(req.isApprovalRequired());
         item.setAssignedDepartment(req.getAssignedDepartment() != null ? req.getAssignedDepartment() : OffboardingDepartment.HR);
         item.setDefaultAssigneeUser(req.getDefaultAssigneeUserId() != null
-                ? userRepository.findById(req.getDefaultAssigneeUserId()).orElse(null) : null);
+                ? requireActiveCompanyMember(req.getDefaultAssigneeUserId(), companyId, "Default assignee").getUser() : null);
         item.setDueDaysBeforeLwd(req.getDueDaysBeforeLwd());
         item.setSortOrder(req.getSortOrder());
         item.setEnabled(req.isEnabled());
@@ -775,9 +785,37 @@ public class OffboardingService {
         caseRepository.save(c);
     }
 
+    private List<OffboardingCaseDto> toCaseDtos(List<OffboardingCase> cases) {
+        if (cases.isEmpty()) return List.of();
+        List<UUID> caseIds = cases.stream().map(OffboardingCase::getId).toList();
+        java.util.Map<UUID, List<OffboardingTask>> tasksByCase = taskRepository
+                .findAllByOffboardingCaseIdInOrderBySortOrderAscCreatedAtAsc(caseIds)
+                .stream()
+                .collect(java.util.stream.Collectors.groupingBy(t -> t.getOffboardingCase().getId()));
+        java.util.Map<UUID, List<OffboardingAssetReturn>> assetsByCase = assetReturnRepository
+                .findAllByOffboardingCaseIdInOrderByCreatedAtAsc(caseIds)
+                .stream()
+                .collect(java.util.stream.Collectors.groupingBy(a -> a.getOffboardingCase().getId()));
+        return cases.stream()
+                .map(c -> toCaseDtoWithData(
+                        c,
+                        tasksByCase.getOrDefault(c.getId(), List.of()),
+                        assetsByCase.getOrDefault(c.getId(), List.of()),
+                        false))
+                .toList();
+    }
+
     private OffboardingCaseDto toCaseDto(OffboardingCase c, boolean includeDetails) {
         List<OffboardingTask> tasks = taskRepository.findAllByOffboardingCaseIdOrderBySortOrderAscCreatedAtAsc(c.getId());
         List<OffboardingAssetReturn> assets = assetReturnRepository.findAllByOffboardingCaseIdOrderByCreatedAtAsc(c.getId());
+        return toCaseDtoWithData(c, tasks, assets, includeDetails);
+    }
+
+    private OffboardingCaseDto toCaseDtoWithData(
+            OffboardingCase c,
+            List<OffboardingTask> tasks,
+            List<OffboardingAssetReturn> assets,
+            boolean includeDetails) {
 
         int totalTasks = tasks.size();
         int completedTasks = (int) tasks.stream().filter(t ->

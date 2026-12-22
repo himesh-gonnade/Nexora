@@ -18,8 +18,10 @@ import com.enterprise.platform.security.UserPrincipal;
 import com.enterprise.platform.tenant.TenantContext;
 import com.enterprise.platform.user.User;
 import com.enterprise.platform.user.UserRepository;
+import jakarta.annotation.PostConstruct;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -66,9 +68,19 @@ public class OnboardingOpsService {
     private final CompanyMembershipRepository membershipRepository;
     private final UserRepository userRepository;
     private final AuditService auditService;
+    private final Environment environment;
 
-    @Value("${jwt.secret:nexora-default-bank-encryption-key}")
+    @Value("${app.security.bank-encryption-key:${app.jwt.secret:}}")
     private String bankEncryptionSecret;
+
+    @PostConstruct
+    void validateBankEncryptionKey() {
+        boolean isProd = Arrays.asList(environment.getActiveProfiles()).contains("prod");
+        if (isProd && (bankEncryptionSecret == null || bankEncryptionSecret.isBlank()
+                || "nexora-default-bank-encryption-key".equals(bankEncryptionSecret))) {
+            throw new IllegalStateException("BANK_ENCRYPTION_KEY (app.security.bank-encryption-key) must be configured in production");
+        }
+    }
 
     public record FilePayload(byte[] data, String filename, String contentType) {}
 

@@ -1,6 +1,10 @@
 spring:
   application:
     name: nexora-platform
+  servlet:
+    multipart:
+      max-file-size: ${MAX_FILE_SIZE:10MB}
+      max-request-size: ${MAX_REQUEST_SIZE:12MB}
   profiles:
     active: ${SPRING_PROFILES_ACTIVE:dev}
   datasource:
@@ -9,8 +13,8 @@ spring:
     password: ${DB_PASSWORD:nexora_dev_password}
     driver-class-name: org.postgresql.Driver
     hikari:
-      maximum-pool-size: ${DB_POOL_MAX_SIZE:15}
-      minimum-idle: ${DB_POOL_MIN_IDLE:5}
+      maximum-pool-size: ${DB_POOL_MAX_SIZE:10}
+      minimum-idle: ${DB_POOL_MIN_IDLE:2}
       connection-timeout: ${DB_CONNECTION_TIMEOUT_MS:10000}
       idle-timeout: ${DB_IDLE_TIMEOUT_MS:300000}
       max-lifetime: ${DB_MAX_LIFETIME_MS:1200000}
@@ -34,6 +38,7 @@ spring:
 
 server:
   port: ${SERVER_PORT:8080}
+  shutdown: graceful
   forward-headers-strategy: framework
   compression:
     enabled: true
@@ -56,6 +61,8 @@ springdoc:
     path: /swagger-ui.html
 
 app:
+  security:
+    bank-encryption-key: ${BANK_ENCRYPTION_KEY:${JWT_SECRET:dev-only-super-secret-jwt-key-change-in-production-at-least-64-chars-long}}
   jwt:
     secret: ${JWT_SECRET:dev-only-super-secret-jwt-key-change-in-production-at-least-64-chars-long}
     access-token-expiration-ms: ${JWT_ACCESS_EXPIRATION_MS:900000}

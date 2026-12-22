@@ -412,7 +412,7 @@ public class WorkforcePayrollService {
     @Transactional
     public List<PayrollRecordDto> processPeriod(UUID periodId, UserPrincipal actor) {
         UUID companyId = TenantContext.requireCompanyId();
-        WfPayrollPeriod period = periodRepository.findByIdAndCompanyId(periodId, companyId)
+        WfPayrollPeriod period = periodRepository.findByIdAndCompanyIdForUpdate(periodId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Payroll period not found"));
         if (period.getStatus() == PayrollPeriodStatus.FINALIZED) {
             throw ApiException.badRequest("Finalized payroll period is locked and cannot be recalculated");
@@ -451,10 +451,13 @@ public class WorkforcePayrollService {
             BigDecimal payableDays = att.getTotalPayableDays();
             BigDecimal approvedHours = att.getTotalApprovedHours();
 
-            // Eligible approved project milestones for this employee
-            BigDecimal projectEarnings = milestoneRepository
+            // Eligible approved project milestones for this employee (unclaimed or already linked to this non-finalized record)
+            UUID existingRecId = existing != null ? existing.getId() : null;
+            List<WfProjectMilestone> eligibleMilestones = milestoneRepository
                     .findAllByCompanyIdAndMembershipIdAndStatus(companyId, m.getId(), MilestoneStatus.APPROVED).stream()
-                    .filter(ms -> ms.getPayrollRecordId() == null)
+                    .filter(ms -> ms.getPayrollRecordId() == null || (existingRecId != null && existingRecId.equals(ms.getPayrollRecordId())))
+                    .toList();
+            BigDecimal projectEarnings = eligibleMilestones.stream()
                     .map(WfProjectMilestone::getAmount)
                     .reduce(BigDecimal.ZERO, BigDecimal::add);
 
@@ -544,7 +547,14 @@ public class WorkforcePayrollService {
             rec.setInputsSnapshotJson(vars.toString());
             rec.setSalaryStructureId(comp.getSalaryStructure() != null ? comp.getSalaryStructure().getId() : null);
             rec.setSalaryStructureVersion(comp.getSalaryStructure() != null ? comp.getSalaryStructure().getCurrentVersion() : null);
-            results.add(toRecordDto(recordRepository.save(rec)));
+            WfPayrollRecord savedRec = recordRepository.save(rec);
+            for (WfProjectMilestone ms : eligibleMilestones) {
+                if (!savedRec.getId().equals(ms.getPayrollRecordId())) {
+                    ms.setPayrollRecordId(savedRec.getId());
+                    milestoneRepository.save(ms);
+                }
+            }
+            results.add(toRecordDto(savedRec));
         }
 
         period.setStatus(PayrollPeriodStatus.PROCESSING);
@@ -612,6 +622,7 @@ public class WorkforcePayrollService {
         rec.setFinalizedBy(user);
         rec.setFinalizedAt(Instant.now());
         WfPayrollRecord saved = recordRepository.save(rec);
+        markLinkedMilestonesPaid(saved.getId());
         auditService.log(companyId, actor.getId(), actor.getEmail(),
                 "WF_PAYROLL_PAID", "WF_PAYROLL_RECORD", saved.getId().toString(),
                 "Paid netSalary=" + saved.getNetSalary() + " ref=" + saved.getPaymentReference(), null);
@@ -662,6 +673,7 @@ public class WorkforcePayrollService {
         rec.setFinalizedBy(user);
         rec.setFinalizedAt(Instant.now());
         WfPayrollRecord saved = recordRepository.save(rec);
+        markLinkedMilestonesPaid(saved.getId());
 
         auditService.log(companyId, actor.getId(), actor.getEmail(),
                 "WF_PAYROLL_FINALIZED", "WF_PAYROLL_RECORD", saved.getId().toString(),
@@ -669,10 +681,20 @@ public class WorkforcePayrollService {
         return toRecordDto(saved);
     }
 
+    private void markLinkedMilestonesPaid(UUID payrollRecordId) {
+        List<WfProjectMilestone> linked = milestoneRepository.findAllByPayrollRecordId(payrollRecordId);
+        for (WfProjectMilestone ms : linked) {
+            if (ms.getStatus() == MilestoneStatus.APPROVED) {
+                ms.setStatus(MilestoneStatus.PAID);
+                milestoneRepository.save(ms);
+            }
+        }
+    }
+
     @Transactional
     public PayrollRecordDto finalizePeriod(UUID periodId, UserPrincipal actor) {
         UUID companyId = TenantContext.requireCompanyId();
-        WfPayrollPeriod period = periodRepository.findByIdAndCompanyId(periodId, companyId)
+        WfPayrollPeriod period = periodRepository.findByIdAndCompanyIdForUpdate(periodId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Payroll period not found"));
         List<WfPayrollRecord> records = recordRepository.findAllByPeriodIdOrderByCreatedAtAsc(periodId);
         PayrollRecordDto last = null;

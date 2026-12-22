@@ -9,10 +9,13 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.core.env.Environment;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
+
+import java.util.Arrays;
 
 @Slf4j
 @Component
@@ -23,6 +26,7 @@ public class SuperAdminBootstrap implements ApplicationRunner {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final AuditService auditService;
+    private final Environment environment;
 
     @Override
     @Transactional
@@ -36,6 +40,10 @@ public class SuperAdminBootstrap implements ApplicationRunner {
         if (!StringUtils.hasText(properties.getEmail()) || !StringUtils.hasText(properties.getPassword())) {
             log.warn("Super Admin bootstrap is enabled, but email or password is not configured. Skipping.");
             return;
+        }
+        boolean isProd = Arrays.asList(environment.getActiveProfiles()).contains("prod");
+        if (isProd && "SuperAdmin@123!".equals(properties.getPassword())) {
+            throw new IllegalStateException("Default Super Admin password cannot be used in production");
         }
 
         User superAdmin = User.builder()

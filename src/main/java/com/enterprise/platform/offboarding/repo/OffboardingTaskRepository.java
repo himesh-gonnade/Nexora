@@ -12,6 +12,7 @@ import java.util.UUID;
 
 public interface OffboardingTaskRepository extends JpaRepository<OffboardingTask, UUID> {
     List<OffboardingTask> findAllByOffboardingCaseIdOrderBySortOrderAscCreatedAtAsc(UUID caseId);
+    List<OffboardingTask> findAllByOffboardingCaseIdInOrderBySortOrderAscCreatedAtAsc(Collection<UUID> caseIds);
     List<OffboardingTask> findAllByCompanyIdAndAssignedToUserIdOrderByDueDateAscCreatedAtDesc(UUID companyId, UUID userId);
     Optional<OffboardingTask> findByIdAndCompanyId(UUID id, UUID companyId);
     long countByCompanyIdAndCategoryAndStatusIn(UUID companyId, OffboardingCategory category, Collection<OffboardingTaskStatus> statuses);

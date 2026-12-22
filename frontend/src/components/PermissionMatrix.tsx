@@ -29,10 +29,11 @@ const MODULE_META: Record<string, ModuleGroupMeta> = {
   HIRING: { code: 'HIRING', label: 'Hiring & Recruitment', order: 3 },
   ONBOARDING: { code: 'ONBOARDING', label: 'Onboarding', order: 4 },
   WORKFORCE: { code: 'WORKFORCE', label: 'Workforce Management', order: 5 },
-  ASSET_MANAGEMENT: { code: 'ASSET_MANAGEMENT', label: 'Asset Management', order: 6 },
-  HARDWARE: { code: 'HARDWARE', label: 'Asset Management', order: 6 },
-  TEAM: { code: 'TEAM', label: 'Team & Approvals', order: 7 },
-  FINANCE: { code: 'FINANCE', label: 'Finance & Payroll', order: 8 },
+  OFFBOARDING: { code: 'OFFBOARDING', label: 'Employee Off-Boarding', order: 6 },
+  ASSET_MANAGEMENT: { code: 'ASSET_MANAGEMENT', label: 'Asset Management', order: 7 },
+  HARDWARE: { code: 'HARDWARE', label: 'Asset Management', order: 7 },
+  TEAM: { code: 'TEAM', label: 'Team & Approvals', order: 8 },
+  FINANCE: { code: 'FINANCE', label: 'Finance & Payroll', order: 9 },
 };
 
 const FEATURE_LABELS: Record<string, string> = {

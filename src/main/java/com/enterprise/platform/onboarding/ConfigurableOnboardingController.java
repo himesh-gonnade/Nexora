@@ -180,8 +180,11 @@ public class ConfigurableOnboardingController {
     // Form Responses (accessible by HR and by the Employee)
     @GetMapping("/form-responses/{onboardingId}")
     @PreAuthorize("hasAnyAuthority('onboarding.hires.view', 'onboarding.self.view')")
-    public ResponseEntity<ApiResponse<List<FormFieldResponseDto>>> getFormResponses(@PathVariable UUID onboardingId) {
-        return ResponseEntity.ok(ApiResponse.ok(configService.getFormResponsesForOnboarding(onboardingId)));
+    public ResponseEntity<ApiResponse<List<FormFieldResponseDto>>> getFormResponses(
+            @PathVariable UUID onboardingId,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok(configService.getFormResponsesForOnboarding(onboardingId, principal)));
     }
 
     @PutMapping("/form-responses/{onboardingId}")

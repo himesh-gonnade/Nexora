@@ -12,5 +12,6 @@ public interface WfProjectMilestoneRepository extends JpaRepository<WfProjectMil
     List<WfProjectMilestone> findAllByProjectIdOrderByDueDateAscCreatedAtAsc(UUID projectId);
     List<WfProjectMilestone> findAllByCompanyIdAndMembershipIdAndStatus(UUID companyId, UUID membershipId, MilestoneStatus status);
     List<WfProjectMilestone> findAllByCompanyIdAndMembershipId(UUID companyId, UUID membershipId);
+    List<WfProjectMilestone> findAllByPayrollRecordId(UUID payrollRecordId);
     Optional<WfProjectMilestone> findByIdAndCompanyId(UUID id, UUID companyId);
 }

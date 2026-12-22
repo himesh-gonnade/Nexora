@@ -3,7 +3,10 @@ package com.enterprise.platform.hiring.candidates;
 import com.enterprise.platform.audit.AuditService;
 import com.enterprise.platform.common.PageResponse;
 import com.enterprise.platform.company.Company;
+import com.enterprise.platform.company.CompanyMembership;
+import com.enterprise.platform.company.CompanyMembershipRepository;
 import com.enterprise.platform.company.CompanyRepository;
+import com.enterprise.platform.company.MembershipStatus;
 import com.enterprise.platform.exception.ApiException;
 import com.enterprise.platform.hiring.HiringService;
 import com.enterprise.platform.hiring.*;
@@ -59,6 +62,7 @@ public class CandidateManagementService {
     private final JobOpeningRepository jobOpeningRepository;
     private final JobApplicationRepository jobApplicationRepository;
     private final CompanyRepository companyRepository;
+    private final CompanyMembershipRepository membershipRepository;
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
     private final ResumeParserService resumeParserService;
@@ -202,6 +206,19 @@ public class CandidateManagementService {
     // Create, Edit, Archive & Profile Details
     // =========================================================================
 
+    private User requireCompanyRecruiter(UUID userId, UUID companyId) {
+        CompanyMembership membership = membershipRepository.findByUserIdAndCompanyIdWithRoles(userId, companyId)
+                .orElseThrow(() -> ApiException.badRequest("Assigned recruiter does not belong to this company"));
+        if (membership.getStatus() != MembershipStatus.ACTIVE || "EXITED".equalsIgnoreCase(membership.getEmploymentStatus())) {
+            throw ApiException.badRequest("Assigned recruiter does not have an active membership in this company");
+        }
+        User user = membership.getUser();
+        if (user.getUserType() != UserType.COMPANY_USER) {
+            throw ApiException.badRequest("Assigned recruiter must be an internal company user");
+        }
+        return user;
+    }
+
     @Transactional
     public CandidateDto createCandidate(CreateCandidateRequest request, UserPrincipal actor) {
         UUID companyId = TenantContext.requireCompanyId();
@@ -214,7 +231,7 @@ public class CandidateManagementService {
                 .orElseThrow(() -> ApiException.notFound("Company not found"));
         User actorUser = userRepository.findById(actor.getId()).orElse(null);
         User recruiter = request.getAssignedRecruiterId() != null
-                ? userRepository.findById(request.getAssignedRecruiterId()).orElse(null)
+                ? requireCompanyRecruiter(request.getAssignedRecruiterId(), companyId)
                 : null;
 
         Candidate candidate = candidateRepository.save(Candidate.builder()
@@ -392,7 +409,7 @@ public class CandidateManagementService {
             c.setCustomFieldsJson(request.getCustomFields().isEmpty() ? null : toJson(request.getCustomFields()));
         }
         if (request.getAssignedRecruiterId() != null) {
-            c.setAssignedRecruiter(userRepository.findById(request.getAssignedRecruiterId()).orElse(null));
+            c.setAssignedRecruiter(requireCompanyRecruiter(request.getAssignedRecruiterId(), companyId));
         }
         c.setUpdatedBy(userRepository.findById(actor.getId()).orElse(null));
         Candidate saved = candidateRepository.save(c);
@@ -562,8 +579,7 @@ public class CandidateManagementService {
     @Transactional
     public void bulkAssignRecruiter(BulkAssignRecruiterRequest request, UserPrincipal actor) {
         UUID companyId = TenantContext.requireCompanyId();
-        User recruiter = userRepository.findById(request.getRecruiterId())
-                .orElseThrow(() -> ApiException.notFound("Recruiter not found"));
+        User recruiter = requireCompanyRecruiter(request.getRecruiterId(), companyId);
         for (UUID id : request.getCandidateIds()) {
             candidateRepository.findByIdAndCompanyId(id, companyId).ifPresent(c -> {
                 c.setAssignedRecruiter(recruiter);

@@ -13,6 +13,7 @@ import com.enterprise.platform.security.UserPrincipal;
 import com.enterprise.platform.tenant.TenantContext;
 import com.enterprise.platform.user.User;
 import com.enterprise.platform.user.UserRepository;
+import com.enterprise.platform.user.UserType;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -196,6 +197,19 @@ public class OnboardingService {
         return record;
     }
 
+    private User requireCompanyUser(UUID userId, UUID companyId, String fieldLabel) {
+        CompanyMembership membership = membershipRepository.findByUserIdAndCompanyIdWithRoles(userId, companyId)
+                .orElseThrow(() -> ApiException.badRequest(fieldLabel + " does not belong to this company"));
+        if (membership.getStatus() != MembershipStatus.ACTIVE || "EXITED".equalsIgnoreCase(membership.getEmploymentStatus())) {
+            throw ApiException.badRequest(fieldLabel + " does not have an active membership in this company");
+        }
+        User user = membership.getUser();
+        if (user.getUserType() != UserType.COMPANY_USER) {
+            throw ApiException.badRequest(fieldLabel + " must be an internal company user");
+        }
+        return user;
+    }
+
     @Transactional
     public OnboardingRecordResponse importFromAcceptedOffer(CreateOnboardingFromOfferRequest request, UserPrincipal actor) {
         UUID companyId = TenantContext.requireCompanyId();
@@ -218,13 +232,11 @@ public class OnboardingService {
         );
 
         if (request.getCoordinatorUserId() != null) {
-            User coord = userRepository.findById(request.getCoordinatorUserId())
-                    .orElseThrow(() -> ApiException.notFound("Coordinator user not found"));
+            User coord = requireCompanyUser(request.getCoordinatorUserId(), companyId, "Coordinator");
             record.setCoordinatorUser(coord);
         }
         if (request.getReportingManagerId() != null) {
-            User mgr = userRepository.findById(request.getReportingManagerId())
-                    .orElseThrow(() -> ApiException.notFound("Reporting manager not found"));
+            User mgr = requireCompanyUser(request.getReportingManagerId(), companyId, "Reporting manager");
             record.setReportingManager(mgr);
         }
         if (request.getTemplateId() != null) {
@@ -520,13 +532,11 @@ public class OnboardingService {
             record.setDepartment(dept);
         }
         if (request.getCoordinatorUserId() != null) {
-            User coord = userRepository.findById(request.getCoordinatorUserId())
-                    .orElseThrow(() -> ApiException.notFound("Coordinator not found"));
+            User coord = requireCompanyUser(request.getCoordinatorUserId(), companyId, "Coordinator");
             record.setCoordinatorUser(coord);
         }
         if (request.getReportingManagerId() != null) {
-            User mgr = userRepository.findById(request.getReportingManagerId())
-                    .orElseThrow(() -> ApiException.notFound("Reporting manager not found"));
+            User mgr = requireCompanyUser(request.getReportingManagerId(), companyId, "Reporting manager");
             record.setReportingManager(mgr);
         }
         if (request.getTemplateId() != null && (record.getTemplate() == null || !record.getTemplate().getId().equals(request.getTemplateId()))) {
@@ -715,7 +725,7 @@ public class OnboardingService {
                 .orElseThrow(() -> ApiException.notFound("Onboarding record not found"));
 
         User assignee = request.getAssignedToUserId() != null
-                ? userRepository.findById(request.getAssignedToUserId()).orElse(null)
+                ? requireCompanyUser(request.getAssignedToUserId(), companyId, "Task assignee")
                 : null;
         OnboardingTask dependency = request.getDependsOnTaskId() != null
                 ? onboardingTaskRepository.findByIdAndCompanyId(request.getDependsOnTaskId(), companyId).orElse(null)
@@ -776,8 +786,7 @@ public class OnboardingService {
         if (request.getDueDate() != null) task.setDueDate(request.getDueDate());
         if (request.getAssignedDepartment() != null) task.setAssignedDepartment(request.getAssignedDepartment());
         if (request.getAssignedToUserId() != null) {
-            User assignee = userRepository.findById(request.getAssignedToUserId())
-                    .orElseThrow(() -> ApiException.notFound("Assignee user not found"));
+            User assignee = requireCompanyUser(request.getAssignedToUserId(), companyId, "Task assignee");
             task.setAssignedToUser(assignee);
             createNotification(task.getCompany(), task.getOnboarding(), assignee,
                     "Onboarding Task Reassigned",
@@ -1036,9 +1045,9 @@ public class OnboardingService {
         if (request.getESignatureProvider() != null && !request.getESignatureProvider().isBlank()) {
             s.setESignatureProvider(request.getESignatureProvider().trim());
         }
-        s.setDefaultHrOwner(request.getDefaultHrOwnerId() != null ? userRepository.findById(request.getDefaultHrOwnerId()).orElse(null) : null);
-        s.setDefaultItOwner(request.getDefaultItOwnerId() != null ? userRepository.findById(request.getDefaultItOwnerId()).orElse(null) : null);
-        s.setDefaultFinanceOwner(request.getDefaultFinanceOwnerId() != null ? userRepository.findById(request.getDefaultFinanceOwnerId()).orElse(null) : null);
+        s.setDefaultHrOwner(request.getDefaultHrOwnerId() != null ? requireCompanyUser(request.getDefaultHrOwnerId(), companyId, "Default HR owner") : null);
+        s.setDefaultItOwner(request.getDefaultItOwnerId() != null ? requireCompanyUser(request.getDefaultItOwnerId(), companyId, "Default IT owner") : null);
+        s.setDefaultFinanceOwner(request.getDefaultFinanceOwnerId() != null ? requireCompanyUser(request.getDefaultFinanceOwnerId(), companyId, "Default Finance owner") : null);
 
         OnboardingSettings saved = settingsRepository.save(s);
         auditService.log(companyId, actor.getId(), actor.getEmail(),
