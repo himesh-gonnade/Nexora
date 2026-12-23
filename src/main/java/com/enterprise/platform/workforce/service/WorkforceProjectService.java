@@ -752,6 +752,7 @@ public class WorkforceProjectService {
                 .designation(m.getDesignation())
                 .departmentName(m.getDepartment() != null ? m.getDepartment().getName() : null)
                 .employmentStatus(m.getEmploymentStatus())
+                .membershipStatus(m.getStatus() != null ? m.getStatus().name() : null)
                 .build();
     }
 

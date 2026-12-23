@@ -64,6 +64,10 @@ public final class OffboardingDtos {
         private UUID id;
         private UUID offboardingCaseId;
         private String employeeName;
+        private String employeeIdCode;
+        private String departmentName;
+        private String designation;
+        private LocalDate proposedLastWorkingDay;
         private OffboardingCategory category;
         private String title;
         private String description;

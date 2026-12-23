@@ -9,6 +9,7 @@ import com.enterprise.platform.company.Company;
 import com.enterprise.platform.company.CompanyMembership;
 import com.enterprise.platform.company.CompanyMembershipRepository;
 import com.enterprise.platform.company.CompanyRepository;
+import com.enterprise.platform.company.MembershipStatus;
 import com.enterprise.platform.exception.ApiException;
 import com.enterprise.platform.hiring.HiringService;
 import com.enterprise.platform.onboarding.AssetAllocationReferenceRepository;
@@ -271,6 +272,9 @@ public class AssetService {
 
         CompanyMembership member = membershipRepository.findByIdAndCompanyId(req.getMembershipId(), companyId)
                 .orElseThrow(() -> ApiException.notFound("Employee not found"));
+        if (member.getStatus() != MembershipStatus.ACTIVE || "EXITED".equalsIgnoreCase(member.getEmploymentStatus())) {
+            throw ApiException.badRequest("Cannot allocate asset to an exited or inactive employee");
+        }
         User actorUser = userRepository.findById(actor.getId()).orElse(null);
 
         AssetCondition cond = req.getConditionAtAllocation() != null ? req.getConditionAtAllocation() : asset.getCondition();
@@ -508,6 +512,9 @@ public class AssetService {
                 .orElseThrow(() -> ApiException.notFound("Asset not found"));
         CompanyMembership target = membershipRepository.findByIdAndCompanyId(req.getTargetMembershipId(), companyId)
                 .orElseThrow(() -> ApiException.notFound("Target employee not found"));
+        if (target.getStatus() != MembershipStatus.ACTIVE || "EXITED".equalsIgnoreCase(target.getEmploymentStatus())) {
+            throw ApiException.badRequest("Cannot transfer asset to an exited or inactive employee");
+        }
         User actorUser = userRepository.findById(actor.getId()).orElse(null);
 
         LocalDate transferDate = req.getTransferDate() != null ? req.getTransferDate() : LocalDate.now();

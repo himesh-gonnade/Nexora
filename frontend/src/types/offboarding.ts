@@ -43,6 +43,10 @@ export interface OffboardingTask {
   id: string;
   offboardingCaseId: string;
   employeeName?: string;
+  employeeIdCode?: string;
+  departmentName?: string;
+  designation?: string;
+  proposedLastWorkingDay?: string;
   category: OffboardingCategory;
   title: string;
   description?: string;

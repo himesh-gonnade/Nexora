@@ -77,6 +77,7 @@ public class EmployeeConversionService {
         List<PermissionResponse> permissions = roleService.listCompanyPermissions();
         List<CompanyUserResponse> managers = companyUserService.listCompanyUsers().stream()
                 .filter(u -> u.getStatus() == MembershipStatus.ACTIVE)
+                .filter(u -> isEligibleReportingManagerRoleCodes(u.getRoles()))
                 .toList();
 
         return ConversionOptionsResponse.builder()
@@ -278,13 +279,7 @@ public class EmployeeConversionService {
             department = latestApp.getJob().getDepartment();
         }
 
-        User reportingManager = null;
-        if (request.getReportingManagerId() != null) {
-            CompanyMembership managerMembership = membershipRepository
-                    .findByUserIdAndCompanyIdWithRoles(request.getReportingManagerId(), companyId)
-                    .orElseThrow(() -> ApiException.badRequest("Selected reporting manager does not belong to this company"));
-            reportingManager = managerMembership.getUser();
-        }
+        User reportingManager = resolveReportingManager(request.getReportingManagerId(), companyId);
 
         ensureDefaultEmployeeRolesExist(companyId);
         Set<Role> assignedRoles = resolveRoles(companyId, request.getRoleIds());
@@ -466,13 +461,7 @@ public class EmployeeConversionService {
             department = app.getJob().getDepartment();
         }
 
-        User reportingManager = null;
-        if (request.getReportingManagerId() != null) {
-            CompanyMembership managerMembership = membershipRepository
-                    .findByUserIdAndCompanyIdWithRoles(request.getReportingManagerId(), companyId)
-                    .orElseThrow(() -> ApiException.badRequest("Selected reporting manager does not belong to this company"));
-            reportingManager = managerMembership.getUser();
-        }
+        User reportingManager = resolveReportingManager(request.getReportingManagerId(), companyId);
 
         Set<Role> assignedRoles = resolveRoles(companyId, request.getRoleIds());
         Set<Permission> extraPermissions = resolveExtraPermissions(request.getExtraPermissionIds());
@@ -817,6 +806,39 @@ public class EmployeeConversionService {
             }
         }
         return result;
+    }
+
+    private static final Set<String> REPORTING_MANAGER_ROLE_CODES = Set.of("HR_MANAGER", "MANAGER", "COMPANY_ADMIN");
+
+    private boolean isEligibleReportingManagerRoleCodes(Set<String> roleCodes) {
+        if (roleCodes == null || roleCodes.isEmpty()) {
+            return false;
+        }
+        return roleCodes.stream()
+                .filter(code -> code != null)
+                .map(code -> code.trim().toUpperCase(Locale.ROOT))
+                .anyMatch(REPORTING_MANAGER_ROLE_CODES::contains);
+    }
+
+    private User resolveReportingManager(UUID reportingManagerId, UUID companyId) {
+        if (reportingManagerId == null) {
+            return null;
+        }
+        CompanyMembership managerMembership = membershipRepository
+                .findByUserIdAndCompanyIdWithRoles(reportingManagerId, companyId)
+                .orElseThrow(() -> ApiException.badRequest("Selected reporting manager does not belong to this company"));
+        if (managerMembership.getStatus() != MembershipStatus.ACTIVE) {
+            throw ApiException.badRequest("Selected reporting manager must be an active company user");
+        }
+        Set<String> roleCodes = managerMembership.getRoles() == null
+                ? Set.of()
+                : managerMembership.getRoles().stream()
+                        .map(Role::getCode)
+                        .collect(java.util.stream.Collectors.toSet());
+        if (!isEligibleReportingManagerRoleCodes(roleCodes)) {
+            throw ApiException.badRequest("Reporting manager must hold an HR, Manager, or Admin role");
+        }
+        return managerMembership.getUser();
     }
 
     private String generateOpaqueToken() {

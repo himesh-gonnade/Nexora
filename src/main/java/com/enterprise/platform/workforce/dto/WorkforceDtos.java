@@ -27,6 +27,7 @@ public final class WorkforceDtos {
         private String designation;
         private String departmentName;
         private String employmentStatus;
+        private String membershipStatus;
     }
 
     // --- Projects ---

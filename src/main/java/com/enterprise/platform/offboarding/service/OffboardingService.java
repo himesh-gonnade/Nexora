@@ -866,10 +866,15 @@ public class OffboardingService {
     }
 
     private OffboardingTaskDto toTaskDto(OffboardingTask t) {
+        OffboardingCase c = t.getOffboardingCase();
         return OffboardingTaskDto.builder()
                 .id(t.getId())
-                .offboardingCaseId(t.getOffboardingCase().getId())
-                .employeeName(t.getOffboardingCase().getEmployeeName())
+                .offboardingCaseId(c.getId())
+                .employeeName(c.getEmployeeName())
+                .employeeIdCode(c.getEmployeeIdCode())
+                .departmentName(c.getDepartmentName())
+                .designation(c.getDesignation())
+                .proposedLastWorkingDay(c.getProposedLastWorkingDay())
                 .category(t.getCategory())
                 .title(t.getTitle())
                 .description(t.getDescription())

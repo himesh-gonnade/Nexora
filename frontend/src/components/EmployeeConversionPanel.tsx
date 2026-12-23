@@ -692,11 +692,17 @@ export const EmployeeConversionPanel: React.FC<Props> = ({
                     className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white"
                   >
                     <option value="">-- No Reporting Manager --</option>
-                    {companyUsers.map((u) => (
-                      <option key={u.userId} value={u.userId}>
-                        {u.fullName} ({u.designation || u.roles.join(', ')}) — {u.email}
-                      </option>
-                    ))}
+                    {companyUsers
+                      .filter((u) =>
+                        (u.roles || []).some((r) =>
+                          ['HR_MANAGER', 'MANAGER', 'COMPANY_ADMIN'].includes(r.toUpperCase())
+                        )
+                      )
+                      .map((u) => (
+                        <option key={u.userId} value={u.userId}>
+                          {u.fullName} ({u.designation || u.roles.join(', ')}) — {u.email}
+                        </option>
+                      ))}
                   </select>
                 </div>
                 <div className="p-3 rounded-lg bg-slate-50 border border-slate-200">

@@ -172,15 +172,26 @@ export const EmployeeProfilePanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
       ];
       const errors: Record<string, string> = {};
       allProfileFields.forEach((f) => {
-        if (f.mandatory && !(formValues[f.fieldKey] || '').trim()) {
+        const rawVal = (formValues[f.fieldKey] || '').trim();
+        if (f.mandatory && !rawVal) {
           errors[f.fieldKey] = `${f.fieldLabel} is required`;
+        } else if (rawVal && (f.fieldType === 'DATE' || f.fieldKey === 'date_of_birth')) {
+          const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(rawVal);
+          const year = match ? Number(match[1]) : 0;
+          const parsed = match ? new Date(`${rawVal}T00:00:00Z`) : null;
+          if (!match || year < 1900 || year > 2100 || !parsed || Number.isNaN(parsed.getTime())) {
+            errors[f.fieldKey] = `${f.fieldLabel} must be a valid date (YYYY-MM-DD)`;
+          }
         }
       });
       if (Object.keys(errors).length > 0) {
         setFormErrors(errors);
-        onNotify('error', 'Please fill in all required profile fields');
+        onNotify('error', Object.values(errors)[0] || 'Please fill in all required profile fields');
         return;
       }
+
+      const rawDob = (formValues['date_of_birth'] || prof?.dateOfBirth || '').trim();
+      const validDob = /^\d{4}-\d{2}-\d{2}$/.test(rawDob) ? rawDob : undefined;
 
       setSaving(true);
       try {
@@ -192,7 +203,7 @@ export const EmployeeProfilePanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
         await platformApi.updateMyOnboardingProfile(rec.id, {
           phone: formValues['contact_number'] || prof?.phone || undefined,
           personalEmail: formValues['personal_email'] || prof?.personalEmail || undefined,
-          dateOfBirth: formValues['date_of_birth'] || prof?.dateOfBirth || undefined,
+          dateOfBirth: validDob,
           address: formValues['current_address'] || prof?.address || undefined,
           emergencyContactName: formValues['emergency_contact_name'] || prof?.emergencyContactName || undefined,
           emergencyContactPhone: formValues['emergency_contact_phone'] || prof?.emergencyContactPhone || undefined,
@@ -319,6 +330,8 @@ export const EmployeeProfilePanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
                       : 'text'
             }
             disabled={disabled}
+            min={f.fieldType === 'DATE' ? '1900-01-01' : undefined}
+            max={f.fieldType === 'DATE' ? '2100-12-31' : undefined}
             value={val}
             placeholder={f.placeholder || `Enter ${f.fieldLabel.toLowerCase()}`}
             onChange={(e) => setFieldValue(f.fieldKey, e.target.value)}

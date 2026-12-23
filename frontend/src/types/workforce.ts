@@ -38,6 +38,7 @@ export interface WfEmployeeOption {
   designation?: string;
   departmentName?: string;
   employmentStatus?: string;
+  membershipStatus?: string;
 }
 
 export interface WfProjectMember {

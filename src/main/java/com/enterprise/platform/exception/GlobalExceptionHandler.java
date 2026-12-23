@@ -1,7 +1,9 @@
 package com.enterprise.platform.exception;
 
 import com.enterprise.platform.common.ApiResponse;
+import com.fasterxml.jackson.databind.exc.InvalidFormatException;
 import jakarta.validation.ConstraintViolationException;
+import java.time.LocalDate;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
@@ -53,9 +55,23 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<ApiResponse<Void>> handleUnreadable(HttpMessageNotReadableException ex) {
+        String message = "Malformed JSON request body";
+        Throwable cause = ex.getCause();
+        if (cause instanceof InvalidFormatException ife) {
+            String field = ife.getPath().isEmpty()
+                    ? null
+                    : ife.getPath().get(ife.getPath().size() - 1).getFieldName();
+            if (LocalDate.class.equals(ife.getTargetType())) {
+                message = field != null
+                        ? "Invalid date format for '" + field + "'. Expected YYYY-MM-DD"
+                        : "Invalid date format. Expected YYYY-MM-DD";
+            } else if (field != null) {
+                message = "Invalid value for field '" + field + "'";
+            }
+        }
         return ResponseEntity
                 .status(HttpStatus.BAD_REQUEST)
-                .body(ApiResponse.error("Malformed JSON request body", ErrorCode.BAD_REQUEST.getCode()));
+                .body(ApiResponse.error(message, ErrorCode.BAD_REQUEST.getCode()));
     }
 
     @ExceptionHandler(AccessDeniedException.class)

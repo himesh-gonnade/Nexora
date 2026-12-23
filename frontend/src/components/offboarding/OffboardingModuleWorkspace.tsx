@@ -619,13 +619,76 @@ export const OffboardingModuleWorkspace: React.FC<Props> = ({
           {/* 3. MY CLEARANCE TASKS */}
           {activeTab === 'offboarding.my_tasks' && (
             <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
-              <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                <ClipboardCheck className="h-4 w-4 text-brand-600" /> My Assigned Clearance Tasks
-              </h3>
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                  <ClipboardCheck className="h-4 w-4 text-brand-600" /> My Assigned Clearance Tasks
+                </h3>
+                {myTasks.length > 0 && (
+                  <span className="text-xs text-slate-500">
+                    {new Set(myTasks.map((t) => t.offboardingCaseId)).size} employee(s) · {myTasks.length} task(s)
+                  </span>
+                )}
+              </div>
               {myTasks.length === 0 ? (
                 <p className="text-xs text-slate-500 py-6 text-center">No off-boarding clearance tasks assigned to you.</p>
               ) : (
-                renderTaskList(myTasks, canApproveTasks)
+                <div className="space-y-5">
+                  {Array.from(
+                    myTasks.reduce((map, task) => {
+                      const existing = map.get(task.offboardingCaseId);
+                      if (existing) {
+                        existing.tasks.push(task);
+                      } else {
+                        map.set(task.offboardingCaseId, {
+                          caseId: task.offboardingCaseId,
+                          employeeName: task.employeeName || 'Employee',
+                          employeeIdCode: task.employeeIdCode,
+                          departmentName: task.departmentName,
+                          designation: task.designation,
+                          proposedLastWorkingDay: task.proposedLastWorkingDay,
+                          tasks: [task],
+                        });
+                      }
+                      return map;
+                    }, new Map<string, {
+                      caseId: string;
+                      employeeName: string;
+                      employeeIdCode?: string;
+                      departmentName?: string;
+                      designation?: string;
+                      proposedLastWorkingDay?: string;
+                      tasks: OffboardingTask[];
+                    }>()).values()
+                  ).map((group) => {
+                    const doneCount = group.tasks.filter(
+                      (t) => t.status === 'COMPLETED' || t.status === 'APPROVED'
+                    ).length;
+                    return (
+                      <div key={group.caseId} className="rounded-xl border border-slate-200 bg-slate-50/50 p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-bold text-slate-900">{group.employeeName}</span>
+                              {group.employeeIdCode && (
+                                <span className="font-mono text-[11px] px-2 py-0.5 rounded bg-slate-200/70 text-slate-700">
+                                  {group.employeeIdCode}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              {group.departmentName || '—'} · {group.designation || '—'}
+                              {group.proposedLastWorkingDay ? ` · Proposed LWD: ${group.proposedLastWorkingDay}` : ''}
+                            </div>
+                          </div>
+                          <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-white border border-slate-200 text-slate-700">
+                            {doneCount} / {group.tasks.length} done
+                          </span>
+                        </div>
+                        {renderTaskList(group.tasks, canApproveTasks)}
+                      </div>
+                    );
+                  })}
+                </div>
               )}
             </div>
           )}

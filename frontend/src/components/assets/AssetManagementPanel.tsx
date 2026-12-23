@@ -93,6 +93,7 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
   const [aWarranty, setAWarranty] = useState('');
   const [aVendor, setAVendor] = useState('');
   const [aCond, setACond] = useState<AssetCondition>('NEW');
+  const [aStatus, setAStatus] = useState<AssetStatus>('AVAILABLE');
   const [aDesc, setADesc] = useState('');
   const [aInvoice, setAInvoice] = useState<File | null>(null);
 
@@ -179,6 +180,7 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
     setAWarranty('');
     setAVendor('');
     setACond('NEW');
+    setAStatus('AVAILABLE');
     setADesc('');
     setAInvoice(null);
     setAssetModalOpen(true);
@@ -196,6 +198,7 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
     setAWarranty(a.warrantyExpiryDate || '');
     setAVendor(a.vendor || '');
     setACond(a.condition);
+    setAStatus(a.status);
     setADesc(a.description || '');
     setAInvoice(null);
     setAssetModalOpen(true);
@@ -214,6 +217,7 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
       warrantyExpiryDate: aWarranty || undefined,
       vendor: aVendor.trim() || undefined,
       condition: aCond,
+      status: editingAsset ? aStatus : undefined,
       description: aDesc.trim() || undefined,
     };
     try {
@@ -657,11 +661,13 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
                   <label className="block font-semibold text-slate-700 mb-1">Select Employee *</label>
                   <select required value={allocEmpId} onChange={(e) => setAllocEmpId(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white">
                     <option value="">Select Employee</option>
-                    {employees.map((emp) => (
-                      <option key={emp.membershipId} value={emp.membershipId}>
-                        {emp.fullName} {emp.employeeId ? `(${emp.employeeId})` : ''} {emp.departmentName ? `· ${emp.departmentName}` : ''}
-                      </option>
-                    ))}
+                    {employees
+                      .filter((emp) => (emp.employmentStatus || '').toUpperCase() !== 'EXITED' && (!emp.membershipStatus || emp.membershipStatus.toUpperCase() === 'ACTIVE'))
+                      .map((emp) => (
+                        <option key={emp.membershipId} value={emp.membershipId}>
+                          {emp.fullName} {emp.employeeId ? `(${emp.employeeId})` : ''} {emp.departmentName ? `· ${emp.departmentName}` : ''}
+                        </option>
+                      ))}
                   </select>
                 </div>
                 <div>
@@ -1146,6 +1152,24 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
                     {CONDITIONS.map((c) => <option key={c} value={c}>{formatStatusLabel(c)}</option>)}
                   </select>
                 </div>
+                {editingAsset && (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">Status</label>
+                    <select
+                      value={aStatus}
+                      disabled={editingAsset.status === 'ALLOCATED' || editingAsset.status === 'RESERVED'}
+                      onChange={(e) => setAStatus(e.target.value as AssetStatus)}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white disabled:bg-slate-100 disabled:text-slate-500"
+                    >
+                      {(['AVAILABLE', 'UNDER_MAINTENANCE', 'DAMAGED', 'RETIRED'] as AssetStatus[]).map((s) => (
+                        <option key={s} value={s}>{formatStatusLabel(s)}</option>
+                      ))}
+                      {(editingAsset.status === 'ALLOCATED' || editingAsset.status === 'RESERVED') && (
+                        <option value={editingAsset.status}>{formatStatusLabel(editingAsset.status)}</option>
+                      )}
+                    </select>
+                  </div>
+                )}
               </div>
               <textarea rows={2} value={aDesc} onChange={(e) => setADesc(e.target.value)} placeholder="Description / specs" className="w-full rounded-lg border border-slate-300 p-2.5" />
               <div>
@@ -1202,9 +1226,11 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
                 <label className="block font-semibold text-slate-700 mb-1">Target Employee *</label>
                 <select required value={xferTargetEmpId} onChange={(e) => setXferTargetEmpId(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white">
                   <option value="">Select Employee...</option>
-                  {employees.filter((e) => e.membershipId !== transferAlloc.membershipId).map((e) => (
-                    <option key={e.membershipId} value={e.membershipId}>{e.fullName}</option>
-                  ))}
+                  {employees
+                    .filter((e) => e.membershipId !== transferAlloc.membershipId && (e.employmentStatus || '').toUpperCase() !== 'EXITED' && (!e.membershipStatus || e.membershipStatus.toUpperCase() === 'ACTIVE'))
+                    .map((e) => (
+                      <option key={e.membershipId} value={e.membershipId}>{e.fullName}</option>
+                    ))}
                 </select>
               </div>
               <textarea rows={2} value={xferNotes} onChange={(e) => setXferNotes(e.target.value)} placeholder="Transfer notes..." className="w-full rounded-lg border border-slate-300 p-2.5" />

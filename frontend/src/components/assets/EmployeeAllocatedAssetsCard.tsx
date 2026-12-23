@@ -258,9 +258,11 @@ export const EmployeeAllocatedAssetsCard: React.FC<Props> = ({
                 <label className="block font-semibold text-slate-700 mb-1">Target Employee *</label>
                 <select required value={xferTargetEmpId} onChange={(e) => setXferTargetEmpId(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white">
                   <option value="">Select Employee...</option>
-                  {employees.filter((e) => e.membershipId !== transferAlloc.membershipId).map((e) => (
-                    <option key={e.membershipId} value={e.membershipId}>{e.fullName}</option>
-                  ))}
+                  {employees
+                    .filter((e) => e.membershipId !== transferAlloc.membershipId && (e.employmentStatus || '').toUpperCase() !== 'EXITED' && (!e.membershipStatus || e.membershipStatus.toUpperCase() === 'ACTIVE'))
+                    .map((e) => (
+                      <option key={e.membershipId} value={e.membershipId}>{e.fullName}</option>
+                    ))}
                 </select>
               </div>
               <textarea rows={2} value={xferNotes} onChange={(e) => setXferNotes(e.target.value)} placeholder="Transfer notes..." className="w-full rounded-lg border border-slate-300 p-2.5" />
