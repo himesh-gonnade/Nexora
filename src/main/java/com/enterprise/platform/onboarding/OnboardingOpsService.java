@@ -70,14 +70,23 @@ public class OnboardingOpsService {
     private final AuditService auditService;
     private final Environment environment;
 
-    @Value("${app.security.bank-encryption-key:${app.jwt.secret:}}")
+    @Value("${app.security.bank-encryption-key:}")
     private String bankEncryptionSecret;
+
+    @Value("${app.jwt.secret:}")
+    private String jwtSecretFallback;
 
     @PostConstruct
     void validateBankEncryptionKey() {
         boolean isProd = Arrays.asList(environment.getActiveProfiles()).contains("prod");
+        if (bankEncryptionSecret == null || bankEncryptionSecret.isBlank()) {
+            if (!isProd && jwtSecretFallback != null && !jwtSecretFallback.isBlank()) {
+                bankEncryptionSecret = jwtSecretFallback;
+            }
+        }
         if (isProd && (bankEncryptionSecret == null || bankEncryptionSecret.isBlank()
-                || "nexora-default-bank-encryption-key".equals(bankEncryptionSecret))) {
+                || "nexora-default-bank-encryption-key".equals(bankEncryptionSecret)
+                || bankEncryptionSecret.startsWith("dev-only"))) {
             throw new IllegalStateException("BANK_ENCRYPTION_KEY (app.security.bank-encryption-key) must be configured in production");
         }
     }
@@ -745,6 +754,14 @@ public class OnboardingOpsService {
         payroll.setRejectionReason((request.getStatus() == PayrollSetupStatus.REJECTED || request.getStatus() == PayrollSetupStatus.CORRECTION_REQUIRED)
                 ? request.getRejectionReason() : null);
         if (request.getStatus() == PayrollSetupStatus.VERIFIED || request.getStatus() == PayrollSetupStatus.APPROVED) {
+            boolean hasSubmittedBank = payroll.getStatus() != PayrollSetupStatus.PENDING
+                    && payroll.getBankName() != null && !payroll.getBankName().isBlank()
+                    && payroll.getAccountHolderName() != null && !payroll.getAccountHolderName().isBlank()
+                    && payroll.getAccountNumberMasked() != null && !payroll.getAccountNumberMasked().isBlank()
+                    && payroll.getIfscOrRoutingCode() != null && !payroll.getIfscOrRoutingCode().isBlank();
+            if (!hasSubmittedBank) {
+                throw ApiException.badRequest("Cannot verify bank details before the employee has submitted them");
+            }
             payroll.setChangeRequestStatus(null);
         }
         User reviewer = userRepository.findById(actor.getId()).orElse(null);

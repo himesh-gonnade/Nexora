@@ -36,7 +36,7 @@ services:
       DB_USERNAME: ${POSTGRES_USER:-nexora}
       DB_PASSWORD: ${POSTGRES_PASSWORD:-nexora_dev_password}
       JWT_SECRET: ${JWT_SECRET:-dev-only-super-secret-jwt-key-change-in-production-at-least-64-chars-long}
-      BANK_ENCRYPTION_KEY: ${BANK_ENCRYPTION_KEY:-}
+      BANK_ENCRYPTION_KEY: ${BANK_ENCRYPTION_KEY:-${JWT_SECRET:-dev-only-super-secret-jwt-key-change-in-production-at-least-64-chars-long}}
       JWT_ACCESS_EXPIRATION_MS: ${JWT_ACCESS_EXPIRATION_MS:-900000}
       JWT_REFRESH_EXPIRATION_MS: ${JWT_REFRESH_EXPIRATION_MS:-604800000}
       SUPER_ADMIN_BOOTSTRAP_ENABLED: ${SUPER_ADMIN_BOOTSTRAP_ENABLED:-true}

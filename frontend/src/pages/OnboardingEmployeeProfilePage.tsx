@@ -2050,19 +2050,58 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
                           </button>
                         </>
                       )}
-                      {hasPerm('onboarding.payroll.approve') && payroll?.status !== 'VERIFIED' && (
-                        <>
-                          <button type="button" onClick={() => void handleReviewPayroll('VERIFIED')} className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700">
-                            Verify &amp; Approve
-                          </button>
-                          <button type="button" onClick={() => setBankRejectMode('CORRECTION_REQUIRED')} className="px-3 py-1.5 rounded-lg bg-amber-500 text-white text-xs font-medium hover:bg-amber-600">
-                            Request Correction
-                          </button>
-                          <button type="button" onClick={() => setBankRejectMode('REJECTED')} className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-medium hover:bg-rose-700">
-                            Reject
-                          </button>
-                        </>
-                      )}
+                      {hasPerm('onboarding.payroll.approve') && payroll?.status !== 'VERIFIED' && (() => {
+                        const bankSubmitted = Boolean(
+                          payroll?.bankName &&
+                          payroll?.accountHolderName &&
+                          payroll?.accountNumberMasked &&
+                          payroll?.ifscOrRoutingCode &&
+                          payroll?.status !== 'PENDING'
+                        );
+                        return (
+                          <>
+                            <button
+                              type="button"
+                              disabled={!bankSubmitted}
+                              title={bankSubmitted ? 'Verify and approve submitted bank details' : 'Waiting for employee to submit bank details'}
+                              onClick={() => void handleReviewPayroll('VERIFIED')}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-medium ${
+                                bankSubmitted
+                                  ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                                  : 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                              }`}
+                            >
+                              Verify &amp; Approve
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!bankSubmitted}
+                              title={bankSubmitted ? 'Request correction' : 'Waiting for employee to submit bank details'}
+                              onClick={() => setBankRejectMode('CORRECTION_REQUIRED')}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-medium ${
+                                bankSubmitted
+                                  ? 'bg-amber-500 text-white hover:bg-amber-600'
+                                  : 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                              }`}
+                            >
+                              Request Correction
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!bankSubmitted}
+                              title={bankSubmitted ? 'Reject bank details' : 'Waiting for employee to submit bank details'}
+                              onClick={() => setBankRejectMode('REJECTED')}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-medium ${
+                                bankSubmitted
+                                  ? 'bg-rose-600 text-white hover:bg-rose-700'
+                                  : 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                              }`}
+                            >
+                              Reject
+                            </button>
+                          </>
+                        );
+                      })()}
                     </div>
                   </div>
                   {bankRejectMode && (
