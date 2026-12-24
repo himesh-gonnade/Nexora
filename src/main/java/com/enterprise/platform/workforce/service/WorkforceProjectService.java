@@ -4,6 +4,7 @@ import com.enterprise.platform.audit.AuditService;
 import com.enterprise.platform.company.Company;
 import com.enterprise.platform.company.CompanyMembership;
 import com.enterprise.platform.company.CompanyMembershipRepository;
+import com.enterprise.platform.company.MembershipStatus;
 import com.enterprise.platform.company.CompanyRepository;
 import com.enterprise.platform.company.MembershipStatus;
 import com.enterprise.platform.user.UserType;
@@ -73,6 +74,7 @@ public class WorkforceProjectService {
     public List<EmployeeOptionDto> listEmployees() {
         UUID companyId = TenantContext.requireCompanyId();
         return membershipRepository.findAllByCompanyId(companyId).stream()
+                .filter(m -> m.getStatus() == MembershipStatus.ACTIVE && !"EXITED".equalsIgnoreCase(m.getEmploymentStatus()))
                 .map(this::toEmployeeOption)
                 .toList();
     }
@@ -233,6 +235,9 @@ public class WorkforceProjectService {
                 .orElseThrow(() -> ApiException.notFound("Project not found"));
         CompanyMembership membership = membershipRepository.findByIdAndCompanyId(req.getMembershipId(), companyId)
                 .orElseThrow(() -> ApiException.notFound("Employee membership not found"));
+        if (membership.getStatus() != MembershipStatus.ACTIVE || "EXITED".equalsIgnoreCase(membership.getEmploymentStatus())) {
+            throw ApiException.badRequest("Cannot assign an exited or inactive employee to a project");
+        }
 
         WfProjectMember pm = memberRepository.findByProjectIdAndMembershipId(projectId, membership.getId())
                 .map(existing -> {

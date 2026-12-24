@@ -43,6 +43,7 @@ public final class AssetDtos {
         private long available;
         private long maintenance;
         private long damaged;
+        private long missing;
         private long retired;
     }
 
@@ -54,6 +55,7 @@ public final class AssetDtos {
         private long availableAssets;
         private long underMaintenanceAssets;
         private long damagedAssets;
+        private long missingAssets;
         private long retiredAssets;
         private List<CategoryAvailabilityDto> categoryBreakdown;
     }

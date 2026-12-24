@@ -56,6 +56,7 @@ public class AssetService {
         long available = assets.stream().filter(a -> a.getStatus() == AssetStatus.AVAILABLE).count();
         long maintenance = assets.stream().filter(a -> a.getStatus() == AssetStatus.UNDER_MAINTENANCE).count();
         long damaged = assets.stream().filter(a -> a.getStatus() == AssetStatus.DAMAGED).count();
+        long missing = assets.stream().filter(a -> a.getStatus() == AssetStatus.MISSING).count();
         long retired = assets.stream().filter(a -> a.getStatus() == AssetStatus.RETIRED).count();
 
         Map<String, List<Asset>> byCat = new LinkedHashMap<>();
@@ -74,6 +75,7 @@ public class AssetService {
                             .available(list.stream().filter(a -> a.getStatus() == AssetStatus.AVAILABLE).count())
                             .maintenance(list.stream().filter(a -> a.getStatus() == AssetStatus.UNDER_MAINTENANCE).count())
                             .damaged(list.stream().filter(a -> a.getStatus() == AssetStatus.DAMAGED).count())
+                            .missing(list.stream().filter(a -> a.getStatus() == AssetStatus.MISSING).count())
                             .retired(list.stream().filter(a -> a.getStatus() == AssetStatus.RETIRED).count())
                             .build();
                 })
@@ -87,6 +89,7 @@ public class AssetService {
                 .availableAssets(available)
                 .underMaintenanceAssets(maintenance)
                 .damagedAssets(damaged)
+                .missingAssets(missing)
                 .retiredAssets(retired)
                 .categoryBreakdown(breakdown)
                 .build();

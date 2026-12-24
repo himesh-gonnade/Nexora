@@ -4,6 +4,7 @@ import {
   Users,
   Calendar,
   FileCheck,
+  FileText,
   ClipboardList,
   DollarSign,
   Laptop,
@@ -124,11 +125,17 @@ export function buildHrNavItems(
     if (hasPerm('offboarding.dashboard.view')) {
       obChildren.push({ id: 'offboarding.dashboard', label: 'Dashboard', icon: <LayoutDashboard className="h-3.5 w-3.5" /> });
     }
+    if (hasPerm('offboarding.resignation.manage') || hasPerm('offboarding.resignation.manager') || hasPerm('offboarding.cases.manage')) {
+      obChildren.push({ id: 'offboarding.resignations', label: 'Resignation Management', icon: <FileText className="h-3.5 w-3.5" /> });
+    }
     if (hasPerm('offboarding.cases.view') || hasPerm('offboarding.cases.manage')) {
       obChildren.push({ id: 'offboarding.cases', label: 'Exit Cases', icon: <UserMinus className="h-3.5 w-3.5" /> });
     }
     if (hasPerm('offboarding.tasks.view') || hasPerm('offboarding.tasks.manage')) {
       obChildren.push({ id: 'offboarding.my_tasks', label: 'My Clearance Tasks', icon: <ClipboardCheck className="h-3.5 w-3.5" /> });
+    }
+    if (hasPerm('offboarding.resignation.self') || hasPerm('offboarding.self.view')) {
+      obChildren.push({ id: 'offboarding.my_resignation', label: 'My Resignation', icon: <FileText className="h-3.5 w-3.5" /> });
     }
     if (hasPerm('offboarding.self.view')) {
       obChildren.push({ id: 'offboarding.self', label: 'My Exit Status', icon: <ClipboardList className="h-3.5 w-3.5" /> });

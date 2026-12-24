@@ -14,6 +14,7 @@ interface Props {
   onChange: (ids: string[]) => void;
   placeholder?: string;
   emptyLabel?: string;
+  singleSelect?: boolean;
 }
 
 export const EmployeeMultiSelect: React.FC<Props> = ({
@@ -22,6 +23,7 @@ export const EmployeeMultiSelect: React.FC<Props> = ({
   onChange,
   placeholder = 'Assign employees...',
   emptyLabel = 'No matching employees found.',
+  singleSelect = false,
 }) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -55,6 +57,11 @@ export const EmployeeMultiSelect: React.FC<Props> = ({
   }, [options, query]);
 
   const toggle = (membershipId: string) => {
+    if (singleSelect) {
+      onChange(selectedIds.includes(membershipId) ? [] : [membershipId]);
+      setOpen(false);
+      return;
+    }
     if (selectedIds.includes(membershipId)) {
       onChange(selectedIds.filter((id) => id !== membershipId));
     } else {

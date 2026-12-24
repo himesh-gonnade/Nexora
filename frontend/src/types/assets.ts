@@ -10,7 +10,7 @@ export interface AssetCategoryRecord {
 }
 
 export type AssetCondition = 'NEW' | 'GOOD' | 'FAIR' | 'DAMAGED';
-export type AssetStatus = 'AVAILABLE' | 'RESERVED' | 'ALLOCATED' | 'UNDER_MAINTENANCE' | 'DAMAGED' | 'RETIRED';
+export type AssetStatus = 'AVAILABLE' | 'RESERVED' | 'ALLOCATED' | 'UNDER_MAINTENANCE' | 'DAMAGED' | 'MISSING' | 'RETIRED';
 export type AllocationStatus = 'RESERVED' | 'ACTIVE' | 'RETURN_REQUESTED' | 'RETURNED' | 'TRANSFERRED' | 'CANCELLED';
 export type MaintenanceType = 'REPAIR' | 'PREVENTIVE' | 'DAMAGE' | 'UPGRADE';
 export type MaintenanceStatus = 'OPEN' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
@@ -23,6 +23,7 @@ export interface CategoryAvailability {
   available: number;
   maintenance: number;
   damaged: number;
+  missing: number;
   retired: number;
 }
 
@@ -33,6 +34,7 @@ export interface AssetDashboard {
   availableAssets: number;
   underMaintenanceAssets: number;
   damagedAssets: number;
+  missingAssets: number;
   retiredAssets: number;
   categoryBreakdown: CategoryAvailability[];
 }

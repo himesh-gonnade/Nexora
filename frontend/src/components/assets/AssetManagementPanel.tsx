@@ -46,7 +46,7 @@ interface Props {
 const CATEGORIES: AssetCategory[] = ASSET_CATEGORIES;
 
 const CONDITIONS: AssetCondition[] = ['NEW', 'GOOD', 'FAIR', 'DAMAGED'];
-const STATUSES: AssetStatus[] = ['AVAILABLE', 'RESERVED', 'ALLOCATED', 'UNDER_MAINTENANCE', 'DAMAGED', 'RETIRED'];
+const STATUSES: AssetStatus[] = ['AVAILABLE', 'RESERVED', 'ALLOCATED', 'UNDER_MAINTENANCE', 'DAMAGED', 'MISSING', 'RETIRED'];
 
 export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => {
   const canManage = hasPerm('assets.manage');
@@ -451,13 +451,14 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
       {/* 1. OVERVIEW */}
       {tab === 'overview' && dashboard && (
         <div className="space-y-5">
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-4">
             {[
               { label: 'Total Assets', value: dashboard.totalAssets, cls: 'text-slate-900' },
               { label: 'Allocated Assets', value: dashboard.allocatedAssets, cls: 'text-indigo-700' },
               { label: 'Available Assets', value: dashboard.availableAssets, cls: 'text-emerald-700' },
               { label: 'Under Maintenance', value: dashboard.underMaintenanceAssets, cls: 'text-amber-700' },
               { label: 'Damaged Assets', value: dashboard.damagedAssets, cls: 'text-rose-700' },
+              { label: 'Missing / Lost', value: dashboard.missingAssets ?? 0, cls: 'text-rose-800' },
               { label: 'Retired / Disposed', value: dashboard.retiredAssets, cls: 'text-slate-500' },
             ].map((k) => (
               <div key={k.label} className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm">
@@ -491,9 +492,9 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
                         <span className="text-slate-600">
                           Total: <strong>{c.total}</strong> · Available: <strong className="text-emerald-700">{c.available}</strong> · Allocated:{' '}
                           <strong className="text-indigo-700">{c.allocated}</strong> · Maint: <strong className="text-amber-700">{c.maintenance}</strong>
-                          {(c.damaged > 0 || c.retired > 0) && (
+                          {(c.damaged > 0 || c.missing > 0 || c.retired > 0) && (
                             <>
-                              {' '}· Damaged/Retired: <strong className="text-rose-700">{c.damaged + c.retired}</strong>
+                              {' '}· Damaged/Missing/Retired: <strong className="text-rose-700">{c.damaged + (c.missing || 0) + c.retired}</strong>
                             </>
                           )}
                         </span>

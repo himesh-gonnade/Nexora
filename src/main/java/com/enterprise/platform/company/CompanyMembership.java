@@ -77,6 +77,10 @@ public class CompanyMembership extends BaseEntity {
     @Column(name = "joining_date")
     private LocalDate joiningDate;
 
+    @Builder.Default
+    @Column(name = "notice_period_days")
+    private Integer noticePeriodDays = 30;
+
     @Column(name = "personal_email", length = 255)
     private String personalEmail;
 

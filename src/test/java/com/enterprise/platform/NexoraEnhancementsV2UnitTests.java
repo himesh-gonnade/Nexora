@@ -18,6 +18,7 @@ import com.enterprise.platform.offboarding.dto.OffboardingDtos.*;
 import com.enterprise.platform.offboarding.model.*;
 import com.enterprise.platform.offboarding.model.OffboardingEnums.*;
 import com.enterprise.platform.offboarding.repo.*;
+import com.enterprise.platform.offboarding.service.OffboardingNotificationService;
 import com.enterprise.platform.offboarding.service.OffboardingService;
 import com.enterprise.platform.onboarding.BankEncryptionUtil;
 import com.enterprise.platform.onboarding.OnboardingRecordRepository;
@@ -74,10 +75,21 @@ class NexoraEnhancementsV2UnitTests {
     @Mock private OffboardingChecklistTemplateRepository templateRepository;
     @Mock private OffboardingTaskRepository obTaskRepository;
     @Mock private OffboardingAssetReturnRepository assetReturnRepository;
+    @Mock private OffboardingAssetInspectionRepository inspectionRepository;
+    @Mock private OffboardingAssetRecoveryRepository recoveryRepository;
+    @Mock private OffboardingRecoveryTransactionRepository recoveryTransactionRepository;
+    @Mock private OffboardingNotificationRepository notificationRepository;
+    @Mock private OffboardingNotificationService notificationService;
+    @Mock private OffboardingResignationRequestRepository resignationRepository;
+    @Mock private OffboardingExitInterviewRepository exitInterviewRepository;
+    @Mock private OffboardingFinalSettlementRepository finalSettlementRepository;
+    @Mock private OffboardingDocumentRepository obDocumentRepository;
     @Mock private AssetAllocationRepository assetAllocationRepository;
     @Mock private AssetRepository assetRepository;
     @Mock private AssetHistoryRepository assetHistoryRepository;
     @Mock private AssetService assetService;
+    @Mock private com.enterprise.platform.workforce.repo.WfPayrollRecordRepository payrollRecordRepository;
+    @Mock private com.enterprise.platform.workforce.repo.WfPayrollAdjustmentRepository payrollAdjustmentRepository;
 
     private WorkforceProjectService projectService;
     private OffboardingService offboardingService;
@@ -101,8 +113,11 @@ class NexoraEnhancementsV2UnitTests {
         offboardingService = new OffboardingService(
                 companyRepository, membershipRepository, userRepository,
                 caseRepository, templateRepository, obTaskRepository, assetReturnRepository,
+                inspectionRepository, recoveryRepository, recoveryTransactionRepository,
+                notificationRepository, notificationService,
+                resignationRepository, exitInterviewRepository, finalSettlementRepository, obDocumentRepository,
                 assetAllocationRepository, assetRepository, assetHistoryRepository,
-                assetService, auditService
+                assetService, auditService, payrollRecordRepository, payrollAdjustmentRepository
         );
 
         company = Company.builder().name("Nexora Corp").slug("nexora").status(CompanyStatus.ACTIVE).build();

@@ -489,33 +489,31 @@ export const ProjectDetailsPage: React.FC = () => {
               <Users className="h-4 w-4 text-brand-600" /> Team Management
             </h2>
             {canManage && (
-              <form onSubmit={(e) => void handleAssignMember(e)} className="grid grid-cols-1 md:grid-cols-4 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
-                <select
-                  required
-                  value={assignEmpId}
-                  onChange={(e) => setAssignEmpId(e.target.value)}
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
-                >
-                  <option value="">Select Employee...</option>
-                  {employees.map((e) => (
-                    <option key={e.membershipId} value={e.membershipId}>
-                      {e.fullName} {e.designation ? `(${e.designation})` : ''}
-                    </option>
-                  ))}
-                </select>
+              <form onSubmit={(e) => void handleAssignMember(e)} className="grid grid-cols-1 md:grid-cols-4 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200 items-start">
+                <EmployeeMultiSelect
+                  singleSelect
+                  options={employees}
+                  selectedIds={assignEmpId ? [assignEmpId] : []}
+                  onChange={(ids) => setAssignEmpId(ids[0] || '')}
+                  placeholder="Select employee by name, ID, role..."
+                />
                 <input
                   value={assignRole}
                   onChange={(e) => setAssignRole(e.target.value)}
                   placeholder="Assigned Role (e.g. Tech Lead, Developer)"
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white min-h-[36px]"
                 />
                 <input
                   value={assignResp}
                   onChange={(e) => setAssignResp(e.target.value)}
                   placeholder="Individual Responsibilities"
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white"
+                  className="rounded-lg border border-slate-300 px-3 py-2 text-xs bg-white min-h-[36px]"
                 />
-                <button type="submit" className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-brand-600 text-white px-4 py-2 text-xs font-semibold">
+                <button
+                  type="submit"
+                  disabled={!assignEmpId}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-brand-600 text-white px-4 py-2 text-xs font-semibold min-h-[36px] disabled:opacity-50"
+                >
                   <Plus className="h-3.5 w-3.5" /> Assign Employee
                 </button>
               </form>

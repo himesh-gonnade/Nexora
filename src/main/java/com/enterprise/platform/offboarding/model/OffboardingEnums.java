@@ -8,7 +8,7 @@ public final class OffboardingEnums {
     }
 
     public enum OffboardingStatus {
-        INITIATED, IN_PROGRESS, PENDING_FINAL_APPROVAL, COMPLETED, CANCELLED
+        INITIATED, NOTICE_PERIOD, IN_PROGRESS, PENDING_FINAL_APPROVAL, COMPLETED, CANCELLED
     }
 
     public enum OffboardingCategory {
@@ -42,8 +42,93 @@ public final class OffboardingEnums {
 
     public enum AssetReturnStatus {
         PENDING,
+        AWAITING_INSPECTION,
         RETURNED,
         DAMAGED,
         LOST
+    }
+
+    public enum AssetInspectionStatus {
+        PENDING,
+        PASSED,
+        DAMAGED,
+        MISSING
+    }
+
+    public enum AssetClearanceStatus {
+        PENDING,
+        IN_PROGRESS,
+        CLEARED
+    }
+
+    public enum RecoveryReason {
+        DAMAGED,
+        MISSING
+    }
+
+    public enum RecoveryMethod {
+        SALARY_DEDUCTION,
+        DIRECT_PAYMENT,
+        HR_ADJUSTMENT
+    }
+
+    public enum RecoveryChargeStatus {
+        PENDING_APPROVAL,
+        APPROVED,
+        SETTLED,
+        WAIVED_ADJUSTED
+    }
+
+    public enum RecoveryPaymentStatus {
+        PENDING,
+        DEDUCTION_AUTHORIZED,
+        PAID,
+        ADJUSTED,
+        SETTLED
+    }
+
+    public enum ResignationStatus {
+        PENDING_HR_REVIEW,
+        UNDER_REVIEW,
+        CLARIFICATION_REQUESTED,
+        ACCEPTED,
+        DECLINED,
+        WITHDRAWAL_REQUESTED,
+        WITHDRAWN
+    }
+
+    public enum ManagerRecommendation {
+        RECOMMEND_ACCEPTANCE,
+        REQUEST_DISCUSSION,
+        RETENTION_RECOMMENDED
+    }
+
+    public enum DepartmentClearanceStatus {
+        PENDING,
+        IN_PROGRESS,
+        CLEARED,
+        ON_HOLD
+    }
+
+    public enum FinalSettlementStatus {
+        DRAFT,
+        PENDING_APPROVAL,
+        APPROVED,
+        PAID
+    }
+
+    public enum ExitInterviewStatus {
+        SCHEDULED,
+        COMPLETED,
+        SKIPPED
+    }
+
+    public enum ExitDocumentType {
+        RESIGNATION_ACKNOWLEDGEMENT,
+        RESIGNATION_ACCEPTANCE,
+        EXIT_CLEARANCE_CERTIFICATE,
+        FINAL_SETTLEMENT_STATEMENT,
+        RELIEVING_LETTER,
+        EXPERIENCE_LETTER
     }
 }

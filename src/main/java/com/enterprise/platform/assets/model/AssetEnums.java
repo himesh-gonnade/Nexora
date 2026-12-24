@@ -12,7 +12,7 @@ public final class AssetEnums {
     }
 
     public enum AssetStatus {
-        AVAILABLE, RESERVED, ALLOCATED, UNDER_MAINTENANCE, DAMAGED, RETIRED
+        AVAILABLE, RESERVED, ALLOCATED, UNDER_MAINTENANCE, DAMAGED, MISSING, RETIRED
     }
 
     public enum AllocationStatus {

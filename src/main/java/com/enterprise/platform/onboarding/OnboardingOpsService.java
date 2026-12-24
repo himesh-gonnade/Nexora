@@ -10,6 +10,7 @@ import com.enterprise.platform.company.CompanyMembership;
 import com.enterprise.platform.company.CompanyMembershipRepository;
 import com.enterprise.platform.company.CompanyRepository;
 import com.enterprise.platform.company.CompanyUserService;
+import com.enterprise.platform.company.MembershipStatus;
 import com.enterprise.platform.exception.ApiException;
 import com.enterprise.platform.modulemanagement.ModuleService;
 import com.enterprise.platform.onboarding.dto.ConfigurableOnboardingDtos.OnboardingStageDto;
@@ -1282,6 +1283,9 @@ public class OnboardingOpsService {
 
         List<ManagerTeamMemberDto> result = new ArrayList<>();
         for (CompanyMembership m : reports) {
+            if (m.getStatus() != MembershipStatus.ACTIVE || "EXITED".equalsIgnoreCase(m.getEmploymentStatus())) {
+                continue;
+            }
             OnboardingRecord rec = onboardingByUserId.get(m.getUser().getId());
             if (rec == null && m.getSourceCandidateUser() != null) {
                 rec = onboardingByUserId.get(m.getSourceCandidateUser().getId());

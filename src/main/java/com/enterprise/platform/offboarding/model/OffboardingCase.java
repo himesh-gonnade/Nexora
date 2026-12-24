@@ -3,14 +3,17 @@ package com.enterprise.platform.offboarding.model;
 import com.enterprise.platform.common.BaseEntity;
 import com.enterprise.platform.company.Company;
 import com.enterprise.platform.company.CompanyMembership;
+import com.enterprise.platform.offboarding.model.OffboardingEnums.AssetClearanceStatus;
 import com.enterprise.platform.offboarding.model.OffboardingEnums.ExitType;
 import com.enterprise.platform.offboarding.model.OffboardingEnums.OffboardingStatus;
 import com.enterprise.platform.user.User;
 import jakarta.persistence.*;
 import lombok.*;
 
+import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.UUID;
 
 @Entity
 @Table(name = "offboarding_cases")
@@ -99,4 +102,71 @@ public class OffboardingCase extends BaseEntity {
 
     @Column(name = "completed_at")
     private Instant completedAt;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "asset_clearance_status", nullable = false, length = 40)
+    @Builder.Default
+    private AssetClearanceStatus assetClearanceStatus = AssetClearanceStatus.PENDING;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "asset_clearance_approved_by")
+    private User assetClearanceApprovedBy;
+
+    @Column(name = "asset_clearance_approved_at")
+    private Instant assetClearanceApprovedAt;
+
+    @Column(name = "asset_clearance_remarks", columnDefinition = "TEXT")
+    private String assetClearanceRemarks;
+
+    @Column(name = "resignation_request_id")
+    private UUID resignationRequestId;
+
+    @Column(name = "resignation_accepted_at")
+    private Instant resignationAcceptedAt;
+
+    @Column(name = "notice_period_start_date")
+    private LocalDate noticePeriodStartDate;
+
+    @Column(name = "approved_last_working_day")
+    private LocalDate approvedLastWorkingDay;
+
+    @Builder.Default
+    @Column(name = "early_release_requested", nullable = false)
+    private boolean earlyReleaseRequested = false;
+
+    @Builder.Default
+    @Column(name = "early_release_approved", nullable = false)
+    private boolean earlyReleaseApproved = false;
+
+    @Builder.Default
+    @Column(name = "notice_waived", nullable = false)
+    private boolean noticeWaived = false;
+
+    @Column(name = "notice_waiver_reason", columnDefinition = "TEXT")
+    private String noticeWaiverReason;
+
+    @Builder.Default
+    @Column(name = "notice_buyout_amount", nullable = false, precision = 14, scale = 2)
+    private BigDecimal noticeBuyoutAmount = BigDecimal.ZERO;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "hr_owner_id")
+    private User hrOwner;
+
+    @Builder.Default
+    @Column(name = "is_non_resignation_exit", nullable = false)
+    private boolean nonResignationExit = false;
+
+    @Column(name = "exception_authorization_reason", columnDefinition = "TEXT")
+    private String exceptionAuthorizationReason;
+
+    @Column(name = "cancellation_reason", columnDefinition = "TEXT")
+    private String cancellationReason;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "cancelled_by")
+    private User cancelledBy;
+
+    @Column(name = "cancelled_at")
+    private Instant cancelledAt;
 }
