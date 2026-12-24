@@ -168,6 +168,9 @@ export function buildHrNavItems(
     if (hasPerm('workforce.attendance.view') || hasPerm('workforce.attendance.manage')) {
       wfChildren.push({ id: 'workforce.attendance', label: 'Attendance Management', icon: <CalendarCheck2 className="h-3.5 w-3.5" /> });
     }
+    if (hasPerm('workforce.self.access') || hasPerm('workforce.attendance.view') || hasPerm('workforce.attendance.manage')) {
+      wfChildren.push({ id: 'workforce.leaves', label: 'Leave Management', icon: <Calendar className="h-3.5 w-3.5" /> });
+    }
     if (hasPerm('workforce.payroll.view') || hasPerm('workforce.payroll.manage')) {
       wfChildren.push({ id: 'workforce.payroll', label: 'Payroll & Salary', icon: <Wallet className="h-3.5 w-3.5" /> });
     }

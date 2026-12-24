@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
   Calendar,
@@ -93,6 +93,7 @@ import type {
 
 export const HrDashboard: React.FC = () => {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = searchParams.get('tab') || 'dashboard';
   const [toast, setToast] = useState<ToastMessage | null>(null);
@@ -113,13 +114,17 @@ export const HrDashboard: React.FC = () => {
 
   const setActiveTab = useCallback(
     (tab: string) => {
+      if (tab === 'workforce.leaves') {
+        navigate('/dashboard/hr/workforce/leaves');
+        return;
+      }
       if (tab === 'dashboard') {
         setSearchParams({}, { replace: true });
       } else {
         setSearchParams({ tab }, { replace: true });
       }
     },
-    [setSearchParams]
+    [navigate, setSearchParams]
   );
 
   // Send Offer preselection from ATS

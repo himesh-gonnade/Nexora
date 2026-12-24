@@ -308,6 +308,9 @@ public final class WorkforceDtos {
         private String timezone;
         private String belowThresholdPolicy;
         private BigDecimal maxDailyReportHours;
+        private Integer annualPaidLeaves;
+        private Integer annualSickLeaves;
+        private Integer annualCasualLeaves;
     }
 
     @Data @Builder @NoArgsConstructor @AllArgsConstructor

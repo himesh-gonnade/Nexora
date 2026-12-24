@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Briefcase, Clock, Calendar, Wallet, Plus, Trash2, Download } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { workforceApi } from '../../api/workforceApi';
 import type {
   ActivityType,
@@ -34,6 +35,7 @@ interface EntryDraft {
 }
 
 export const WorkforceSelfServicePanel: React.FC<Props> = ({ onNotify }) => {
+  const navigate = useNavigate();
   const [tab, setTab] = useState<'overview' | 'projects' | 'reports' | 'attendance' | 'salary'>('overview');
   const [dash, setDash] = useState<WfEmployeeSelfDashboard | null>(null);
   const [projects, setProjects] = useState<WfProject[]>([]);
@@ -212,18 +214,27 @@ export const WorkforceSelfServicePanel: React.FC<Props> = ({ onNotify }) => {
           <h2 className="text-lg font-semibold text-slate-900">My Workforce Portal</h2>
           <p className="text-xs text-slate-500 mt-0.5">Track assigned projects, submit daily work reports, monitor attendance, and download payslips.</p>
         </div>
-        <div className="flex flex-wrap gap-1 bg-slate-100 p-1 rounded-lg text-xs">
-          {([
-            ['overview', 'Overview'],
-            ['projects', 'My Projects'],
-            ['reports', 'Daily Work'],
-            ['attendance', 'Attendance'],
-            ['salary', 'My Salary'],
-          ] as const).map(([id, label]) => (
-            <button key={id} type="button" onClick={() => setTab(id)} className={`px-3 py-1.5 rounded-md font-medium transition ${tab === id ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'}`}>
-              {label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => navigate('/dashboard/hr/workforce/leaves')}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 text-white px-3.5 py-1.5 text-xs font-semibold hover:bg-brand-700 shadow-sm"
+          >
+            <Calendar className="h-3.5 w-3.5" /> Apply for Leave
+          </button>
+          <div className="flex flex-wrap gap-1 bg-slate-100 p-1 rounded-lg text-xs">
+            {([
+              ['overview', 'Overview'],
+              ['projects', 'My Projects'],
+              ['reports', 'Daily Work'],
+              ['attendance', 'Attendance'],
+              ['salary', 'My Salary'],
+            ] as const).map(([id, label]) => (
+              <button key={id} type="button" onClick={() => setTab(id)} className={`px-3 py-1.5 rounded-md font-medium transition ${tab === id ? 'bg-white text-indigo-700 shadow-sm' : 'text-slate-600'}`}>
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 

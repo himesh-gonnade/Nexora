@@ -83,6 +83,15 @@ public class WorkforceAttendanceService {
         if (req.getMaxDailyReportHours() != null && req.getMaxDailyReportHours().compareTo(BigDecimal.ZERO) > 0) {
             p.setMaxDailyReportHours(req.getMaxDailyReportHours());
         }
+        if (req.getAnnualPaidLeaves() != null && req.getAnnualPaidLeaves() >= 0) {
+            p.setAnnualPaidLeaves(req.getAnnualPaidLeaves());
+        }
+        if (req.getAnnualSickLeaves() != null && req.getAnnualSickLeaves() >= 0) {
+            p.setAnnualSickLeaves(req.getAnnualSickLeaves());
+        }
+        if (req.getAnnualCasualLeaves() != null && req.getAnnualCasualLeaves() >= 0) {
+            p.setAnnualCasualLeaves(req.getAnnualCasualLeaves());
+        }
         WfAttendancePolicy saved = policyRepository.save(p);
         auditService.log(companyId, actor.getId(), actor.getEmail(),
                 "WF_ATTENDANCE_POLICY_UPDATED", "WF_ATTENDANCE_POLICY", saved.getId().toString(),
@@ -659,6 +668,9 @@ public class WorkforceAttendanceService {
                 .timezone(p.getTimezone())
                 .belowThresholdPolicy(p.getBelowThresholdPolicy())
                 .maxDailyReportHours(p.getMaxDailyReportHours())
+                .annualPaidLeaves(p.getAnnualPaidLeaves())
+                .annualSickLeaves(p.getAnnualSickLeaves())
+                .annualCasualLeaves(p.getAnnualCasualLeaves())
                 .build();
     }
 

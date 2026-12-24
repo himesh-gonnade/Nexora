@@ -211,6 +211,9 @@ export interface WfAttendancePolicy {
   timezone: string;
   belowThresholdPolicy?: string;
   maxDailyReportHours?: number;
+  annualPaidLeaves?: number;
+  annualSickLeaves?: number;
+  annualCasualLeaves?: number;
 }
 
 export interface WfAttendanceCorrection {

@@ -287,13 +287,6 @@ export const WorkforceAttendancePanel: React.FC<Props> = ({ hasPerm, onNotify })
           >
             <CalendarPlus className="h-3.5 w-3.5" /> Holidays ({holidays.length})
           </button>
-          <button
-            type="button"
-            onClick={() => navigate('/dashboard/hr/workforce/leaves')}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-indigo-50 hover:border-indigo-300 hover:text-indigo-700 font-medium transition"
-          >
-            Leaves ({leaves.length})
-          </button>
           {canManage && (
             <button
               type="button"
