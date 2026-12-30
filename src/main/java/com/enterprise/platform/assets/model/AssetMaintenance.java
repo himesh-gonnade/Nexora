@@ -34,15 +34,28 @@ public class AssetMaintenance extends BaseEntity {
     @Column(name = "vendor", length = 200)
     private String vendor;
 
+    @Column(name = "vendor_contact", length = 200)
+    private String vendorContact;
+
     @Column(name = "cost", precision = 14, scale = 2)
     @Builder.Default
     private BigDecimal cost = BigDecimal.ZERO;
 
+    @Column(name = "final_cost", precision = 14, scale = 2)
+    @Builder.Default
+    private BigDecimal finalCost = BigDecimal.ZERO;
+
     @Column(name = "reported_date", nullable = false)
     private LocalDate reportedDate;
 
+    @Column(name = "expected_completion_date")
+    private LocalDate expectedCompletionDate;
+
     @Column(name = "completed_date")
     private LocalDate completedDate;
+
+    @Column(name = "damage_id")
+    private java.util.UUID damageId;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 40)

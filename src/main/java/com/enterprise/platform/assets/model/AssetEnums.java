@@ -24,6 +24,23 @@ public final class AssetEnums {
     }
 
     public enum MaintenanceStatus {
-        OPEN, IN_PROGRESS, COMPLETED, CANCELLED
+        OPEN, IN_PROGRESS, COMPLETED, CANCELLED,
+        PENDING_DISPATCH, SENT_TO_VENDOR, UNDER_REPAIR, REPAIRED, RETURNED
+    }
+
+    public enum DamageSeverity {
+        LOW, MEDIUM, HIGH, CRITICAL
+    }
+
+    public enum DamageStatus {
+        REPORTED, UNDER_REVIEW, APPROVED, SENT_FOR_REPAIR, REPAIRED, WRITTEN_OFF
+    }
+
+    public enum DamageRecoveryStatus {
+        NONE, PENDING_APPROVAL, APPROVED, PAID, WAIVED, SETTLED_IN_FNF
+    }
+
+    public enum MaintenanceDocumentType {
+        QUOTATION, INVOICE, REPAIR_REPORT, OTHER
     }
 }

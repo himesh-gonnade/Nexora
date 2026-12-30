@@ -547,6 +547,23 @@ public final class OffboardingDtos {
     }
 
     @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class SettlementRecoveryItemDto {
+        private UUID recoveryId;
+        private UUID assetId;
+        private String assetCode;
+        private String assetName;
+        private String condition;
+        private RecoveryReason reason;
+        private BigDecimal originalAssetValue;
+        private BigDecimal recoveryAmount;
+        private RecoveryChargeStatus chargeStatus;
+        private RecoveryPaymentStatus paymentStatus;
+        private RecoveryMethod recoveryMethod;
+        private boolean includedInSettlement;
+        private String statusNote;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
     public static class FinalSettlementDto {
         private UUID id;
         private UUID offboardingCaseId;
@@ -568,6 +585,7 @@ public final class OffboardingDtos {
         private String paidByName;
         private LocalDate paymentDate;
         private String transactionReference;
+        private List<SettlementRecoveryItemDto> assetRecoveryBreakdown;
     }
 
     @Data @NoArgsConstructor @AllArgsConstructor
@@ -598,10 +616,16 @@ public final class OffboardingDtos {
         private UUID resignationRequestId;
         private ExitDocumentType documentType;
         private String title;
+        private String description;
+        private String category;
+        private LocalDate uploadDate;
         private String filename;
         private String contentType;
+        private Long fileSize;
+        private boolean uploaded;
         private String generatedByName;
         private Instant generatedAt;
+        private Instant replacedAt;
     }
 
     @Data @Builder @NoArgsConstructor @AllArgsConstructor

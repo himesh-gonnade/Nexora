@@ -337,6 +337,49 @@ export const offboardingApi = {
   generateDocument: async (caseId: string, docType: ExitDocumentType) =>
     (await apiClient.post<ApiResponse<OffboardingDocumentItem>>(`/api/v1/offboarding/cases/${caseId}/documents/${docType}`)).data.data,
 
+  uploadDocument: async (
+    caseId: string,
+    file: File,
+    meta: { title?: string; description?: string; category?: string; uploadDate?: string }
+  ) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    if (meta.title) fd.append('title', meta.title);
+    if (meta.description) fd.append('description', meta.description);
+    if (meta.category) fd.append('category', meta.category);
+    if (meta.uploadDate) fd.append('uploadDate', meta.uploadDate);
+    return (
+      await apiClient.post<ApiResponse<OffboardingDocumentItem>>(
+        `/api/v1/offboarding/cases/${caseId}/documents/upload`,
+        fd,
+        { headers: { 'Content-Type': 'multipart/form-data' } }
+      )
+    ).data.data;
+  },
+
+  replaceDocument: async (
+    documentId: string,
+    file: File,
+    meta?: { title?: string; description?: string; category?: string; uploadDate?: string }
+  ) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    if (meta?.title) fd.append('title', meta.title);
+    if (meta?.description !== undefined) fd.append('description', meta.description);
+    if (meta?.category) fd.append('category', meta.category);
+    if (meta?.uploadDate) fd.append('uploadDate', meta.uploadDate);
+    return (
+      await apiClient.put<ApiResponse<OffboardingDocumentItem>>(
+        `/api/v1/offboarding/documents/${documentId}/replace`,
+        fd,
+        { headers: { 'Content-Type': 'multipart/form-data' } }
+      )
+    ).data.data;
+  },
+
+  deleteDocument: async (documentId: string) =>
+    await apiClient.delete(`/api/v1/offboarding/documents/${documentId}`),
+
   downloadDocument: async (documentId: string) =>
     (await apiClient.get<Blob>(`/api/v1/offboarding/documents/${documentId}/download`, { responseType: 'blob' })).data,
 

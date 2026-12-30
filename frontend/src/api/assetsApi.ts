@@ -4,11 +4,17 @@ import type {
   AssetCategory,
   AssetCategoryRecord,
   AssetCondition,
+  AssetDamageItem,
   AssetDashboard,
   AssetHistoryItem,
   AssetItem,
   AssetMaintenanceItem,
   AssetStatus,
+  DamageSeverity,
+  DamageStatus,
+  EmployeeAssetGroup,
+  MaintenanceDocumentItem,
+  MaintenanceDocumentType,
   MaintenanceStatus,
   MaintenanceType,
 } from '../types/assets';
@@ -157,4 +163,112 @@ export const assetsApi = {
     const qs = assetId ? `?assetId=${assetId}` : '';
     return (await apiClient.get<ApiResponse<AssetHistoryItem[]>>(`/api/v1/assets/history${qs}`)).data.data;
   },
+
+  getEmployeeAssetGroups: async (params?: { search?: string; departmentId?: string; membershipId?: string; status?: string }) => {
+    const q = new URLSearchParams();
+    if (params?.search) q.set('search', params.search);
+    if (params?.departmentId) q.set('departmentId', params.departmentId);
+    if (params?.membershipId) q.set('membershipId', params.membershipId);
+    if (params?.status && params.status !== 'ALL') q.set('status', params.status);
+    const qs = q.toString() ? `?${q.toString()}` : '';
+    return (await apiClient.get<ApiResponse<EmployeeAssetGroup[]>>(`/api/v1/assets/allocations/grouped-by-employee${qs}`)).data.data;
+  },
+
+  listDamages: async (params?: { status?: DamageStatus; severity?: DamageSeverity; search?: string }) => {
+    const q = new URLSearchParams();
+    if (params?.status) q.set('status', params.status);
+    if (params?.severity) q.set('severity', params.severity);
+    if (params?.search) q.set('search', params.search);
+    const qs = q.toString() ? `?${q.toString()}` : '';
+    return (await apiClient.get<ApiResponse<AssetDamageItem[]>>(`/api/v1/assets/damages${qs}`)).data.data;
+  },
+
+  reportDamage: async (
+    payload: {
+      assetId: string;
+      allocationId?: string;
+      membershipId?: string;
+      damageDescription: string;
+      inspectionDate?: string;
+      severity?: DamageSeverity;
+      employeeLiable?: boolean;
+      estimatedRecoveryAmount?: number;
+      liabilityNotes?: string;
+    },
+    evidence?: File | null
+  ) => {
+    if (evidence) {
+      const fd = new FormData();
+      fd.append('data', JSON.stringify(payload));
+      fd.append('evidence', evidence);
+      return (
+        await apiClient.post<ApiResponse<AssetDamageItem>>('/api/v1/assets/damages', fd, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        })
+      ).data.data;
+    }
+    return (await apiClient.post<ApiResponse<AssetDamageItem>>('/api/v1/assets/damages', payload)).data.data;
+  },
+
+  uploadDamageEvidence: async (damageId: string, file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return (
+      await apiClient.post<ApiResponse<AssetDamageItem>>(`/api/v1/assets/damages/${damageId}/evidence`, fd, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+    ).data.data;
+  },
+
+  downloadDamageEvidence: async (damageId: string) =>
+    (await apiClient.get<Blob>(`/api/v1/assets/damages/${damageId}/evidence/download`, { responseType: 'blob' })).data,
+
+  assessDamage: async (
+    damageId: string,
+    payload: {
+      status: DamageStatus;
+      employeeLiable?: boolean;
+      estimatedRecoveryAmount?: number;
+      approvedRecoveryAmount?: number;
+      liabilityNotes?: string;
+    }
+  ) => (await apiClient.post<ApiResponse<AssetDamageItem>>(`/api/v1/assets/damages/${damageId}/assess`, payload)).data.data,
+
+  payDamageRecovery: async (
+    damageId: string,
+    payload: { paymentMethod: string; paymentReference: string; notes?: string }
+  ) => (await apiClient.post<ApiResponse<AssetDamageItem>>(`/api/v1/assets/damages/${damageId}/pay-recovery`, payload)).data.data,
+
+  sendDamageForRepair: async (
+    damageId: string,
+    payload: {
+      vendor: string;
+      vendorContact?: string;
+      repairDescription: string;
+      estimatedCost?: number;
+      expectedCompletionDate?: string;
+    }
+  ) => (await apiClient.post<ApiResponse<AssetMaintenanceItem>>(`/api/v1/assets/damages/${damageId}/send-for-repair`, payload)).data.data,
+
+  uploadMaintenanceDocument: async (
+    maintenanceId: string,
+    file: File,
+    documentType: MaintenanceDocumentType,
+    title?: string
+  ) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('documentType', documentType);
+    if (title) fd.append('title', title);
+    return (
+      await apiClient.post<ApiResponse<MaintenanceDocumentItem>>(
+        `/api/v1/assets/maintenance/${maintenanceId}/documents`,
+        fd,
+        { headers: { 'Content-Type': 'multipart/form-data' } }
+      )
+    ).data.data;
+  },
+
+  downloadMaintenanceDocument: async (docId: string) =>
+    (await apiClient.get<Blob>(`/api/v1/assets/maintenance/documents/${docId}/download`, { responseType: 'blob' })).data,
 };

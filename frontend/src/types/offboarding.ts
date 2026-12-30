@@ -20,7 +20,8 @@ export type ExitDocumentType =
   | 'EXIT_CLEARANCE_CERTIFICATE'
   | 'FINAL_SETTLEMENT_STATEMENT'
   | 'RELIEVING_LETTER'
-  | 'EXPERIENCE_LETTER';
+  | 'EXPERIENCE_LETTER'
+  | 'CUSTOM_UPLOAD';
 export type OffboardingCategory =
   | 'ASSET_RETURN'
   | 'DOCUMENT_PROPERTY'
@@ -391,6 +392,22 @@ export interface ExitInterview {
   status: ExitInterviewStatus;
 }
 
+export interface SettlementRecoveryItem {
+  recoveryId: string;
+  assetId: string;
+  assetCode: string;
+  assetName: string;
+  condition?: string;
+  reason: string;
+  originalAssetValue: number;
+  recoveryAmount: number;
+  chargeStatus: string;
+  paymentStatus: string;
+  recoveryMethod?: string;
+  includedInSettlement: boolean;
+  statusNote?: string;
+}
+
 export interface FinalSettlement {
   id: string;
   offboardingCaseId: string;
@@ -412,6 +429,7 @@ export interface FinalSettlement {
   paidByName?: string;
   paymentDate?: string;
   transactionReference?: string;
+  assetRecoveryBreakdown?: SettlementRecoveryItem[];
 }
 
 export interface OffboardingDocumentItem {
@@ -420,10 +438,16 @@ export interface OffboardingDocumentItem {
   resignationRequestId?: string;
   documentType: ExitDocumentType;
   title: string;
+  description?: string;
+  category?: string;
+  uploadDate?: string;
   filename: string;
   contentType: string;
+  fileSize?: number;
+  uploaded?: boolean;
   generatedByName?: string;
   generatedAt: string;
+  replacedAt?: string;
 }
 
 export interface OffboardingDashboard {

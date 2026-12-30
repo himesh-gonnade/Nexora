@@ -169,22 +169,40 @@ public final class AssetDtos {
     }
 
     @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class MaintenanceDocumentDto {
+        private UUID id;
+        private UUID maintenanceId;
+        private MaintenanceDocumentType documentType;
+        private String title;
+        private String filename;
+        private String contentType;
+        private Long fileSize;
+        private String uploadedByName;
+        private Instant createdAt;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
     public static class AssetMaintenanceDto {
         private UUID id;
         private UUID assetId;
         private String assetCode;
         private String assetName;
         private String assetCategory;
+        private UUID damageId;
         private String issueDescription;
         private MaintenanceType maintenanceType;
         private String vendor;
+        private String vendorContact;
         private BigDecimal cost;
+        private BigDecimal finalCost;
         private LocalDate reportedDate;
+        private LocalDate expectedCompletionDate;
         private LocalDate completedDate;
         private MaintenanceStatus status;
         private String resolutionNotes;
         private String reportedByName;
         private Instant createdAt;
+        private List<MaintenanceDocumentDto> documents;
     }
 
     @Data @NoArgsConstructor @AllArgsConstructor
@@ -194,8 +212,10 @@ public final class AssetDtos {
         @NotBlank private String issueDescription;
         private MaintenanceType maintenanceType;
         private String vendor;
+        private String vendorContact;
         private BigDecimal cost;
         private LocalDate reportedDate;
+        private LocalDate expectedCompletionDate;
     }
 
     @Data @NoArgsConstructor @AllArgsConstructor
@@ -204,6 +224,111 @@ public final class AssetDtos {
         private AssetCondition resultingCondition;
         private BigDecimal finalCost;
         private String resolutionNotes;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class EmployeeAssetItemDto {
+        private UUID allocationId;
+        private UUID assetId;
+        private String assetCode;
+        private String assetName;
+        private String category;
+        private LocalDate allocationDate;
+        private LocalDate actualReturnDate;
+        private AssetCondition conditionAtAllocation;
+        private AssetCondition assetCondition;
+        private AllocationStatus allocationStatus;
+        private AssetStatus assetStatus;
+        private String allocationNotes;
+        private String returnNotes;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class EmployeeAssetGroupDto {
+        private UUID membershipId;
+        private UUID onboardingId;
+        private String employeeName;
+        private String employeeId;
+        private UUID departmentId;
+        private String departmentName;
+        private int totalAssets;
+        private int activeCount;
+        private int returnedCount;
+        private int damagedCount;
+        private int underRepairCount;
+        private int missingCount;
+        private List<EmployeeAssetItemDto> assets;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class AssetDamageDto {
+        private UUID id;
+        private String damageCode;
+        private UUID assetId;
+        private String assetCode;
+        private String assetName;
+        private String assetCategory;
+        private BigDecimal assetPurchaseCost;
+        private UUID allocationId;
+        private UUID membershipId;
+        private String employeeName;
+        private String employeeId;
+        private UUID offboardingCaseId;
+        private String damageDescription;
+        private LocalDate inspectionDate;
+        private DamageSeverity severity;
+        private DamageStatus status;
+        private boolean employeeLiable;
+        private BigDecimal estimatedRecoveryAmount;
+        private BigDecimal approvedRecoveryAmount;
+        private DamageRecoveryStatus recoveryStatus;
+        private String recoveryPaymentMethod;
+        private String recoveryPaymentRef;
+        private Instant recoveryPaidAt;
+        private String liabilityNotes;
+        private String evidenceFilename;
+        private String reportedByName;
+        private String reviewedByName;
+        private Instant reviewedAt;
+        private Instant createdAt;
+    }
+
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class ReportDamageRequest {
+        @NotNull private UUID assetId;
+        private UUID allocationId;
+        private UUID membershipId;
+        @NotBlank private String damageDescription;
+        private LocalDate inspectionDate;
+        private DamageSeverity severity;
+        private Boolean employeeLiable;
+        private BigDecimal estimatedRecoveryAmount;
+        private String liabilityNotes;
+    }
+
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class AssessDamageRequest {
+        @NotNull private DamageStatus status;
+        private Boolean employeeLiable;
+        private BigDecimal estimatedRecoveryAmount;
+        private BigDecimal approvedRecoveryAmount;
+        private String liabilityNotes;
+    }
+
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class PayDamageRecoveryRequest {
+        @NotBlank private String paymentMethod;
+        @NotBlank private String paymentReference;
+        private String notes;
+    }
+
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class SendForRepairRequest {
+        @NotBlank private String vendor;
+        private String vendorContact;
+        @NotBlank private String repairDescription;
+        private BigDecimal estimatedCost;
+        private LocalDate expectedCompletionDate;
     }
 
     @Data @Builder @NoArgsConstructor @AllArgsConstructor

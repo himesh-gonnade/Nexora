@@ -249,6 +249,120 @@ public class AssetController {
         return ResponseEntity.ok(ApiResponse.ok("Maintenance updated", assetService.resolveMaintenance(maintenanceId, req, principal)));
     }
 
+    @GetMapping("/allocations/grouped-by-employee")
+    @PreAuthorize("hasAnyAuthority('assets.view','assets.manage','assets.allocate')")
+    public ResponseEntity<ApiResponse<List<EmployeeAssetGroupDto>>> groupedEmployeeAssets(
+            @RequestParam(required = false) String search,
+            @RequestParam(required = false) UUID departmentId,
+            @RequestParam(required = false) UUID membershipId,
+            @RequestParam(required = false) String status) {
+        return ResponseEntity.ok(ApiResponse.ok(assetService.getEmployeeAssetGroups(search, departmentId, membershipId, status)));
+    }
+
+    @GetMapping("/damages")
+    @PreAuthorize("hasAnyAuthority('assets.view','assets.maintenance','assets.manage')")
+    public ResponseEntity<ApiResponse<List<AssetDamageDto>>> listDamages(
+            @RequestParam(required = false) DamageStatus status,
+            @RequestParam(required = false) DamageSeverity severity,
+            @RequestParam(required = false) String search) {
+        return ResponseEntity.ok(ApiResponse.ok(assetService.listDamages(status, severity, search)));
+    }
+
+    @PostMapping(value = "/damages", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @PreAuthorize("hasAnyAuthority('assets.maintenance','assets.manage','assets.allocate')")
+    public ResponseEntity<ApiResponse<AssetDamageDto>> reportDamageJson(
+            @Valid @RequestBody ReportDamageRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Damage reported", assetService.reportDamage(req, null, principal)));
+    }
+
+    @PostMapping(value = "/damages", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAnyAuthority('assets.maintenance','assets.manage','assets.allocate')")
+    public ResponseEntity<ApiResponse<AssetDamageDto>> reportDamageMultipart(
+            @RequestPart("data") String dataJson,
+            @RequestPart(value = "evidence", required = false) MultipartFile evidence,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        ReportDamageRequest req;
+        try {
+            req = objectMapper.readValue(dataJson, ReportDamageRequest.class);
+        } catch (Exception e) {
+            throw ApiException.badRequest("Invalid damage payload");
+        }
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Damage reported", assetService.reportDamage(req, evidence, principal)));
+    }
+
+    @PostMapping(value = "/damages/{damageId}/evidence", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAnyAuthority('assets.maintenance','assets.manage','assets.allocate')")
+    public ResponseEntity<ApiResponse<AssetDamageDto>> uploadDamageEvidence(
+            @PathVariable UUID damageId,
+            @RequestPart("file") MultipartFile file,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.ok("Damage evidence uploaded", assetService.uploadDamageEvidence(damageId, file, principal)));
+    }
+
+    @GetMapping("/damages/{damageId}/evidence/download")
+    @PreAuthorize("hasAnyAuthority('assets.view','assets.maintenance','assets.manage')")
+    public ResponseEntity<byte[]> downloadDamageEvidence(@PathVariable UUID damageId) {
+        HiringService.ResumeFilePayload payload = assetService.downloadDamageEvidence(damageId);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + payload.filename().replace("\"", "") + "\"")
+                .contentType(MediaType.parseMediaType(payload.contentType()))
+                .body(payload.data());
+    }
+
+    @PostMapping("/damages/{damageId}/assess")
+    @PreAuthorize("hasAnyAuthority('assets.maintenance','assets.manage')")
+    public ResponseEntity<ApiResponse<AssetDamageDto>> assessDamage(
+            @PathVariable UUID damageId,
+            @Valid @RequestBody AssessDamageRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.ok("Damage assessment saved", assetService.assessDamage(damageId, req, principal)));
+    }
+
+    @PostMapping("/damages/{damageId}/pay-recovery")
+    @PreAuthorize("hasAnyAuthority('assets.maintenance','assets.manage')")
+    public ResponseEntity<ApiResponse<AssetDamageDto>> payDamageRecovery(
+            @PathVariable UUID damageId,
+            @Valid @RequestBody PayDamageRecoveryRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.ok("Recovery payment recorded", assetService.payDamageRecovery(damageId, req, principal)));
+    }
+
+    @PostMapping("/damages/{damageId}/send-for-repair")
+    @PreAuthorize("hasAnyAuthority('assets.maintenance','assets.manage')")
+    public ResponseEntity<ApiResponse<AssetMaintenanceDto>> sendDamageForRepair(
+            @PathVariable UUID damageId,
+            @Valid @RequestBody SendForRepairRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Asset sent for repair", assetService.sendDamageForRepair(damageId, req, principal)));
+    }
+
+    @PostMapping(value = "/maintenance/{maintenanceId}/documents", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAnyAuthority('assets.maintenance','assets.manage')")
+    public ResponseEntity<ApiResponse<MaintenanceDocumentDto>> uploadMaintenanceDocument(
+            @PathVariable UUID maintenanceId,
+            @RequestParam(required = false) MaintenanceDocumentType documentType,
+            @RequestParam(required = false) String title,
+            @RequestPart("file") MultipartFile file,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Repair document uploaded",
+                        assetService.uploadMaintenanceDocument(maintenanceId, documentType, title, file, principal)));
+    }
+
+    @GetMapping("/maintenance/documents/{docId}/download")
+    @PreAuthorize("hasAnyAuthority('assets.view','assets.maintenance','assets.manage')")
+    public ResponseEntity<byte[]> downloadMaintenanceDocument(@PathVariable UUID docId) {
+        HiringService.ResumeFilePayload payload = assetService.downloadMaintenanceDocument(docId);
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + payload.filename().replace("\"", "") + "\"")
+                .contentType(MediaType.parseMediaType(payload.contentType()))
+                .body(payload.data());
+    }
+
     @GetMapping("/history")
     @PreAuthorize("hasAnyAuthority('assets.view','assets.manage')")
     public ResponseEntity<ApiResponse<List<AssetHistoryDto>>> listHistory(

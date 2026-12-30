@@ -14,7 +14,7 @@ import { ScrollableTableWrapper } from '../components/common/ScrollableTableWrap
 import { formatStatusLabel, getStatusBadgeClass } from '../components/onboarding/onboardingUtils';
 import { useAuth } from '../context/AuthContext';
 import type { Department } from '../types/platform';
-import type { WfAttendancePolicy, WfEmployeeOption, WfLeave, WfLeaveBalance } from '../types/workforce';
+import type { WfEmployeeOption, WfLeave, WfLeaveBalance, WfLeavePolicy } from '../types/workforce';
 
 export const LeaveManagementPage: React.FC = () => {
   const { user } = useAuth();
@@ -51,42 +51,51 @@ export const LeaveManagementPage: React.FC = () => {
 
   // Configure Leave Quotas modal
   const [configOpen, setConfigOpen] = useState(false);
-  const [policy, setPolicy] = useState<WfAttendancePolicy | null>(null);
-  const [paidQuota, setPaidQuota] = useState('12');
-  const [sickQuota, setSickQuota] = useState('8');
-  const [casualQuota, setCasualQuota] = useState('6');
+  const [leavePolicies, setLeavePolicies] = useState<WfLeavePolicy[]>([]);
   const [savingConfig, setSavingConfig] = useState(false);
+  const [syncingCredits, setSyncingCredits] = useState(false);
 
   const openConfigureModal = async () => {
     try {
-      const p = await workforceApi.getPolicy();
-      setPolicy(p);
-      setPaidQuota(String(p.annualPaidLeaves ?? 12));
-      setSickQuota(String(p.annualSickLeaves ?? 8));
-      setCasualQuota(String(p.annualCasualLeaves ?? 6));
+      const list = await workforceApi.listLeavePolicies();
+      setLeavePolicies(list);
       setConfigOpen(true);
     } catch {
       setToast({ type: 'error', text: 'Failed to load leave policy settings' });
     }
   };
 
+  const updatePolicyField = (idx: number, patch: Partial<WfLeavePolicy>) => {
+    setLeavePolicies((prev) => prev.map((p, i) => (i === idx ? { ...p, ...patch } : p)));
+  };
+
   const handleSaveQuotas = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingConfig(true);
     try {
-      await workforceApi.updatePolicy({
-        ...(policy || {}),
-        annualPaidLeaves: Math.max(0, Number(paidQuota) || 0),
-        annualSickLeaves: Math.max(0, Number(sickQuota) || 0),
-        annualCasualLeaves: Math.max(0, Number(casualQuota) || 0),
-      });
-      setToast({ type: 'success', text: 'Annual leave quotas updated successfully' });
+      await workforceApi.saveLeavePolicies(leavePolicies);
+      await workforceApi.syncLeaveCredits();
+      setToast({ type: 'success', text: 'Leave quota policies updated and credits synchronized' });
       setConfigOpen(false);
       await loadData();
-    } catch {
-      setToast({ type: 'error', text: 'Failed to update leave quotas' });
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setToast({ type: 'error', text: msg || 'Failed to update leave policies' });
     } finally {
       setSavingConfig(false);
+    }
+  };
+
+  const handleSyncCredits = async () => {
+    setSyncingCredits(true);
+    try {
+      const res = await workforceApi.syncLeaveCredits();
+      setToast({ type: 'success', text: `Leave credits synchronized (${res.creditsCreated} new credit entries)` });
+      await loadData();
+    } catch {
+      setToast({ type: 'error', text: 'Failed to synchronize leave credits' });
+    } finally {
+      setSyncingCredits(false);
     }
   };
 
@@ -258,19 +267,41 @@ export const LeaveManagementPage: React.FC = () => {
         {viewMode === 'my' && (
           <div className="space-y-6">
             {/* Leave Balances */}
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              {balances.map((b) => (
-                <div key={b.leaveType} className="bg-white rounded-xl border border-slate-200 p-4">
-                  <div className="text-xs font-semibold text-slate-500 uppercase">{b.leaveType} Leave</div>
-                  <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">
-                    {b.leaveType === 'UNPAID' ? '∞' : `${b.remainingDays}d`}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {balances.map((b) => {
+                const avail = b.availableDays ?? b.remainingDays;
+                const credited = b.creditedDays ?? b.annualAllowance;
+                const consumed = b.consumedDays ?? b.usedDays;
+                const pend = b.pendingBalanceDays ?? b.pendingDays;
+                return (
+                  <div key={b.leaveType} className="bg-white rounded-xl border border-slate-200 p-4 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-600 uppercase">{b.displayName || `${b.leaveType} Leave`}</span>
+                      {b.allocationPeriod && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-200">
+                          {b.allocationPeriod}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-2xl font-bold text-slate-900 tabular-nums">
+                      {b.leaveType === 'UNPAID' ? '∞' : `${avail}d`}
+                      {b.leaveType !== 'UNPAID' && <span className="text-xs font-normal text-slate-400 ml-1">available</span>}
+                    </div>
+                    {b.leaveType !== 'UNPAID' ? (
+                      <div className="text-[11px] text-slate-500 flex flex-wrap gap-x-2.5 gap-y-0.5">
+                        <span>Credited: <strong>{credited}d</strong></span>
+                        <span>Consumed: <strong>{consumed}d</strong></span>
+                        <span>Pending: <strong>{pend}d</strong></span>
+                        {(b.carriedForwardDays ?? 0) > 0 && <span>CF: <strong>{b.carriedForwardDays}d</strong></span>}
+                      </div>
+                    ) : (
+                      <div className="text-[11px] text-slate-500">
+                        Used: {consumed}d · Pending: {pend}d
+                      </div>
+                    )}
                   </div>
-                  <div className="text-[11px] text-slate-500 mt-1">
-                    Used: {b.usedDays}d · Pending: {b.pendingDays}d
-                    {b.leaveType !== 'UNPAID' ? ` · Quota: ${b.annualAllowance}d` : ''}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             {/* Apply for Leave Form */}
@@ -347,7 +378,7 @@ export const LeaveManagementPage: React.FC = () => {
                           {l.rejectionReason ? <span className="text-rose-700">{l.rejectionReason}</span> : l.approvedByName ? `By ${l.approvedByName}` : '—'}
                         </td>
                         <td className="px-4 py-3 text-right whitespace-nowrap">
-                          {l.status === 'PENDING' && (
+                          {(l.status === 'PENDING' || (l.status === 'APPROVED' && l.startDate >= new Date().toISOString().slice(0, 10))) && (
                             <button
                               type="button"
                               onClick={() => void handleCancelLeave(l.id)}
@@ -480,6 +511,14 @@ export const LeaveManagementPage: React.FC = () => {
                                 <XCircle className="h-3.5 w-3.5" /> Reject
                               </button>
                             </div>
+                          ) : canManage && l.status === 'APPROVED' ? (
+                            <button
+                              type="button"
+                              onClick={() => void workforceApi.cancelLeaveByHr(l.id).then(() => { setToast({ type: 'success', text: 'Leave cancelled and balance restored' }); void loadData(); }).catch(() => setToast({ type: 'error', text: 'Failed to cancel leave' }))}
+                              className="px-2.5 py-1 rounded border border-rose-200 bg-rose-50 text-rose-700 text-[11px] font-medium hover:bg-rose-100"
+                            >
+                              Cancel Leave
+                            </button>
                           ) : (
                             <span className="text-slate-400">{l.approvedByName ? `By ${l.approvedByName}` : '—'}</span>
                           )}
@@ -499,49 +538,165 @@ export const LeaveManagementPage: React.FC = () => {
         <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
           <form
             onSubmit={(e) => void handleSaveQuotas(e)}
-            className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 space-y-4 shadow-xl text-xs"
+            className="bg-white rounded-2xl border border-slate-200 max-w-3xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-xl text-xs"
           >
-            <div>
-              <h3 className="text-base font-bold text-slate-900">Configure Annual Leave Quotas</h3>
-              <p className="text-slate-500 mt-0.5">
-                Set annual leave allowances for employees in your company. Unpaid leave has no annual cap.
-              </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Configure Flexible Leave Quota Policies</h3>
+                <p className="text-slate-500 mt-0.5">
+                  Configure allocation periods (Annual, Monthly, Custom), carry-forward, max accumulation, expiry, and encashment per leave type.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={syncingCredits}
+                onClick={() => void handleSyncCredits()}
+                className="px-3 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 font-semibold hover:bg-indigo-100 disabled:opacity-50"
+              >
+                {syncingCredits ? 'Syncing...' : 'Sync Credits Now'}
+              </button>
             </div>
-            <div className="space-y-3">
-              <div>
-                <label className="font-semibold text-slate-700 block mb-1">Paid Leave (Days / Year) *</label>
-                <input
-                  type="number"
-                  min={0}
-                  required
-                  value={paidQuota}
-                  onChange={(e) => setPaidQuota(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2"
-                />
-              </div>
-              <div>
-                <label className="font-semibold text-slate-700 block mb-1">Sick Leave (Days / Year) *</label>
-                <input
-                  type="number"
-                  min={0}
-                  required
-                  value={sickQuota}
-                  onChange={(e) => setSickQuota(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2"
-                />
-              </div>
-              <div>
-                <label className="font-semibold text-slate-700 block mb-1">Casual Leave (Days / Year) *</label>
-                <input
-                  type="number"
-                  min={0}
-                  required
-                  value={casualQuota}
-                  onChange={(e) => setCasualQuota(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2"
-                />
-              </div>
+
+            <div className="space-y-4">
+              {leavePolicies.map((lp, idx) => (
+                <div key={lp.leaveType} className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-sm text-slate-900">{lp.displayName}</span>
+                      <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-700 font-mono text-[10px]">{lp.leaveType}</span>
+                    </div>
+                    <label className="inline-flex items-center gap-1.5 font-medium text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={lp.active}
+                        onChange={(e) => updatePolicyField(idx, { active: e.target.checked })}
+                      />
+                      Active Policy
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">Allocation Period *</label>
+                      <select
+                        value={lp.allocationPeriod}
+                        onChange={(e) => updatePolicyField(idx, { allocationPeriod: e.target.value as 'ANNUAL' | 'MONTHLY' | 'CUSTOM' })}
+                        className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white"
+                      >
+                        <option value="ANNUAL">Annual</option>
+                        <option value="MONTHLY">Monthly</option>
+                        <option value="CUSTOM">Custom Period</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">
+                        Quota ({lp.allocationPeriod === 'MONTHLY' ? 'Days / Month' : lp.allocationPeriod === 'CUSTOM' ? 'Days / Period' : 'Days / Year'}) *
+                      </label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min={0}
+                        required
+                        value={lp.quotaAmount}
+                        onChange={(e) => updatePolicyField(idx, { quotaAmount: Math.max(0, Number(e.target.value) || 0) })}
+                        className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white"
+                      />
+                    </div>
+                    {lp.allocationPeriod === 'CUSTOM' && (
+                      <div>
+                        <label className="block font-semibold text-slate-700 mb-1">Period Length (Months) *</label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={12}
+                          required
+                          value={lp.customPeriodMonths ?? 3}
+                          onChange={(e) => updatePolicyField(idx, { customPeriodMonths: Math.max(1, Math.min(12, Number(e.target.value) || 3)) })}
+                          className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white"
+                        />
+                      </div>
+                    )}
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">Max Accumulation (Days)</label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        min={0}
+                        placeholder="Unlimited"
+                        value={lp.maxAccumulation ?? ''}
+                        onChange={(e) => updatePolicyField(idx, { maxAccumulation: e.target.value === '' ? null : Math.max(0, Number(e.target.value)) })}
+                        className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-semibold text-slate-700 mb-1">Expiry (Months)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        placeholder="No expiry"
+                        value={lp.expiryMonths ?? ''}
+                        onChange={(e) => updatePolicyField(idx, { expiryMonths: e.target.value === '' ? null : Math.max(1, Number(e.target.value)) })}
+                        className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 bg-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                    <label className="inline-flex items-center gap-2 text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={lp.prorateOnJoinExit}
+                        onChange={(e) => updatePolicyField(idx, { prorateOnJoinExit: e.target.checked })}
+                      />
+                      Prorate on mid-period join/exit
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <label className="inline-flex items-center gap-1.5 text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={lp.carryForwardEnabled}
+                          onChange={(e) => updatePolicyField(idx, { carryForwardEnabled: e.target.checked })}
+                        />
+                        Carry Forward
+                      </label>
+                      {lp.carryForwardEnabled && (
+                        <input
+                          type="number"
+                          step="0.5"
+                          min={0}
+                          placeholder="Max"
+                          value={lp.maxCarryForward}
+                          onChange={(e) => updatePolicyField(idx, { maxCarryForward: Math.max(0, Number(e.target.value) || 0) })}
+                          className="w-20 rounded border border-slate-300 px-2 py-1 bg-white"
+                        />
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <label className="inline-flex items-center gap-1.5 text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={lp.encashmentEnabled}
+                          onChange={(e) => updatePolicyField(idx, { encashmentEnabled: e.target.checked })}
+                        />
+                        Encashment
+                      </label>
+                      {lp.encashmentEnabled && (
+                        <input
+                          type="number"
+                          step="0.5"
+                          min={0}
+                          placeholder="Max"
+                          value={lp.maxEncashmentDays}
+                          onChange={(e) => updatePolicyField(idx, { maxEncashmentDays: Math.max(0, Number(e.target.value) || 0) })}
+                          className="w-20 rounded border border-slate-300 px-2 py-1 bg-white"
+                        />
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
             </div>
+
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
@@ -555,7 +710,7 @@ export const LeaveManagementPage: React.FC = () => {
                 disabled={savingConfig}
                 className="px-4 py-2 rounded-lg bg-brand-600 text-white font-semibold hover:bg-brand-700 disabled:opacity-60"
               >
-                {savingConfig ? 'Saving...' : 'Save Quotas'}
+                {savingConfig ? 'Saving & Syncing...' : 'Save Policies'}
               </button>
             </div>
           </form>

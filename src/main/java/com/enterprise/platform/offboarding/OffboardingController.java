@@ -518,6 +518,44 @@ public class OffboardingController {
                         offboardingService.generateDocument(caseId, docType, principal)));
     }
 
+    @PostMapping(value = "/cases/{caseId}/documents/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAnyAuthority('offboarding.cases.manage','offboarding.settlement.manage')")
+    public ResponseEntity<ApiResponse<OffboardingDocumentDto>> uploadDocument(
+            @PathVariable UUID caseId,
+            @RequestPart("file") MultipartFile file,
+            @RequestParam(required = false) String title,
+            @RequestParam(required = false) String description,
+            @RequestParam(required = false) String category,
+            @RequestParam(required = false) LocalDate uploadDate,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.ok("Exit document uploaded",
+                        offboardingService.uploadDocument(caseId, file, title, description, category, uploadDate, principal)));
+    }
+
+    @PutMapping(value = "/documents/{documentId}/replace", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAnyAuthority('offboarding.cases.manage','offboarding.settlement.manage')")
+    public ResponseEntity<ApiResponse<OffboardingDocumentDto>> replaceDocument(
+            @PathVariable UUID documentId,
+            @RequestPart("file") MultipartFile file,
+            @RequestParam(required = false) String title,
+            @RequestParam(required = false) String description,
+            @RequestParam(required = false) String category,
+            @RequestParam(required = false) LocalDate uploadDate,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.ok("Exit document replaced",
+                offboardingService.replaceDocument(documentId, file, title, description, category, uploadDate, principal)));
+    }
+
+    @DeleteMapping("/documents/{documentId}")
+    @PreAuthorize("hasAnyAuthority('offboarding.cases.manage','offboarding.settlement.manage')")
+    public ResponseEntity<ApiResponse<Void>> deleteDocument(
+            @PathVariable UUID documentId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        offboardingService.deleteDocument(documentId, principal);
+        return ResponseEntity.ok(ApiResponse.ok("Exit document deleted", null));
+    }
+
     @GetMapping("/documents/{documentId}/download")
     @PreAuthorize("hasAnyAuthority('offboarding.cases.view','offboarding.cases.manage','offboarding.self.view','offboarding.resignation.self','workforce.self.access')")
     public ResponseEntity<byte[]> downloadDocument(

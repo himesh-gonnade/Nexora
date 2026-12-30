@@ -316,8 +316,8 @@ public class WorkforceController {
 
     @GetMapping("/attendance/holidays")
     @PreAuthorize("hasAnyAuthority('workforce.attendance.view','workforce.attendance.manage','workforce.self.access')")
-    public ResponseEntity<ApiResponse<List<HolidayDto>>> listHolidays() {
-        return ResponseEntity.ok(ApiResponse.ok(attendanceService.listHolidays()));
+    public ResponseEntity<ApiResponse<List<HolidayDto>>> listHolidays(@RequestParam(required = false) Integer year) {
+        return ResponseEntity.ok(ApiResponse.ok(attendanceService.listHolidays(year)));
     }
 
     @PostMapping("/attendance/holidays")
@@ -356,6 +356,36 @@ public class WorkforceController {
     @PreAuthorize("hasAnyAuthority('workforce.self.access','workforce.attendance.view','workforce.attendance.manage')")
     public ResponseEntity<ApiResponse<List<LeaveDto>>> listMyLeaves(@AuthenticationPrincipal UserPrincipal principal) {
         return ResponseEntity.ok(ApiResponse.ok(attendanceService.listMyLeaves(principal)));
+    }
+
+    @GetMapping("/attendance/leave-policies")
+    @PreAuthorize("hasAnyAuthority('workforce.attendance.view','workforce.attendance.manage','workforce.self.access')")
+    public ResponseEntity<ApiResponse<List<LeavePolicyDto>>> listLeavePolicies() {
+        return ResponseEntity.ok(ApiResponse.ok(attendanceService.listLeavePolicies()));
+    }
+
+    @PutMapping("/attendance/leave-policies")
+    @PreAuthorize("hasAuthority('workforce.attendance.manage')")
+    public ResponseEntity<ApiResponse<List<LeavePolicyDto>>> saveLeavePolicies(
+            @Valid @RequestBody SaveLeavePoliciesRequest req,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.ok("Leave policies updated", attendanceService.saveLeavePolicies(req, principal)));
+    }
+
+    @PostMapping("/attendance/leave-policies/sync-credits")
+    @PreAuthorize("hasAuthority('workforce.attendance.manage')")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> syncLeaveCredits(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate asOfDate) {
+        int created = attendanceService.syncCompanyLeaveCredits(asOfDate);
+        return ResponseEntity.ok(ApiResponse.ok("Leave credits synchronized", Map.of("creditsCreated", created)));
+    }
+
+    @PostMapping("/attendance/leaves/{leaveId}/hr-cancel")
+    @PreAuthorize("hasAuthority('workforce.attendance.manage')")
+    public ResponseEntity<ApiResponse<LeaveDto>> cancelLeaveByHr(
+            @PathVariable UUID leaveId,
+            @AuthenticationPrincipal UserPrincipal principal) {
+        return ResponseEntity.ok(ApiResponse.ok("Leave request cancelled", attendanceService.cancelLeaveByHr(leaveId, principal)));
     }
 
     @GetMapping("/attendance/leaves/balances")

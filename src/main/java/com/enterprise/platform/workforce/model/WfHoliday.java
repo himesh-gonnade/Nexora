@@ -39,4 +39,21 @@ public class WfHoliday extends BaseEntity {
 
     @Column(name = "applicable_department_ids", columnDefinition = "TEXT")
     private String applicableDepartmentIds;
+
+    @Column(name = "recurrence_type", nullable = false, length = 20)
+    @Builder.Default
+    private String recurrenceType = "ONE_TIME";
+
+    @Column(name = "parent_holiday_id")
+    private java.util.UUID parentHolidayId;
+
+    @Column(name = "is_override", nullable = false)
+    @Builder.Default
+    private boolean override = false;
+
+    @Column(name = "recurrence_month")
+    private Integer recurrenceMonth;
+
+    @Column(name = "recurrence_day")
+    private Integer recurrenceDay;
 }

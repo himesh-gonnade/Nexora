@@ -13,4 +13,6 @@ public interface WfHolidayRepository extends JpaRepository<WfHoliday, UUID> {
     List<WfHoliday> findAllByCompanyIdAndHolidayDateBetweenOrderByHolidayDateAsc(UUID companyId, LocalDate from, LocalDate to);
     Optional<WfHoliday> findByCompanyIdAndHolidayDate(UUID companyId, LocalDate date);
     Optional<WfHoliday> findByIdAndCompanyId(UUID id, UUID companyId);
+    List<WfHoliday> findAllByCompanyIdAndRecurrenceTypeAndParentHolidayIdIsNull(UUID companyId, String recurrenceType);
+    boolean existsByCompanyIdAndParentHolidayIdAndHolidayDateBetween(UUID companyId, UUID parentHolidayId, LocalDate from, LocalDate to);
 }

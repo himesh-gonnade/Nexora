@@ -63,6 +63,7 @@ class CorporateResignationWorkflowUnitTests {
     @Mock private AssetRepository assetRepository;
     @Mock private AssetHistoryRepository assetHistoryRepository;
     @Mock private AssetService assetService;
+    @Mock private com.enterprise.platform.assets.repo.AssetDamageRepository assetDamageRepository;
     @Mock private AuditService auditService;
     @Mock private WfPayrollRecordRepository payrollRecordRepository;
     @Mock private WfPayrollAdjustmentRepository payrollAdjustmentRepository;
@@ -90,7 +91,7 @@ class CorporateResignationWorkflowUnitTests {
                 inspectionRepository, recoveryRepository, recoveryTransactionRepository,
                 notificationRepository, notificationService,
                 resignationRepository, exitInterviewRepository, finalSettlementRepository, documentRepository,
-                assetAllocationRepository, assetRepository, assetHistoryRepository,
+                assetAllocationRepository, assetRepository, assetDamageRepository, assetHistoryRepository,
                 assetService, auditService, payrollRecordRepository, payrollAdjustmentRepository
         );
         resignationService = new ResignationService(

@@ -52,6 +52,8 @@ export const HolidayManagementPage: React.FC = () => {
   const [hType, setHType] = useState('PUBLIC');
   const [hOptional, setHOptional] = useState(false);
   const [hDeptIds, setHDeptIds] = useState<string[]>([]);
+  const [hRecurrence, setHRecurrence] = useState<'ONE_TIME' | 'EVERY_YEAR'>('ONE_TIME');
+  const [hApplyFuture, setHApplyFuture] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // Confirm Cancel / Delete
@@ -62,7 +64,7 @@ export const HolidayManagementPage: React.FC = () => {
     setLoading(true);
     try {
       const [hols, depts] = await Promise.all([
-        workforceApi.listHolidays(),
+        workforceApi.listHolidays(selectedYear),
         platformApi.listDepartments().catch(() => [] as Department[]),
       ]);
       setHolidays(hols);
@@ -72,7 +74,7 @@ export const HolidayManagementPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [selectedYear]);
 
   useEffect(() => {
     void loadData();
@@ -127,6 +129,8 @@ export const HolidayManagementPage: React.FC = () => {
     setHType('PUBLIC');
     setHOptional(false);
     setHDeptIds([]);
+    setHRecurrence('ONE_TIME');
+    setHApplyFuture(false);
     setFormOpen(true);
   };
 
@@ -138,6 +142,8 @@ export const HolidayManagementPage: React.FC = () => {
     setHType(h.holidayType || 'PUBLIC');
     setHOptional(h.optional);
     setHDeptIds(h.applicableDepartmentIds || []);
+    setHRecurrence(h.recurrenceType === 'EVERY_YEAR' ? 'EVERY_YEAR' : 'ONE_TIME');
+    setHApplyFuture(false);
     setFormOpen(true);
   };
 
@@ -155,6 +161,8 @@ export const HolidayManagementPage: React.FC = () => {
         optional: hOptional || hType === 'OPTIONAL',
         status: 'ACTIVE',
         applicableDepartmentIds: hDeptIds.length > 0 ? hDeptIds : undefined,
+        recurrenceType: hRecurrence,
+        applyToFutureOccurrences: hApplyFuture,
       });
       setToast({ type: 'success', text: editingId ? 'Holiday updated' : 'Holiday added' });
       setFormOpen(false);
@@ -394,6 +402,18 @@ export const HolidayManagementPage: React.FC = () => {
                               <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] font-medium">
                                 {h.holidayType || (h.optional ? 'OPTIONAL' : 'PUBLIC')}
                               </span>
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${
+                                h.recurrenceType === 'EVERY_YEAR'
+                                  ? 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                                  : 'bg-slate-100 text-slate-600'
+                              }`}>
+                                {h.recurrenceType === 'EVERY_YEAR' ? 'Every Year' : 'Only This Year'}
+                              </span>
+                              {h.override && (
+                                <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-medium">
+                                  Year Override
+                                </span>
+                              )}
                             </div>
                             {h.description && <p className="text-xs text-slate-600">{h.description}</p>}
                             <div className="text-[11px] text-slate-500">
@@ -469,6 +489,27 @@ export const HolidayManagementPage: React.FC = () => {
                     <option value="REGIONAL">Regional Holiday</option>
                   </select>
                 </div>
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Holiday Recurrence</label>
+                <select
+                  value={hRecurrence}
+                  onChange={(e) => setHRecurrence(e.target.value as 'ONE_TIME' | 'EVERY_YEAR')}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white"
+                >
+                  <option value="ONE_TIME">Only This Year (One-Time)</option>
+                  <option value="EVERY_YEAR">Every Year (Recurring Annually)</option>
+                </select>
+                {editingId && hRecurrence === 'EVERY_YEAR' && (
+                  <label className="mt-1.5 inline-flex items-center gap-2 text-[11px] text-slate-600">
+                    <input
+                      type="checkbox"
+                      checked={hApplyFuture}
+                      onChange={(e) => setHApplyFuture(e.target.checked)}
+                    />
+                    Apply changes to all future non-overridden occurrences
+                  </label>
+                )}
               </div>
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Holiday Name *</label>

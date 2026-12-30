@@ -338,6 +338,8 @@ public final class WorkforceDtos {
         private String holidayType;
         private String status;
         private List<UUID> applicableDepartmentIds;
+        private String recurrenceType;
+        private boolean applyToFutureOccurrences;
 
         public SaveHolidayRequest(LocalDate holidayDate, String name, boolean optional) {
             this.holidayDate = holidayDate;
@@ -356,6 +358,9 @@ public final class WorkforceDtos {
         private String holidayType;
         private String status;
         private List<UUID> applicableDepartmentIds;
+        private String recurrenceType;
+        private UUID parentHolidayId;
+        private boolean override;
     }
 
     @Data @NoArgsConstructor @AllArgsConstructor
@@ -385,10 +390,43 @@ public final class WorkforceDtos {
     @Data @Builder @NoArgsConstructor @AllArgsConstructor
     public static class LeaveBalanceDto {
         private String leaveType;
+        private String displayName;
+        private String allocationPeriod;
         private int annualAllowance;
         private long usedDays;
         private long pendingDays;
         private long remainingDays;
+        private BigDecimal creditedDays;
+        private BigDecimal consumedDays;
+        private BigDecimal pendingBalanceDays;
+        private BigDecimal availableDays;
+        private BigDecimal carriedForwardDays;
+        private BigDecimal expiredDays;
+        private BigDecimal encashedDays;
+        private BigDecimal maxAccumulation;
+    }
+
+    @Data @Builder @NoArgsConstructor @AllArgsConstructor
+    public static class LeavePolicyDto {
+        private UUID id;
+        @NotBlank private String leaveType;
+        @NotBlank private String displayName;
+        @NotBlank private String allocationPeriod; // ANNUAL, MONTHLY, CUSTOM
+        @NotNull @DecimalMin("0.00") private BigDecimal quotaAmount;
+        private Integer customPeriodMonths;
+        private boolean prorateOnJoinExit;
+        private boolean carryForwardEnabled;
+        @DecimalMin("0.00") private BigDecimal maxCarryForward;
+        private BigDecimal maxAccumulation;
+        private Integer expiryMonths;
+        private boolean encashmentEnabled;
+        @DecimalMin("0.00") private BigDecimal maxEncashmentDays;
+        private boolean active;
+    }
+
+    @Data @NoArgsConstructor @AllArgsConstructor
+    public static class SaveLeavePoliciesRequest {
+        @NotNull private List<LeavePolicyDto> policies;
     }
 
     @Data @Builder @NoArgsConstructor @AllArgsConstructor

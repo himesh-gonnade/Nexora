@@ -8,6 +8,7 @@ import com.enterprise.platform.assets.model.AssetEnums.AssetCondition;
 import com.enterprise.platform.assets.model.AssetEnums.AssetStatus;
 import com.enterprise.platform.assets.model.AssetHistory;
 import com.enterprise.platform.assets.repo.AssetAllocationRepository;
+import com.enterprise.platform.assets.repo.AssetDamageRepository;
 import com.enterprise.platform.assets.repo.AssetHistoryRepository;
 import com.enterprise.platform.assets.repo.AssetRepository;
 import com.enterprise.platform.assets.service.AssetService;
@@ -86,6 +87,7 @@ public class OffboardingService {
     private final OffboardingDocumentRepository documentRepository;
     private final AssetAllocationRepository assetAllocationRepository;
     private final AssetRepository assetRepository;
+    private final AssetDamageRepository assetDamageRepository;
     private final AssetHistoryRepository assetHistoryRepository;
     private final AssetService assetService;
     private final AuditService auditService;
@@ -1741,6 +1743,44 @@ public class OffboardingService {
             throw ApiException.badRequest("Final settlement must be approved before marking as paid");
         }
         User actorUser = userRepository.findById(actor.getId()).orElse(null);
+
+        // Settle all approved outstanding asset recoveries included in this final settlement so they cannot be deducted again
+        List<OffboardingAssetRecovery> caseRecoveries = recoveryRepository.findAllByOffboardingCaseIdOrderByCreatedAtAsc(caseId);
+        for (OffboardingAssetRecovery rec : caseRecoveries) {
+            if (isRecoveryIncludedInSettlement(rec, fs.getPayrollRecordId()) && rec.getPaymentStatus() != RecoveryPaymentStatus.PAID) {
+                rec.setChargeStatus(RecoveryChargeStatus.SETTLED);
+                rec.setPaymentStatus(RecoveryPaymentStatus.PAID);
+                rec.setRecoveryMethod(RecoveryMethod.FINAL_SETTLEMENT);
+                rec.setSettledBy(actorUser);
+                rec.setSettledAt(Instant.now());
+                rec.setRecoveryDate(req.getPaymentDate());
+                rec.setSettlementReference(req.getTransactionReference().trim());
+                rec.setUpdatedBy(actor.getId());
+                recoveryRepository.save(rec);
+
+                recoveryTransactionRepository.save(OffboardingRecoveryTransaction.builder()
+                        .company(c.getCompany())
+                        .recovery(rec)
+                        .recoveryMethod(RecoveryMethod.FINAL_SETTLEMENT)
+                        .amount(rec.getRecoveryAmount())
+                        .transactionReference(req.getTransactionReference().trim())
+                        .notes("Settled via Full & Final Settlement")
+                        .recordedBy(actorUser)
+                        .recordedAt(Instant.now())
+                        .build());
+
+                if (rec.getDamageId() != null) {
+                    assetDamageRepository.findByIdAndCompanyId(rec.getDamageId(), companyId).ifPresent(dmg -> {
+                        dmg.setRecoveryStatus(com.enterprise.platform.assets.model.AssetEnums.DamageRecoveryStatus.SETTLED_IN_FNF);
+                        dmg.setRecoveryPaymentMethod("FINAL_SETTLEMENT");
+                        dmg.setRecoveryPaymentRef(req.getTransactionReference().trim());
+                        dmg.setRecoveryPaidAt(Instant.now());
+                        assetDamageRepository.save(dmg);
+                    });
+                }
+            }
+        }
+
         fs.setStatus(FinalSettlementStatus.PAID);
         fs.setPaidBy(actorUser);
         fs.setPaymentDate(req.getPaymentDate());
@@ -1760,24 +1800,74 @@ public class OffboardingService {
         return toSettlementDto(saved);
     }
 
+    private boolean isRecoveryIncludedInSettlement(OffboardingAssetRecovery r, UUID payrollRecordId) {
+        if (r == null) return false;
+        // Already paid (e.g. direct payment) or waived/adjusted -> never deduct again
+        if (r.getPaymentStatus() == RecoveryPaymentStatus.PAID
+                || r.getPaymentStatus() == RecoveryPaymentStatus.ADJUSTED
+                || r.getChargeStatus() == RecoveryChargeStatus.WAIVED_ADJUSTED) {
+            return false;
+        }
+        // Already deducted in the linked payroll record -> avoid double counting
+        if (r.getRecoveryMethod() == RecoveryMethod.SALARY_DEDUCTION
+                && r.getPayrollRecordId() != null
+                && r.getPayrollRecordId().equals(payrollRecordId)) {
+            return false;
+        }
+        // Approved outstanding recovery or marked for final settlement (not yet paid)
+        return r.getChargeStatus() == RecoveryChargeStatus.APPROVED
+                || (r.getChargeStatus() == RecoveryChargeStatus.SETTLED
+                && r.getRecoveryMethod() == RecoveryMethod.FINAL_SETTLEMENT);
+    }
+
     private void syncSettlementAssetRecoveries(OffboardingFinalSettlement fs, UUID caseId) {
-        List<OffboardingAssetRecovery> recs = recoveryRepository.findAllByOffboardingCaseIdOrderByCreatedAtAsc(caseId);
-        BigDecimal settledCharges = BigDecimal.ZERO;
+        if (fs.getStatus() == FinalSettlementStatus.PAID) {
+            return;
+        }
+        UUID companyId = fs.getCompany().getId();
+        UUID membershipId = fs.getMembership().getId();
+        List<OffboardingAssetRecovery> recs = new ArrayList<>(recoveryRepository.findAllByOffboardingCaseIdOrderByCreatedAtAsc(caseId));
+        Set<UUID> linkedDamageIds = recs.stream().map(OffboardingAssetRecovery::getDamageId).filter(id -> id != null).collect(Collectors.toSet());
+        Set<UUID> linkedAllocIds = recs.stream().map(r -> r.getAllocation() != null ? r.getAllocation().getId() : null).filter(id -> id != null).collect(Collectors.toSet());
+
+        // Automatically import approved employee-liable asset damages from Asset Management if not already linked
+        List<com.enterprise.platform.assets.model.AssetDamage> approvedDamages = assetDamageRepository
+                .findAllByCompanyIdAndMembershipIdAndEmployeeLiableTrueAndRecoveryStatus(
+                        companyId, membershipId, com.enterprise.platform.assets.model.AssetEnums.DamageRecoveryStatus.APPROVED);
+        for (com.enterprise.platform.assets.model.AssetDamage dmg : approvedDamages) {
+            if (linkedDamageIds.contains(dmg.getId())) continue;
+            if (dmg.getAllocation() != null && linkedAllocIds.contains(dmg.getAllocation().getId())) continue;
+            if (dmg.getApprovedRecoveryAmount().compareTo(BigDecimal.ZERO) <= 0) continue;
+            if (dmg.getAllocation() == null) continue;
+            OffboardingAssetRecovery imported = recoveryRepository.save(OffboardingAssetRecovery.builder()
+                    .company(fs.getCompany())
+                    .offboardingCase(fs.getOffboardingCase())
+                    .asset(dmg.getAsset())
+                    .allocation(dmg.getAllocation())
+                    .membership(fs.getMembership())
+                    .damageId(dmg.getId())
+                    .reason(RecoveryReason.DAMAGED)
+                    .description("Asset Damage " + dmg.getDamageCode() + ": " + dmg.getDamageDescription())
+                    .originalAssetValue(dmg.getAsset().getPurchaseCost() != null ? dmg.getAsset().getPurchaseCost() : BigDecimal.ZERO)
+                    .estimatedRepairCost(BigDecimal.ZERO)
+                    .recoveryAmount(dmg.getApprovedRecoveryAmount())
+                    .chargeStatus(RecoveryChargeStatus.APPROVED)
+                    .paymentStatus(RecoveryPaymentStatus.PENDING)
+                    .build());
+            recs.add(imported);
+            linkedDamageIds.add(dmg.getId());
+        }
+
+        BigDecimal outstandingCharges = BigDecimal.ZERO;
         BigDecimal pendingCharges = BigDecimal.ZERO;
         for (OffboardingAssetRecovery r : recs) {
-            if (r.getChargeStatus() == RecoveryChargeStatus.SETTLED) {
-                // Only add non-payroll-deducted or direct recovery charges separately from payroll deductions to avoid double counting
-                if (r.getRecoveryMethod() == RecoveryMethod.SALARY_DEDUCTION && r.getPayrollRecordId() != null
-                        && r.getPayrollRecordId().equals(fs.getPayrollRecordId())) {
-                    // Already reflected in payrollRecord.netSalary
-                    continue;
-                }
-                settledCharges = settledCharges.add(r.getRecoveryAmount());
-            } else if (r.getChargeStatus() == RecoveryChargeStatus.PENDING_APPROVAL || r.getChargeStatus() == RecoveryChargeStatus.APPROVED) {
+            if (isRecoveryIncludedInSettlement(r, fs.getPayrollRecordId())) {
+                outstandingCharges = outstandingCharges.add(r.getRecoveryAmount());
+            } else if (r.getChargeStatus() == RecoveryChargeStatus.PENDING_APPROVAL) {
                 pendingCharges = pendingCharges.add(r.getRecoveryAmount());
             }
         }
-        fs.setAssetRecoveryCharges(settledCharges);
+        fs.setAssetRecoveryCharges(outstandingCharges);
         fs.setPendingUnverifiedCharges(pendingCharges);
     }
 
@@ -1839,6 +1929,144 @@ public class OffboardingService {
         return toDocumentDto(saved);
     }
 
+    @Transactional
+    public OffboardingDocumentDto uploadDocument(
+            UUID caseId,
+            MultipartFile file,
+            String title,
+            String description,
+            String category,
+            LocalDate uploadDate,
+            UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        OffboardingCase c = caseRepository.findByIdAndCompanyId(caseId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Off-boarding case not found"));
+        byte[] bytes = validateAndReadDocumentFile(file);
+        String cleanTitle = title != null && !title.isBlank() ? title.trim() : sanitizeFilename(file.getOriginalFilename());
+        if (cleanTitle.length() > 200) cleanTitle = cleanTitle.substring(0, 200);
+        String cleanCategory = category != null && !category.isBlank() ? category.trim() : "General";
+        LocalDate effectiveDate = uploadDate != null ? uploadDate : LocalDate.now();
+        User actorUser = userRepository.findById(actor.getId()).orElse(null);
+
+        OffboardingDocument saved = documentRepository.save(OffboardingDocument.builder()
+                .company(c.getCompany())
+                .offboardingCase(c)
+                .resignationRequest(c.getResignationRequestId() != null ? resignationRepository.findById(c.getResignationRequestId()).orElse(null) : null)
+                .documentType(ExitDocumentType.CUSTOM_UPLOAD)
+                .title(cleanTitle)
+                .description(description != null && !description.isBlank() ? description.trim() : null)
+                .category(cleanCategory)
+                .uploadDate(effectiveDate)
+                .filename(sanitizeFilename(file.getOriginalFilename()))
+                .contentType(resolveDocumentContentType(file))
+                .fileData(bytes)
+                .fileSize((long) bytes.length)
+                .uploaded(true)
+                .generatedBy(actorUser)
+                .generatedAt(Instant.now())
+                .build());
+
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "OFFBOARDING_DOCUMENT_UPLOADED", "OFFBOARDING_DOCUMENT", saved.getId().toString(),
+                "Uploaded document '" + saved.getTitle() + "' (" + saved.getCategory() + ") for " + c.getEmployeeName(), null);
+        return toDocumentDto(saved);
+    }
+
+    @Transactional
+    public OffboardingDocumentDto replaceDocument(
+            UUID documentId,
+            MultipartFile file,
+            String title,
+            String description,
+            String category,
+            LocalDate uploadDate,
+            UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        OffboardingDocument doc = documentRepository.findByIdAndCompanyId(documentId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Exit document not found"));
+        byte[] bytes = validateAndReadDocumentFile(file);
+        if (title != null && !title.isBlank()) {
+            String t = title.trim();
+            doc.setTitle(t.length() > 200 ? t.substring(0, 200) : t);
+        }
+        if (description != null) {
+            doc.setDescription(description.isBlank() ? null : description.trim());
+        }
+        if (category != null && !category.isBlank()) {
+            doc.setCategory(category.trim());
+        }
+        if (uploadDate != null) {
+            doc.setUploadDate(uploadDate);
+        } else if (doc.getUploadDate() == null) {
+            doc.setUploadDate(LocalDate.now());
+        }
+        doc.setFilename(sanitizeFilename(file.getOriginalFilename()));
+        doc.setContentType(resolveDocumentContentType(file));
+        doc.setFileData(bytes);
+        doc.setFileSize((long) bytes.length);
+        doc.setContentText(null);
+        doc.setUploaded(true);
+        doc.setReplacedBy(actor.getId());
+        doc.setReplacedAt(Instant.now());
+        doc.setUpdatedBy(actor.getId());
+        OffboardingDocument saved = documentRepository.save(doc);
+
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "OFFBOARDING_DOCUMENT_REPLACED", "OFFBOARDING_DOCUMENT", saved.getId().toString(),
+                "Replaced document '" + saved.getTitle() + "' with file " + saved.getFilename(), null);
+        return toDocumentDto(saved);
+    }
+
+    @Transactional
+    public void deleteDocument(UUID documentId, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        OffboardingDocument doc = documentRepository.findByIdAndCompanyId(documentId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Exit document not found"));
+        String title = doc.getTitle();
+        String caseCode = doc.getOffboardingCase() != null ? doc.getOffboardingCase().getEmployeeName() : "";
+        documentRepository.delete(doc);
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "OFFBOARDING_DOCUMENT_DELETED", "OFFBOARDING_DOCUMENT", documentId.toString(),
+                "Deleted document '" + title + "'" + (!caseCode.isEmpty() ? " for " + caseCode : ""), null);
+    }
+
+    private byte[] validateAndReadDocumentFile(MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw ApiException.badRequest("Please select a non-empty file to upload");
+        }
+        if (file.getSize() > 10L * 1024 * 1024) {
+            throw ApiException.badRequest("File size exceeds 10MB limit");
+        }
+        String original = file.getOriginalFilename() != null ? file.getOriginalFilename().toLowerCase(Locale.ROOT) : "";
+        boolean allowedExt = original.endsWith(".pdf") || original.endsWith(".doc") || original.endsWith(".docx")
+                || original.endsWith(".jpg") || original.endsWith(".jpeg") || original.endsWith(".png");
+        if (!allowedExt) {
+            throw ApiException.badRequest("Unsupported file format. Allowed formats: PDF, DOC, DOCX, JPG, JPEG, PNG");
+        }
+        try {
+            return file.getBytes();
+        } catch (java.io.IOException e) {
+            throw ApiException.badRequest("Failed to read uploaded document file");
+        }
+    }
+
+    private String sanitizeFilename(String filename) {
+        if (filename == null || filename.isBlank()) return "document";
+        return filename.replaceAll("[^a-zA-Z0-9._-]", "_");
+    }
+
+    private String resolveDocumentContentType(MultipartFile file) {
+        String ct = file.getContentType();
+        if (ct != null && !ct.isBlank()) return ct;
+        String name = file.getOriginalFilename() != null ? file.getOriginalFilename().toLowerCase(Locale.ROOT) : "";
+        if (name.endsWith(".pdf")) return "application/pdf";
+        if (name.endsWith(".doc")) return "application/msword";
+        if (name.endsWith(".docx")) return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        if (name.endsWith(".png")) return "image/png";
+        if (name.endsWith(".jpg") || name.endsWith(".jpeg")) return "image/jpeg";
+        return "application/octet-stream";
+    }
+
     @Transactional(readOnly = true)
     public HiringService.ResumeFilePayload downloadDocument(UUID documentId, UserPrincipal actor, boolean canViewAll) {
         UUID companyId = TenantContext.requireCompanyId();
@@ -1848,8 +2076,11 @@ public class OffboardingService {
         if (!canViewAll && !isOwner) {
             throw ApiException.forbidden("Not authorized to download this exit document");
         }
+        byte[] data = doc.getFileData() != null
+                ? doc.getFileData()
+                : (doc.getContentText() != null ? doc.getContentText().getBytes(java.nio.charset.StandardCharsets.UTF_8) : new byte[0]);
         return new HiringService.ResumeFilePayload(
-                doc.getContentText().getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                data,
                 doc.getFilename(),
                 doc.getContentType());
     }
@@ -2111,6 +2342,7 @@ public class OffboardingService {
                 && c.getStatus() != OffboardingStatus.CANCELLED;
 
         Map<UUID, OffboardingAssetRecovery> recByReturnId = recoveries.stream()
+                .filter(r -> r.getAssetReturn() != null)
                 .collect(Collectors.toMap(r -> r.getAssetReturn().getId(), r -> r, (a, b) -> a));
 
         LocalDate effLwd = c.getApprovedLastWorkingDay() != null ? c.getApprovedLastWorkingDay() : c.getProposedLastWorkingDay();
@@ -2120,9 +2352,28 @@ public class OffboardingService {
         ExitInterviewDto exitInterviewDto = includeDetails
                 ? exitInterviewRepository.findByOffboardingCaseId(c.getId()).map(ei -> toExitInterviewDto(ei, true)).orElse(null)
                 : null;
-        FinalSettlementDto settlementDto = includeDetails
-                ? finalSettlementRepository.findByOffboardingCaseId(c.getId()).map(this::toSettlementDto).orElse(null)
-                : null;
+        FinalSettlementDto settlementDto = null;
+        if (includeDetails) {
+            OffboardingFinalSettlement existingFs = finalSettlementRepository.findByOffboardingCaseId(c.getId()).orElse(null);
+            if (existingFs != null) {
+                if (existingFs.getStatus() == FinalSettlementStatus.DRAFT || existingFs.getStatus() == FinalSettlementStatus.PENDING_APPROVAL) {
+                    syncSettlementAssetRecoveries(existingFs, c.getId());
+                    recomputeSettlementNet(existingFs);
+                }
+                settlementDto = toSettlementDto(existingFs);
+            } else {
+                OffboardingFinalSettlement preview = OffboardingFinalSettlement.builder()
+                        .company(c.getCompany())
+                        .offboardingCase(c)
+                        .membership(c.getMembership())
+                        .noticePeriodRecovery(c.getNoticeBuyoutAmount() != null ? c.getNoticeBuyoutAmount() : BigDecimal.ZERO)
+                        .status(FinalSettlementStatus.DRAFT)
+                        .build();
+                syncSettlementAssetRecoveries(preview, c.getId());
+                recomputeSettlementNet(preview);
+                settlementDto = toSettlementDto(preview);
+            }
+        }
         List<OffboardingDocumentDto> docsDto = includeDetails
                 ? documentRepository.findAllByOffboardingCaseIdOrderByGeneratedAtDesc(c.getId()).stream().map(this::toDocumentDto).toList()
                 : null;
@@ -2219,9 +2470,47 @@ public class OffboardingService {
     }
 
     private FinalSettlementDto toSettlementDto(OffboardingFinalSettlement fs) {
+        UUID caseId = fs.getOffboardingCase().getId();
+        List<OffboardingAssetRecovery> recs = recoveryRepository.findAllByOffboardingCaseIdOrderByCreatedAtAsc(caseId);
+        List<SettlementRecoveryItemDto> breakdown = recs.stream().map(r -> {
+            boolean included = isRecoveryIncludedInSettlement(r, fs.getPayrollRecordId());
+            if (fs.getStatus() == FinalSettlementStatus.PAID && r.getRecoveryMethod() == RecoveryMethod.FINAL_SETTLEMENT) {
+                included = true;
+            }
+            String note;
+            if (r.getPaymentStatus() == RecoveryPaymentStatus.PAID && r.getRecoveryMethod() != RecoveryMethod.FINAL_SETTLEMENT) {
+                note = "Already paid via " + (r.getRecoveryMethod() != null ? r.getRecoveryMethod().name().replace('_', ' ') : "direct payment") + " (not deducted again)";
+            } else if (r.getChargeStatus() == RecoveryChargeStatus.WAIVED_ADJUSTED || r.getPaymentStatus() == RecoveryPaymentStatus.ADJUSTED) {
+                note = "Waived / adjusted (not deducted)";
+            } else if (r.getChargeStatus() == RecoveryChargeStatus.PENDING_APPROVAL) {
+                note = "Pending approval";
+            } else if (r.getRecoveryMethod() == RecoveryMethod.SALARY_DEDUCTION && r.getPayrollRecordId() != null && r.getPayrollRecordId().equals(fs.getPayrollRecordId())) {
+                note = "Already deducted in linked payroll record";
+            } else if (included) {
+                note = "Included in Final Settlement";
+            } else {
+                note = r.getChargeStatus().name();
+            }
+            return SettlementRecoveryItemDto.builder()
+                    .recoveryId(r.getId())
+                    .assetId(r.getAsset().getId())
+                    .assetCode(r.getAsset().getAssetCode())
+                    .assetName(r.getAsset().getName())
+                    .condition(r.getAsset().getCondition() != null ? r.getAsset().getCondition().name() : null)
+                    .reason(r.getReason())
+                    .originalAssetValue(r.getOriginalAssetValue())
+                    .recoveryAmount(r.getRecoveryAmount())
+                    .chargeStatus(r.getChargeStatus())
+                    .paymentStatus(r.getPaymentStatus())
+                    .recoveryMethod(r.getRecoveryMethod())
+                    .includedInSettlement(included)
+                    .statusNote(note)
+                    .build();
+        }).toList();
+
         return FinalSettlementDto.builder()
                 .id(fs.getId())
-                .offboardingCaseId(fs.getOffboardingCase().getId())
+                .offboardingCaseId(caseId)
                 .payrollRecordId(fs.getPayrollRecordId())
                 .outstandingSalary(fs.getOutstandingSalary())
                 .unpaidSalary(fs.getUnpaidSalary())
@@ -2240,6 +2529,7 @@ public class OffboardingService {
                 .paidByName(fs.getPaidBy() != null ? fs.getPaidBy().getFullName() : null)
                 .paymentDate(fs.getPaymentDate())
                 .transactionReference(fs.getTransactionReference())
+                .assetRecoveryBreakdown(breakdown)
                 .build();
     }
 
@@ -2250,10 +2540,16 @@ public class OffboardingService {
                 .resignationRequestId(d.getResignationRequest() != null ? d.getResignationRequest().getId() : null)
                 .documentType(d.getDocumentType())
                 .title(d.getTitle())
+                .description(d.getDescription())
+                .category(d.getCategory())
+                .uploadDate(d.getUploadDate() != null ? d.getUploadDate() : (d.getGeneratedAt() != null ? d.getGeneratedAt().atZone(java.time.ZoneOffset.UTC).toLocalDate() : null))
                 .filename(d.getFilename())
                 .contentType(d.getContentType())
+                .fileSize(d.getFileSize() != null ? d.getFileSize() : (d.getContentText() != null ? (long) d.getContentText().length() : 0L))
+                .uploaded(d.isUploaded())
                 .generatedByName(d.getGeneratedBy() != null ? d.getGeneratedBy().getFullName() : null)
                 .generatedAt(d.getGeneratedAt())
+                .replacedAt(d.getReplacedAt())
                 .build();
     }
 

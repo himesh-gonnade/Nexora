@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeftRight,
   CheckCircle2,
+  ChevronDown,
   Download,
   History,
   Laptop,
@@ -11,6 +13,7 @@ import {
   RotateCcw,
   Search,
   Trash2,
+  Upload,
   UserCheck,
   Wrench,
   X,
@@ -20,6 +23,7 @@ import { assetsApi } from '../../api/assetsApi';
 import { ScrollableTableWrapper } from '../common/ScrollableTableWrapper';
 import { ConfirmDeleteModal } from '../ConfirmDeleteModal';
 import { workforceApi } from '../../api/workforceApi';
+import { platformApi } from '../../api/platformApi';
 import { formatStatusLabel, getStatusBadgeClass } from '../onboarding/onboardingUtils';
 import { ASSET_CATEGORIES, CategoryAssetSelector } from './CategoryAssetSelector';
 import type {
@@ -27,15 +31,21 @@ import type {
   AssetCategory,
   AssetCategoryRecord,
   AssetCondition,
+  AssetDamageItem,
   AssetDashboard,
   AssetHistoryItem,
   AssetItem,
   AssetMaintenanceItem,
   AssetStatus,
   CategoryAvailability,
+  DamageSeverity,
+  DamageStatus,
+  EmployeeAssetGroup,
+  MaintenanceDocumentType,
   MaintenanceStatus,
   MaintenanceType,
 } from '../../types/assets';
+import type { Department } from '../../types/platform';
 import type { WfEmployeeOption } from '../../types/workforce';
 
 interface Props {
@@ -53,15 +63,63 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
   const canAllocate = hasPerm('assets.allocate') || canManage;
   const canMaint = hasPerm('assets.maintenance') || canManage;
 
-  const [tab, setTab] = useState<'overview' | 'all' | 'allocation' | 'employee' | 'maintenance' | 'history' | 'categories'>('overview');
+  const [tab, setTab] = useState<'overview' | 'all' | 'allocation' | 'employee' | 'damages' | 'maintenance' | 'history' | 'categories'>('overview');
   const [dashboard, setDashboard] = useState<AssetDashboard | null>(null);
   const [assets, setAssets] = useState<AssetItem[]>([]);
   const [categories, setCategories] = useState<AssetCategoryRecord[]>([]);
   const [allocations, setAllocations] = useState<AssetAllocationItem[]>([]);
   const [maintenance, setMaintenance] = useState<AssetMaintenanceItem[]>([]);
+  const [damages, setDamages] = useState<AssetDamageItem[]>([]);
+  const [employeeGroups, setEmployeeGroups] = useState<EmployeeAssetGroup[]>([]);
+  const [departments, setDepartments] = useState<Department[]>([]);
   const [history, setHistory] = useState<AssetHistoryItem[]>([]);
   const [employees, setEmployees] = useState<WfEmployeeOption[]>([]);
   const [loading, setLoading] = useState(true);
+
+  // Employee-wise grouped view state
+  const [expandedEmpKeys, setExpandedEmpKeys] = useState<Record<string, boolean>>({});
+  const [empSearch, setEmpSearch] = useState('');
+  const [empDeptFilter, setEmpDeptFilter] = useState('');
+  const [empStatusFilter, setEmpStatusFilter] = useState('ALL');
+
+  // Damages state
+  const [dmgSearch, setDmgSearch] = useState('');
+  const [dmgStatusFilter, setDmgStatusFilter] = useState<'' | DamageStatus>('');
+  const [dmgAssetId, setDmgAssetId] = useState('');
+  const [dmgEmpId, setDmgEmpId] = useState('');
+  const [dmgSeverity, setDmgSeverity] = useState<DamageSeverity>('MEDIUM');
+  const [dmgDate, setDmgDate] = useState(new Date().toISOString().slice(0, 10));
+  const [dmgDesc, setDmgDesc] = useState('');
+  const [dmgLiable, setDmgLiable] = useState(false);
+  const [dmgEstRecovery, setDmgEstRecovery] = useState('0');
+  const [dmgEvidence, setDmgEvidence] = useState<File | null>(null);
+  const [dmgSubmitting, setDmgSubmitting] = useState(false);
+
+  // Assess / Pay / Send for Repair modals
+  const [assessTarget, setAssessTarget] = useState<AssetDamageItem | null>(null);
+  const [assessStatus, setAssessStatus] = useState<DamageStatus>('UNDER_REVIEW');
+  const [assessLiable, setAssessLiable] = useState(false);
+  const [assessEstAmt, setAssessEstAmt] = useState('0');
+  const [assessAppAmt, setAssessAppAmt] = useState('0');
+  const [assessNotes, setAssessNotes] = useState('');
+
+  const [payDmgTarget, setPayDmgTarget] = useState<AssetDamageItem | null>(null);
+  const [payDmgMethod, setPayDmgMethod] = useState('DIRECT_PAYMENT');
+  const [payDmgRef, setPayDmgRef] = useState('');
+  const [payDmgNotes, setPayDmgNotes] = useState('');
+
+  const [repairTarget, setRepairTarget] = useState<AssetDamageItem | null>(null);
+  const [repVendor, setRepVendor] = useState('');
+  const [repContact, setRepContact] = useState('');
+  const [repDesc, setRepDesc] = useState('');
+  const [repCost, setRepCost] = useState('0');
+  const [repExpectedDate, setRepExpectedDate] = useState('');
+
+  // Maintenance document upload
+  const [maintDocTargetId, setMaintDocTargetId] = useState<string | null>(null);
+  const [maintDocType, setMaintDocType] = useState<MaintenanceDocumentType>('QUOTATION');
+  const [maintDocTitle, setMaintDocTitle] = useState('');
+  const [maintDocFile, setMaintDocFile] = useState<File | null>(null);
 
   // Category Management State
   const [newCatName, setNewCatName] = useState('');
@@ -136,7 +194,7 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [dash, list, cats, allocs, maint, hist, emps] = await Promise.all([
+      const [dash, list, cats, allocs, maint, hist, emps, dmgs, depts, groups] = await Promise.all([
         assetsApi.getDashboard(),
         assetsApi.listAssets({
           search: search || undefined,
@@ -149,6 +207,17 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
         assetsApi.listMaintenance(),
         assetsApi.listHistory(histAssetId || undefined),
         workforceApi.listEmployees().catch(() => []),
+        assetsApi.listDamages({
+          status: dmgStatusFilter || undefined,
+          search: dmgSearch.trim() || undefined,
+        }).catch(() => [] as AssetDamageItem[]),
+        platformApi.listDepartments().catch(() => [] as Department[]),
+        assetsApi.getEmployeeAssetGroups({
+          search: empSearch.trim() || undefined,
+          departmentId: empDeptFilter || undefined,
+          membershipId: empFilterId || undefined,
+          status: empStatusFilter !== 'ALL' ? empStatusFilter : undefined,
+        }).catch(() => [] as EmployeeAssetGroup[]),
       ]);
       setDashboard(dash);
       setAssets(list);
@@ -157,12 +226,15 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
       setMaintenance(maint);
       setHistory(hist);
       setEmployees(emps);
+      setDamages(dmgs);
+      setDepartments(depts);
+      setEmployeeGroups(groups);
     } catch {
       onNotify('error', 'Failed to load asset management data');
     } finally {
       setLoading(false);
     }
-  }, [search, fCat, fCond, fStatus, histAssetId, onNotify]);
+  }, [search, fCat, fCond, fStatus, histAssetId, dmgStatusFilter, dmgSearch, empSearch, empDeptFilter, empFilterId, empStatusFilter, onNotify]);
 
   useEffect(() => {
     void loadAll();
@@ -348,10 +420,6 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
     }
   };
 
-  const employeeAllocations = empFilterId
-    ? allocations.filter((al) => al.membershipId === empFilterId)
-    : allocations.filter((al) => al.status === 'ACTIVE');
-
   const categoryOptions = categories.length > 0
     ? categories.map((c) => ({ code: c.code, name: c.name }))
     : CATEGORIES.map((c) => ({ code: c, name: formatStatusLabel(c) }));
@@ -416,9 +484,10 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
               { id: 'all', label: '2. All Assets', icon: PackageCheck },
               { id: 'allocation', label: '3. Asset Allocation', icon: ArrowLeftRight },
               { id: 'employee', label: '4. Employee Assets', icon: UserCheck },
-              { id: 'maintenance', label: '5. Maintenance & Repairs', icon: Wrench },
-              { id: 'history', label: '6. Asset History', icon: History },
-              { id: 'categories', label: '7. Categories', icon: Plus },
+              { id: 'damages', label: '5. Damages', icon: AlertTriangle },
+              { id: 'maintenance', label: '6. Maintenance & Repairs', icon: Wrench },
+              { id: 'history', label: '7. Asset History', icon: History },
+              { id: 'categories', label: '8. Categories', icon: Plus },
             ] as const
           ).map((t) => {
             const Icon = t.icon;
@@ -787,39 +856,351 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
         </div>
       )}
 
-      {/* 4. EMPLOYEE ASSETS */}
+      {/* 4. EMPLOYEE ASSETS (Employee-Wise Grouped View) */}
       {tab === 'employee' && (
         <div className="space-y-4">
-          <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-center gap-3 text-xs">
-            <span className="font-semibold text-slate-700">Filter by Employee:</span>
-            <select value={empFilterId} onChange={(e) => setEmpFilterId(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2 bg-white min-w-[240px]">
-              <option value="">All Employees (Currently Active Allocations)</option>
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+            <div className="relative">
+              <Search className="h-4 w-4 text-slate-400 absolute left-3 top-2.5" />
+              <input
+                value={empSearch}
+                onChange={(e) => setEmpSearch(e.target.value)}
+                placeholder="Search employee, ID, or asset..."
+                className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-2"
+              />
+            </div>
+            <select value={empDeptFilter} onChange={(e) => setEmpDeptFilter(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2 bg-white">
+              <option value="">All Departments</option>
+              {departments.map((d) => (
+                <option key={d.id} value={d.id}>{d.name}</option>
+              ))}
+            </select>
+            <select value={empFilterId} onChange={(e) => setEmpFilterId(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2 bg-white">
+              <option value="">All Employees</option>
               {employees.map((e) => (
                 <option key={e.membershipId} value={e.membershipId}>{e.fullName}</option>
               ))}
             </select>
+            <select value={empStatusFilter} onChange={(e) => setEmpStatusFilter(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2 bg-white">
+              <option value="ALL">All Asset Statuses</option>
+              <option value="ACTIVE">Active</option>
+              <option value="RETURNED">Returned</option>
+              <option value="DAMAGED">Damaged</option>
+              <option value="UNDER_REPAIR">Under Repair</option>
+              <option value="MISSING">Missing</option>
+            </select>
           </div>
+
+          {employeeGroups.length === 0 ? (
+            <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-400">
+              No employee asset allocations found matching your filters.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {employeeGroups.map((grp) => {
+                const key = grp.membershipId || grp.onboardingId || grp.employeeName;
+                const isOpen = !!expandedEmpKeys[key];
+                return (
+                  <div key={key} className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setExpandedEmpKeys((prev) => ({ ...prev, [key]: !prev[key] }))}
+                      className="w-full px-5 py-4 flex flex-wrap items-center justify-between gap-3 text-left hover:bg-slate-50/70 transition"
+                    >
+                      <div className="flex items-center gap-3">
+                        {isOpen ? <ChevronDown className="h-4 w-4 text-slate-500" /> : <ChevronRight className="h-4 w-4 text-slate-500" />}
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-bold text-slate-900">{grp.employeeName}</span>
+                            {grp.employeeId && <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[11px]">{grp.employeeId}</span>}
+                            {grp.departmentName && <span className="text-xs text-slate-500">· {grp.departmentName}</span>}
+                          </div>
+                          <div className="text-[11px] text-slate-500 mt-0.5">
+                            Total Assets: <strong>{grp.totalAssets}</strong>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        {grp.activeCount > 0 && <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">{grp.activeCount} Active</span>}
+                        {grp.returnedCount > 0 && <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-medium">{grp.returnedCount} Returned</span>}
+                        {grp.damagedCount > 0 && <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-semibold">{grp.damagedCount} Damaged</span>}
+                        {grp.underRepairCount > 0 && <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-semibold">{grp.underRepairCount} Under Repair</span>}
+                        {grp.missingCount > 0 && <span className="px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200 font-semibold">{grp.missingCount} Missing</span>}
+                      </div>
+                    </button>
+
+                    {isOpen && (
+                      <div className="border-t border-slate-200 overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead className="bg-slate-50 border-b border-slate-200 uppercase text-slate-500 text-[10px]">
+                            <tr>
+                              <th className="px-4 py-2.5">Asset ID</th>
+                              <th className="px-4 py-2.5">Asset Name</th>
+                              <th className="px-4 py-2.5">Category</th>
+                              <th className="px-4 py-2.5">Allocated</th>
+                              <th className="px-4 py-2.5">Condition</th>
+                              <th className="px-4 py-2.5">Status</th>
+                              <th className="px-4 py-2.5 text-right">Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {grp.assets.map((item) => (
+                              <tr key={item.allocationId} className="hover:bg-slate-50/50">
+                                <td className="px-4 py-2.5 font-mono font-semibold text-slate-900">{item.assetCode}</td>
+                                <td className="px-4 py-2.5 font-medium text-slate-900">{item.assetName}</td>
+                                <td className="px-4 py-2.5 text-slate-600">{formatStatusLabel(item.category)}</td>
+                                <td className="px-4 py-2.5 text-slate-600">
+                                  {item.allocationDate}
+                                  {item.actualReturnDate && <span className="block text-[10px] text-slate-400">Returned: {item.actualReturnDate}</span>}
+                                </td>
+                                <td className="px-4 py-2.5">
+                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${getStatusBadgeClass(item.assetCondition)}`}>
+                                    {formatStatusLabel(item.assetCondition)}
+                                  </span>
+                                </td>
+                                <td className="px-4 py-2.5">
+                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${getStatusBadgeClass(item.allocationStatus)}`}>
+                                    {formatStatusLabel(item.allocationStatus)}
+                                  </span>
+                                </td>
+                                <td className="px-4 py-2.5 text-right space-x-2">
+                                  {canAllocate && (item.allocationStatus === 'ACTIVE' || item.allocationStatus === 'RETURN_REQUESTED') && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        const match = allocations.find((a) => a.id === item.allocationId);
+                                        if (match) {
+                                          setReturningAlloc(match);
+                                          setRetCond(match.returnRequestCondition || item.assetCondition || 'GOOD');
+                                          setRetNotes(match.returnRequestNotes || '');
+                                          setRetRequiresMaintenance(false);
+                                        }
+                                      }}
+                                      className="px-2 py-1 rounded border border-emerald-200 bg-emerald-50 text-emerald-700 font-semibold text-[11px]"
+                                    >
+                                      Return
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setHistAssetId(item.assetId);
+                                      setTab('history');
+                                    }}
+                                    className="px-2 py-1 rounded border border-slate-200 bg-white text-slate-700 font-medium text-[11px]"
+                                  >
+                                    History
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 5. DAMAGES (Separated from Maintenance & Repairs) */}
+      {tab === 'damages' && (
+        <div className="space-y-5">
+          {canMaint && (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!dmgAssetId || !dmgDesc.trim()) return;
+                setDmgSubmitting(true);
+                try {
+                  await assetsApi.reportDamage(
+                    {
+                      assetId: dmgAssetId,
+                      membershipId: dmgEmpId || undefined,
+                      damageDescription: dmgDesc.trim(),
+                      inspectionDate: dmgDate || undefined,
+                      severity: dmgSeverity,
+                      employeeLiable: dmgLiable,
+                      estimatedRecoveryAmount: dmgLiable ? Number(dmgEstRecovery) || 0 : 0,
+                    },
+                    dmgEvidence
+                  );
+                  onNotify('success', 'Asset damage registered');
+                  setDmgAssetId('');
+                  setDmgEmpId('');
+                  setDmgDesc('');
+                  setDmgLiable(false);
+                  setDmgEstRecovery('0');
+                  setDmgEvidence(null);
+                  await loadAll();
+                } catch (err: unknown) {
+                  const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+                  onNotify('error', msg || 'Failed to report damage');
+                } finally {
+                  setDmgSubmitting(false);
+                }
+              }}
+              className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 text-xs"
+            >
+              <h3 className="text-sm font-bold text-slate-900">Register Asset Damage</h3>
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <select required value={dmgAssetId} onChange={(e) => setDmgAssetId(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2 bg-white">
+                  <option value="">Select Asset *</option>
+                  {assets.filter((a) => a.status !== 'RETIRED').map((a) => (
+                    <option key={a.id} value={a.id}>{a.assetCode} — {a.name}</option>
+                  ))}
+                </select>
+                <select value={dmgEmpId} onChange={(e) => setDmgEmpId(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2 bg-white">
+                  <option value="">Employee (Optional)</option>
+                  {employees.map((e) => (
+                    <option key={e.membershipId} value={e.membershipId}>{e.fullName}</option>
+                  ))}
+                </select>
+                <select value={dmgSeverity} onChange={(e) => setDmgSeverity(e.target.value as DamageSeverity)} className="rounded-lg border border-slate-300 px-3 py-2 bg-white">
+                  <option value="LOW">Low Severity</option>
+                  <option value="MEDIUM">Medium Severity</option>
+                  <option value="HIGH">High Severity</option>
+                  <option value="CRITICAL">Critical Severity</option>
+                </select>
+                <input type="date" value={dmgDate} onChange={(e) => setDmgDate(e.target.value)} className="rounded-lg border border-slate-300 px-3 py-2" />
+              </div>
+              <textarea required rows={2} value={dmgDesc} onChange={(e) => setDmgDesc(e.target.value)} placeholder="Damage description *" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="inline-flex items-center gap-1.5 font-medium text-slate-700">
+                    <input type="checkbox" checked={dmgLiable} onChange={(e) => setDmgLiable(e.target.checked)} />
+                    Employee Liable
+                  </label>
+                  {dmgLiable && (
+                    <input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={dmgEstRecovery}
+                      onChange={(e) => setDmgEstRecovery(e.target.value)}
+                      placeholder="Est. Recovery (₹)"
+                      className="w-36 rounded-lg border border-slate-300 px-2.5 py-1.5"
+                    />
+                  )}
+                  <input type="file" accept="image/*,.pdf" onChange={(e) => setDmgEvidence(e.target.files?.[0] || null)} className="text-[11px] text-slate-600" />
+                </div>
+                <button type="submit" disabled={dmgSubmitting} className="px-4 py-2 rounded-lg bg-rose-600 text-white font-semibold hover:bg-rose-700 disabled:opacity-50">
+                  {dmgSubmitting ? 'Saving...' : 'Report Damage'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap gap-3 text-xs">
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="h-4 w-4 text-slate-400 absolute left-3 top-2.5" />
+              <input value={dmgSearch} onChange={(e) => setDmgSearch(e.target.value)} placeholder="Search damage code, asset, employee..." className="w-full rounded-lg border border-slate-300 pl-9 pr-3 py-2" />
+            </div>
+            <select value={dmgStatusFilter} onChange={(e) => setDmgStatusFilter(e.target.value as '' | DamageStatus)} className="rounded-lg border border-slate-300 px-3 py-2 bg-white">
+              <option value="">All Damage Statuses</option>
+              <option value="REPORTED">Reported</option>
+              <option value="UNDER_REVIEW">Under Review</option>
+              <option value="APPROVED">Approved</option>
+              <option value="SENT_FOR_REPAIR">Sent for Repair</option>
+              <option value="REPAIRED">Repaired</option>
+              <option value="WRITTEN_OFF">Written Off</option>
+            </select>
+          </div>
+
           <div className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100">
-            {employeeAllocations.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-400">No asset allocations found for this selection.</div>
+            {damages.length === 0 ? (
+              <div className="p-8 text-center text-sm text-slate-400">No asset damages recorded.</div>
             ) : (
-              employeeAllocations.map((al) => (
-                <div key={al.id} className="p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
-                  <div>
-                    <div className="font-semibold text-slate-900">
-                      <span className="font-mono">{al.assetCode}</span> — {al.assetName} ({formatStatusLabel(al.assetCategory)})
+              damages.map((d) => (
+                <div key={d.id} className="p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2 font-semibold text-slate-900">
+                      <span className="font-mono text-rose-700">{d.damageCode}</span>
+                      <span>· {d.assetCode} — {d.assetName}</span>
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${getStatusBadgeClass(d.status)}`}>
+                        {formatStatusLabel(d.status)}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px]">{d.severity}</span>
                     </div>
-                    <div className="text-slate-500 mt-0.5">
-                      Employee: <strong>{al.employeeName}</strong>
-                      {al.employeeId ? ` (${al.employeeId})` : ''}
-                      {al.departmentName ? ` · Dept: ${al.departmentName}` : ''}
-                      {` · Allocated: ${al.allocationDate}`}
-                      {al.actualReturnDate ? ` · Returned: ${al.actualReturnDate}` : ''}
+                    <p className="text-slate-600">{d.damageDescription}</p>
+                    <div className="text-[11px] text-slate-500 flex flex-wrap gap-3">
+                      <span>Inspected: {d.inspectionDate}</span>
+                      {d.employeeName && <span>Employee: <strong>{d.employeeName}</strong></span>}
+                      {d.employeeLiable && (
+                        <span>
+                          Recovery: <strong className="text-rose-700">₹{(d.approvedRecoveryAmount || d.estimatedRecoveryAmount || 0).toLocaleString()}</strong> ({formatStatusLabel(d.recoveryStatus)})
+                        </span>
+                      )}
+                      {d.evidenceFilename && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const blob = await assetsApi.downloadDamageEvidence(d.id);
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement('a');
+                            a.href = url;
+                            a.download = d.evidenceFilename || 'damage-evidence';
+                            a.click();
+                            URL.revokeObjectURL(url);
+                          }}
+                          className="text-brand-600 underline inline-flex items-center gap-1"
+                        >
+                          <Download className="h-3 w-3" /> {d.evidenceFilename}
+                        </button>
+                      )}
                     </div>
                   </div>
-                  <span className={`px-2.5 py-0.5 rounded-full font-semibold ${getStatusBadgeClass(al.status)}`}>
-                    {formatStatusLabel(al.status)}
-                  </span>
+                  {canMaint && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAssessTarget(d);
+                          setAssessStatus(d.status);
+                          setAssessLiable(d.employeeLiable);
+                          setAssessEstAmt(String(d.estimatedRecoveryAmount ?? 0));
+                          setAssessAppAmt(String(d.approvedRecoveryAmount || d.estimatedRecoveryAmount || 0));
+                          setAssessNotes(d.liabilityNotes || '');
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        Assess Liability
+                      </button>
+                      {d.employeeLiable && d.recoveryStatus === 'APPROVED' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPayDmgTarget(d);
+                            setPayDmgMethod('DIRECT_PAYMENT');
+                            setPayDmgRef('');
+                            setPayDmgNotes('');
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 font-semibold text-emerald-700 hover:bg-emerald-100"
+                        >
+                          Record Payment
+                        </button>
+                      )}
+                      {d.status !== 'SENT_FOR_REPAIR' && d.status !== 'REPAIRED' && d.status !== 'WRITTEN_OFF' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRepairTarget(d);
+                            setRepVendor('');
+                            setRepContact('');
+                            setRepDesc(d.damageDescription);
+                            setRepCost('0');
+                            setRepExpectedDate('');
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-amber-600 text-white font-semibold hover:bg-amber-700"
+                        >
+                          Send for Repair
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               ))
             )}
@@ -827,7 +1208,7 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
         </div>
       )}
 
-      {/* 5. MAINTENANCE & REPAIRS */}
+      {/* 6. MAINTENANCE & REPAIRS */}
       {tab === 'maintenance' && (
         <div className="space-y-5">
           {canMaint && (
@@ -933,6 +1314,11 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
               className="rounded-lg border border-slate-300 px-3 py-2 bg-white"
             >
               <option value="">All Statuses</option>
+              <option value="PENDING_DISPATCH">Pending Dispatch</option>
+              <option value="SENT_TO_VENDOR">Sent to Vendor</option>
+              <option value="UNDER_REPAIR">Under Repair</option>
+              <option value="REPAIRED">Repaired</option>
+              <option value="RETURNED">Returned</option>
               <option value="OPEN">Open</option>
               <option value="IN_PROGRESS">In Progress</option>
               <option value="COMPLETED">Completed</option>
@@ -960,7 +1346,7 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
                 const resolvedCat = m.assetCategory || assets.find((a) => a.id === m.assetId)?.category;
                 return (
                 <div key={m.id} className="p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
-                  <div>
+                  <div className="space-y-1">
                     <div className="flex flex-wrap items-center gap-2 font-semibold text-slate-900">
                       <span className="font-mono">{m.assetCode}</span> · {m.assetName} ({m.maintenanceType})
                       {resolvedCat && (
@@ -968,35 +1354,100 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
                           {formatStatusLabel(resolvedCat)}
                         </span>
                       )}
+                      {m.damageId && (
+                        <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-semibold">
+                          From Damage Assessment
+                        </span>
+                      )}
                     </div>
-                    <div className="text-slate-600 mt-0.5">{m.issueDescription}</div>
-                    <div className="text-slate-400 mt-0.5">
-                      Reported: {m.reportedDate} · Cost: ₹{(m.cost || 0).toLocaleString()} {m.vendor ? `· Vendor: ${m.vendor}` : ''}
+                    <div className="text-slate-600">{m.issueDescription}</div>
+                    <div className="text-slate-400 flex flex-wrap gap-3">
+                      <span>Reported: {m.reportedDate}</span>
+                      <span>Est. Cost: ₹{(m.cost || 0).toLocaleString()}</span>
+                      {(m.finalCost ?? 0) > 0 && <span>Final Cost: ₹{(m.finalCost || 0).toLocaleString()}</span>}
+                      {m.vendor && <span>Vendor: <strong>{m.vendor}</strong>{m.vendorContact ? ` (${m.vendorContact})` : ''}</span>}
+                      {m.expectedCompletionDate && <span>Expected: {m.expectedCompletionDate}</span>}
                     </div>
+                    {m.documents && m.documents.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {m.documents.map((doc) => (
+                          <button
+                            key={doc.id}
+                            type="button"
+                            onClick={async () => {
+                              const blob = await assetsApi.downloadMaintenanceDocument(doc.id);
+                              const url = URL.createObjectURL(blob);
+                              const a = document.createElement('a');
+                              a.href = url;
+                              a.download = doc.filename;
+                              a.click();
+                              URL.revokeObjectURL(url);
+                            }}
+                            className="px-2 py-0.5 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[10px] font-medium inline-flex items-center gap-1"
+                          >
+                            <Download className="h-3 w-3 text-brand-600" /> {doc.documentType}: {doc.title}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className={`px-2.5 py-0.5 rounded-full font-semibold ${getStatusBadgeClass(m.status)}`}>
                       {formatStatusLabel(m.status)}
                     </span>
-                    {canMaint && (m.status === 'OPEN' || m.status === 'IN_PROGRESS') && (
+                    {canMaint && (
                       <button
                         type="button"
-                        onClick={() =>
-                          void assetsApi
-                            .resolveMaintenance(m.id, {
-                              status: 'COMPLETED',
-                              resultingCondition: 'GOOD',
-                              resolutionNotes: 'Completed repair and returned to stock',
-                            })
-                            .then(() => {
-                              onNotify('success', 'Maintenance completed; asset is now Available');
-                              void loadAll();
-                            })
-                        }
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold"
+                        onClick={() => {
+                          setMaintDocTargetId(m.id);
+                          setMaintDocType('QUOTATION');
+                          setMaintDocTitle('');
+                          setMaintDocFile(null);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white font-medium text-slate-700 hover:bg-slate-50"
                       >
-                        <CheckCircle2 className="h-3.5 w-3.5" /> Mark Completed
+                        <Upload className="h-3 w-3" /> Upload Doc
                       </button>
+                    )}
+                    {canMaint && !['COMPLETED', 'REPAIRED', 'RETURNED', 'CANCELLED'].includes(m.status) && (
+                      <>
+                        <select
+                          value={m.status}
+                          onChange={(e) =>
+                            void assetsApi
+                              .resolveMaintenance(m.id, { status: e.target.value as MaintenanceStatus })
+                              .then(() => {
+                                onNotify('success', `Repair status updated to ${formatStatusLabel(e.target.value)}`);
+                                void loadAll();
+                              })
+                          }
+                          className="rounded-lg border border-slate-300 px-2 py-1.5 bg-white text-[11px] font-medium"
+                        >
+                          <option value="PENDING_DISPATCH">Pending Dispatch</option>
+                          <option value="SENT_TO_VENDOR">Sent to Vendor</option>
+                          <option value="UNDER_REPAIR">Under Repair</option>
+                          <option value="REPAIRED">Repaired</option>
+                          <option value="RETURNED">Returned</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void assetsApi
+                              .resolveMaintenance(m.id, {
+                                status: 'RETURNED',
+                                resultingCondition: 'GOOD',
+                                resolutionNotes: 'Completed repair and returned to stock',
+                              })
+                              .then(() => {
+                                onNotify('success', 'Repair completed; asset is now Available');
+                                void loadAll();
+                              })
+                          }
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" /> Complete &amp; Return
+                        </button>
+                      </>
                     )}
                   </div>
                 </div>
@@ -1501,6 +1952,187 @@ export const AssetManagementPanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
           onCancel={() => setDeletingCat(null)}
           onConfirm={() => void handleConfirmDeleteCategory()}
         />
+      )}
+
+      {/* Assess Damage & Liability Modal */}
+      {assessTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" onClick={() => setAssessTarget(null)}>
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              try {
+                await assetsApi.assessDamage(assessTarget.id, {
+                  status: assessStatus,
+                  employeeLiable: assessLiable,
+                  estimatedRecoveryAmount: Number(assessEstAmt) || 0,
+                  approvedRecoveryAmount: Number(assessAppAmt) || 0,
+                  liabilityNotes: assessNotes.trim() || undefined,
+                });
+                onNotify('success', 'Damage assessment saved');
+                setAssessTarget(null);
+                await loadAll();
+              } catch {
+                onNotify('error', 'Failed to save damage assessment');
+              }
+            }}
+            className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 space-y-3 shadow-xl text-xs"
+          >
+            <h3 className="text-base font-bold text-slate-900">Assess Damage: {assessTarget.damageCode}</h3>
+            <div>
+              <label className="block font-semibold text-slate-700 mb-1">Damage Status</label>
+              <select value={assessStatus} onChange={(e) => setAssessStatus(e.target.value as DamageStatus)} className="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white">
+                <option value="REPORTED">Reported</option>
+                <option value="UNDER_REVIEW">Under Review</option>
+                <option value="APPROVED">Approved</option>
+                <option value="WRITTEN_OFF">Written Off</option>
+              </select>
+            </div>
+            <label className="inline-flex items-center gap-2 font-medium text-slate-700">
+              <input type="checkbox" checked={assessLiable} onChange={(e) => setAssessLiable(e.target.checked)} />
+              Chargeable to Employee (Asset Recovery)
+            </label>
+            {assessLiable && (
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Est. Recovery (₹)</label>
+                  <input type="number" min={0} step="0.01" value={assessEstAmt} onChange={(e) => setAssessEstAmt(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-700 mb-1">Approved Recovery (₹)</label>
+                  <input type="number" min={0} step="0.01" value={assessAppAmt} onChange={(e) => setAssessAppAmt(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+                </div>
+              </div>
+            )}
+            <textarea rows={2} value={assessNotes} onChange={(e) => setAssessNotes(e.target.value)} placeholder="Assessment / liability notes..." className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setAssessTarget(null)} className="px-4 py-2 rounded-lg border border-slate-300 font-semibold text-slate-700">Cancel</button>
+              <button type="submit" className="px-4 py-2 rounded-lg bg-brand-600 text-white font-semibold hover:bg-brand-700">Save Assessment</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Pay Damage Recovery Modal */}
+      {payDmgTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" onClick={() => setPayDmgTarget(null)}>
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              try {
+                await assetsApi.payDamageRecovery(payDmgTarget.id, {
+                  paymentMethod: payDmgMethod,
+                  paymentReference: payDmgRef.trim(),
+                  notes: payDmgNotes.trim() || undefined,
+                });
+                onNotify('success', 'Recovery payment recorded');
+                setPayDmgTarget(null);
+                await loadAll();
+              } catch {
+                onNotify('error', 'Failed to record recovery payment');
+              }
+            }}
+            className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 space-y-3 shadow-xl text-xs"
+          >
+            <h3 className="text-base font-bold text-slate-900">Record Recovery Payment ({payDmgTarget.damageCode})</h3>
+            <p className="text-slate-600">Approved Recovery Amount: <strong>₹{payDmgTarget.approvedRecoveryAmount.toLocaleString()}</strong></p>
+            <select value={payDmgMethod} onChange={(e) => setPayDmgMethod(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white">
+              <option value="DIRECT_PAYMENT">Direct Payment</option>
+              <option value="BANK_TRANSFER">Bank Transfer</option>
+              <option value="CASH">Cash</option>
+            </select>
+            <input required value={payDmgRef} onChange={(e) => setPayDmgRef(e.target.value)} placeholder="Payment Reference *" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            <input value={payDmgNotes} onChange={(e) => setPayDmgNotes(e.target.value)} placeholder="Notes (optional)" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setPayDmgTarget(null)} className="px-4 py-2 rounded-lg border border-slate-300 font-semibold text-slate-700">Cancel</button>
+              <button type="submit" className="px-4 py-2 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700">Confirm Payment</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Send for Repair Modal */}
+      {repairTarget && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" onClick={() => setRepairTarget(null)}>
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              try {
+                await assetsApi.sendDamageForRepair(repairTarget.id, {
+                  vendor: repVendor.trim(),
+                  vendorContact: repContact.trim() || undefined,
+                  repairDescription: repDesc.trim(),
+                  estimatedCost: Number(repCost) || 0,
+                  expectedCompletionDate: repExpectedDate || undefined,
+                });
+                onNotify('success', 'Asset sent for repair');
+                setRepairTarget(null);
+                await loadAll();
+              } catch (err: unknown) {
+                const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+                onNotify('error', msg || 'Failed to send asset for repair');
+              }
+            }}
+            className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 space-y-3 shadow-xl text-xs"
+          >
+            <h3 className="text-base font-bold text-slate-900">Send Asset for Repair ({repairTarget.assetCode})</h3>
+            <input required value={repVendor} onChange={(e) => setRepVendor(e.target.value)} placeholder="Vendor Name *" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            <input value={repContact} onChange={(e) => setRepContact(e.target.value)} placeholder="Vendor Contact (Phone / Email)" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            <textarea required rows={2} value={repDesc} onChange={(e) => setRepDesc(e.target.value)} placeholder="Repair description *" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Est. Repair Cost (₹)</label>
+                <input type="number" min={0} step="0.01" value={repCost} onChange={(e) => setRepCost(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+              </div>
+              <div>
+                <label className="block font-semibold text-slate-700 mb-1">Expected Completion</label>
+                <input type="date" value={repExpectedDate} onChange={(e) => setRepExpectedDate(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setRepairTarget(null)} className="px-4 py-2 rounded-lg border border-slate-300 font-semibold text-slate-700">Cancel</button>
+              <button type="submit" className="px-4 py-2 rounded-lg bg-amber-600 text-white font-semibold hover:bg-amber-700">Dispatch for Repair</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Upload Maintenance Document Modal */}
+      {maintDocTargetId && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" onClick={() => setMaintDocTargetId(null)}>
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!maintDocFile) return;
+              try {
+                await assetsApi.uploadMaintenanceDocument(maintDocTargetId, maintDocFile, maintDocType, maintDocTitle.trim() || undefined);
+                onNotify('success', 'Repair document uploaded');
+                setMaintDocTargetId(null);
+                await loadAll();
+              } catch {
+                onNotify('error', 'Failed to upload repair document');
+              }
+            }}
+            className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 space-y-3 shadow-xl text-xs"
+          >
+            <h3 className="text-base font-bold text-slate-900">Upload Vendor / Repair Document</h3>
+            <select value={maintDocType} onChange={(e) => setMaintDocType(e.target.value as MaintenanceDocumentType)} className="w-full rounded-lg border border-slate-300 px-3 py-2 bg-white">
+              <option value="QUOTATION">Vendor Quotation</option>
+              <option value="INVOICE">Vendor Invoice</option>
+              <option value="REPAIR_REPORT">Repair Report</option>
+              <option value="OTHER">Other Document</option>
+            </select>
+            <input value={maintDocTitle} onChange={(e) => setMaintDocTitle(e.target.value)} placeholder="Document Title (optional)" className="w-full rounded-lg border border-slate-300 px-3 py-2" />
+            <input required type="file" onChange={(e) => setMaintDocFile(e.target.files?.[0] || null)} className="w-full text-xs text-slate-600" />
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setMaintDocTargetId(null)} className="px-4 py-2 rounded-lg border border-slate-300 font-semibold text-slate-700">Cancel</button>
+              <button type="submit" className="px-4 py-2 rounded-lg bg-brand-600 text-white font-semibold hover:bg-brand-700">Upload</button>
+            </div>
+          </form>
+        </div>
       )}
     </div>
   );

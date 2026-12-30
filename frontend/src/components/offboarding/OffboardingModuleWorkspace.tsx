@@ -85,6 +85,17 @@ export const OffboardingModuleWorkspace: React.FC<Props> = ({
   const canManageInterview = hasPerm('offboarding.interview.manage') || canManageCases;
   const canManageSettings = hasPerm('offboarding.settings.manage');
 
+  // Dynamic Exit Document Upload / Replace / Delete state
+  const [docUploadOpen, setDocUploadOpen] = useState(false);
+  const [docReplacingId, setDocReplacingId] = useState<string | null>(null);
+  const [docTitle, setDocTitle] = useState('');
+  const [docCategory, setDocCategory] = useState('General');
+  const [docDescription, setDocDescription] = useState('');
+  const [docUploadDate, setDocUploadDate] = useState(new Date().toISOString().slice(0, 10));
+  const [docFile, setDocFile] = useState<File | null>(null);
+  const [docSaving, setDocSaving] = useState(false);
+  const [docDeleteTarget, setDocDeleteTarget] = useState<{ id: string; title: string } | null>(null);
+
   const [dashboard, setDashboard] = useState<OffboardingDashboard | null>(null);
   const [assetDashboard, setAssetDashboard] = useState<AssetClearanceDashboard | null>(null);
   const [acFilterReturnStatus, setAcFilterReturnStatus] = useState<'' | AssetReturnStatus>('');
@@ -123,6 +134,7 @@ export const OffboardingModuleWorkspace: React.FC<Props> = ({
   // Selected Case Detail Modal
   const [selectedCase, setSelectedCase] = useState<OffboardingCase | null>(null);
   const [caseTab, setCaseTab] = useState<'checklist' | 'assets' | 'recovery' | 'interview' | 'overview'>('checklist');
+  const [blockersExpanded, setBlockersExpanded] = useState(false);
   const [completeModal, setCompleteModal] = useState(false);
   const [compActualLwd, setCompActualLwd] = useState('');
   const [compRemarks, setCompRemarks] = useState('');
@@ -1452,14 +1464,25 @@ export const OffboardingModuleWorkspace: React.FC<Props> = ({
             </div>
 
             {selectedCase.status !== 'COMPLETED' && selectedCase.status !== 'CANCELLED' && selectedCase.blockingReasons && selectedCase.blockingReasons.length > 0 && (
-              <div className="mx-6 mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 flex items-start gap-2">
-                <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
-                <div>
-                  <div className="font-semibold">Pending Clearance Requirements ({selectedCase.blockingReasons.length})</div>
-                  <div className="text-amber-800 mt-0.5">
+              <div className="mx-6 mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-semibold">
+                    <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+                    <span>Pending Clearance Requirements ({selectedCase.blockingReasons.length})</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setBlockersExpanded((prev) => !prev)}
+                    className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-white/80 px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-white transition"
+                  >
+                    {blockersExpanded ? 'Minimize' : 'Maximize'}
+                  </button>
+                </div>
+                {blockersExpanded && (
+                  <div className="text-amber-800 mt-1.5 pl-6 max-h-40 overflow-y-auto">
                     Offboarding cannot be completed until resolved: {selectedCase.blockingReasons.join(', ')}.
                   </div>
-                </div>
+                )}
               </div>
             )}
 
@@ -1684,15 +1707,56 @@ export const OffboardingModuleWorkspace: React.FC<Props> = ({
                       )}
                     </div>
                     {selectedCase.finalSettlement && (
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 rounded-xl border border-slate-200 p-3 text-[11px]">
-                        <div><span className="text-slate-400 block">Outstanding Salary</span><strong>₹{selectedCase.finalSettlement.outstandingSalary.toLocaleString()}</strong></div>
-                        <div><span className="text-slate-400 block">Unpaid Salary</span><strong>₹{selectedCase.finalSettlement.unpaidSalary.toLocaleString()}</strong></div>
-                        <div><span className="text-slate-400 block">Leave Encashment</span><strong>₹{selectedCase.finalSettlement.leaveEncashment.toLocaleString()}</strong></div>
-                        <div><span className="text-slate-400 block">Reimbursements</span><strong>₹{selectedCase.finalSettlement.approvedReimbursements.toLocaleString()}</strong></div>
-                        <div><span className="text-slate-400 block">Notice Recovery</span><strong className="text-rose-700">-₹{selectedCase.finalSettlement.noticePeriodRecovery.toLocaleString()}</strong></div>
-                        <div><span className="text-slate-400 block">Asset Recovery</span><strong className="text-rose-700">-₹{selectedCase.finalSettlement.assetRecoveryCharges.toLocaleString()}</strong></div>
-                        <div><span className="text-slate-400 block">Pending Unverified</span><strong className="text-amber-700">₹{selectedCase.finalSettlement.pendingUnverifiedCharges.toLocaleString()}</strong></div>
-                        <div><span className="text-slate-400 block">Net Settlement</span><strong className="text-emerald-700 text-sm">₹{selectedCase.finalSettlement.netFinalSettlement.toLocaleString()}</strong></div>
+                      <div className="space-y-3">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-50 rounded-xl border border-slate-200 p-3 text-[11px]">
+                          <div><span className="text-slate-400 block">Outstanding Salary</span><strong>₹{selectedCase.finalSettlement.outstandingSalary.toLocaleString()}</strong></div>
+                          <div><span className="text-slate-400 block">Unpaid Salary</span><strong>₹{selectedCase.finalSettlement.unpaidSalary.toLocaleString()}</strong></div>
+                          <div><span className="text-slate-400 block">Leave Encashment</span><strong>₹{selectedCase.finalSettlement.leaveEncashment.toLocaleString()}</strong></div>
+                          <div><span className="text-slate-400 block">Reimbursements</span><strong>₹{selectedCase.finalSettlement.approvedReimbursements.toLocaleString()}</strong></div>
+                          <div><span className="text-slate-400 block">Notice Recovery</span><strong className="text-rose-700">-₹{selectedCase.finalSettlement.noticePeriodRecovery.toLocaleString()}</strong></div>
+                          <div><span className="text-slate-400 block">Asset Recovery</span><strong className="text-rose-700">-₹{selectedCase.finalSettlement.assetRecoveryCharges.toLocaleString()}</strong></div>
+                          <div><span className="text-slate-400 block">Pending Unverified</span><strong className="text-amber-700">₹{selectedCase.finalSettlement.pendingUnverifiedCharges.toLocaleString()}</strong></div>
+                          <div><span className="text-slate-400 block">Net Settlement</span><strong className="text-emerald-700 text-sm">₹{selectedCase.finalSettlement.netFinalSettlement.toLocaleString()}</strong></div>
+                        </div>
+
+                        {selectedCase.finalSettlement.assetRecoveryBreakdown && selectedCase.finalSettlement.assetRecoveryBreakdown.length > 0 && (
+                          <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
+                            <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                              <span className="text-[11px] font-bold text-slate-700">Asset Recovery Breakdown</span>
+                              <span className="text-[10px] text-slate-500">Paid or waived recoveries are excluded from duplicate deduction</span>
+                            </div>
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-left text-[11px]">
+                                <thead className="bg-slate-50/70 text-slate-500 border-b border-slate-100">
+                                  <tr>
+                                    <th className="px-3 py-1.5 font-semibold">Asset</th>
+                                    <th className="px-3 py-1.5 font-semibold">Condition</th>
+                                    <th className="px-3 py-1.5 font-semibold">Orig. Value</th>
+                                    <th className="px-3 py-1.5 font-semibold">Recovery</th>
+                                    <th className="px-3 py-1.5 font-semibold">Settlement Impact</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100">
+                                  {selectedCase.finalSettlement.assetRecoveryBreakdown.map((item) => (
+                                    <tr key={item.recoveryId}>
+                                      <td className="px-3 py-2 font-medium text-slate-900">
+                                        {item.assetName} <span className="text-slate-400">({item.assetCode})</span>
+                                      </td>
+                                      <td className="px-3 py-2">{item.condition || item.reason}</td>
+                                      <td className="px-3 py-2">₹{item.originalAssetValue.toLocaleString()}</td>
+                                      <td className="px-3 py-2 font-semibold text-rose-700">₹{item.recoveryAmount.toLocaleString()}</td>
+                                      <td className="px-3 py-2">
+                                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${item.includedInSettlement ? 'bg-rose-50 text-rose-700 border border-rose-200' : 'bg-emerald-50 text-emerald-700 border border-emerald-200'}`}>
+                                          {item.statusNote}
+                                        </span>
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     )}
                     {canManageSettlement && selectedCase.finalSettlement?.status !== 'PAID' && (
@@ -1814,6 +1878,21 @@ export const OffboardingModuleWorkspace: React.FC<Props> = ({
                       <h4 className="text-sm font-bold text-slate-900">Exit Documents</h4>
                       {canManageCases && (
                         <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setDocReplacingId(null);
+                              setDocTitle('');
+                              setDocCategory('General');
+                              setDocDescription('');
+                              setDocUploadDate(new Date().toISOString().slice(0, 10));
+                              setDocFile(null);
+                              setDocUploadOpen(true);
+                            }}
+                            className="px-3 py-1 rounded bg-brand-600 text-white hover:bg-brand-700 text-[11px] font-semibold inline-flex items-center gap-1"
+                          >
+                            <Upload className="h-3.5 w-3.5" /> Upload Document
+                          </button>
                           {(['EXIT_CLEARANCE_CERTIFICATE', 'FINAL_SETTLEMENT_STATEMENT', 'RELIEVING_LETTER', 'EXPERIENCE_LETTER'] as ExitDocumentType[]).map((dt) => (
                             <button
                               key={dt}
@@ -1830,28 +1909,202 @@ export const OffboardingModuleWorkspace: React.FC<Props> = ({
                         </div>
                       )}
                     </div>
-                    {(!selectedCase.documents || selectedCase.documents.length === 0) ? (
-                      <p className="text-slate-500">No exit documents generated yet.</p>
-                    ) : (
-                      <div className="flex flex-wrap gap-2">
-                        {selectedCase.documents.map((doc) => (
+
+                    {docUploadOpen && canManageCases && (
+                      <form
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          if (!docFile) {
+                            onNotify('error', 'Please select a file (PDF, DOC, DOCX, JPG, JPEG, PNG)');
+                            return;
+                          }
+                          setDocSaving(true);
+                          try {
+                            if (docReplacingId) {
+                              await offboardingApi.replaceDocument(docReplacingId, docFile, {
+                                title: docTitle.trim() || undefined,
+                                category: docCategory.trim() || undefined,
+                                description: docDescription.trim() || undefined,
+                                uploadDate: docUploadDate || undefined,
+                              });
+                              onNotify('success', 'Document replaced successfully');
+                            } else {
+                              await offboardingApi.uploadDocument(selectedCase.id, docFile, {
+                                title: docTitle.trim() || undefined,
+                                category: docCategory.trim() || 'General',
+                                description: docDescription.trim() || undefined,
+                                uploadDate: docUploadDate || undefined,
+                              });
+                              onNotify('success', 'Document uploaded successfully');
+                            }
+                            setDocUploadOpen(false);
+                            setDocReplacingId(null);
+                            setDocFile(null);
+                            await refreshCaseDetail(selectedCase.id);
+                          } catch (err: unknown) {
+                            const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+                            onNotify('error', msg || 'Failed to save document');
+                          } finally {
+                            setDocSaving(false);
+                          }
+                        }}
+                        className="bg-slate-50 rounded-xl border border-slate-200 p-3.5 space-y-2.5"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-slate-800">
+                            {docReplacingId ? 'Replace Exit Document' : 'Upload New Exit Document'}
+                          </span>
+                          <button type="button" onClick={() => setDocUploadOpen(false)} className="text-xs text-slate-500 hover:text-slate-700">Cancel</button>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <input
+                            required={!docReplacingId}
+                            value={docTitle}
+                            onChange={(e) => setDocTitle(e.target.value)}
+                            placeholder="Document Name *"
+                            className="rounded border border-slate-300 px-2.5 py-1.5 bg-white text-xs"
+                          />
+                          <input
+                            value={docCategory}
+                            onChange={(e) => setDocCategory(e.target.value)}
+                            placeholder="Category (e.g. Clearance, Tax, Relieving)"
+                            className="rounded border border-slate-300 px-2.5 py-1.5 bg-white text-xs"
+                          />
+                          <input
+                            type="date"
+                            value={docUploadDate}
+                            onChange={(e) => setDocUploadDate(e.target.value)}
+                            className="rounded border border-slate-300 px-2.5 py-1.5 bg-white text-xs"
+                          />
+                        </div>
+                        <input
+                          value={docDescription}
+                          onChange={(e) => setDocDescription(e.target.value)}
+                          placeholder="Description (optional)"
+                          className="w-full rounded border border-slate-300 px-2.5 py-1.5 bg-white text-xs"
+                        />
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <input
+                            type="file"
+                            required
+                            accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
+                            onChange={(e) => setDocFile(e.target.files?.[0] || null)}
+                            className="text-xs text-slate-600"
+                          />
                           <button
-                            key={doc.id}
-                            type="button"
-                            onClick={async () => {
-                              const blob = await offboardingApi.downloadDocument(doc.id);
-                              const url = URL.createObjectURL(blob);
-                              const a = document.createElement('a');
-                              a.href = url;
-                              a.download = doc.filename;
-                              a.click();
-                              URL.revokeObjectURL(url);
-                            }}
-                            className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 inline-flex items-center gap-1.5"
+                            type="submit"
+                            disabled={docSaving}
+                            className="px-3.5 py-1.5 rounded bg-brand-600 text-white text-xs font-semibold hover:bg-brand-700 disabled:opacity-50"
                           >
-                            <Download className="h-3.5 w-3.5 text-brand-600" /> {doc.title}
+                            {docSaving ? 'Saving...' : (docReplacingId ? 'Replace File' : 'Upload File')}
                           </button>
+                        </div>
+                      </form>
+                    )}
+
+                    {(!selectedCase.documents || selectedCase.documents.length === 0) ? (
+                      <p className="text-slate-500">No exit documents uploaded or generated yet.</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {selectedCase.documents.map((doc) => (
+                          <div key={doc.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-semibold text-slate-900">{doc.title}</span>
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-100 text-slate-700">
+                                  {doc.category || formatStatusLabel(doc.documentType)}
+                                </span>
+                                {doc.uploadDate && (
+                                  <span className="text-[10px] text-slate-400">Date: {doc.uploadDate}</span>
+                                )}
+                              </div>
+                              {doc.description && <p className="text-[11px] text-slate-500 mt-0.5">{doc.description}</p>}
+                              <p className="text-[10px] text-slate-400 mt-0.5">
+                                {doc.filename}{doc.fileSize ? ` · ${(doc.fileSize / 1024).toFixed(1)} KB` : ''}
+                                {doc.generatedByName ? ` · By ${doc.generatedByName}` : ''}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const blob = await offboardingApi.downloadDocument(doc.id);
+                                  const url = URL.createObjectURL(blob);
+                                  const a = document.createElement('a');
+                                  a.href = url;
+                                  a.download = doc.filename;
+                                  a.click();
+                                  URL.revokeObjectURL(url);
+                                }}
+                                className="px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 inline-flex items-center gap-1 text-[11px] font-medium"
+                              >
+                                <Download className="h-3.5 w-3.5 text-brand-600" /> Download
+                              </button>
+                              {canManageCases && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setDocReplacingId(doc.id);
+                                      setDocTitle(doc.title);
+                                      setDocCategory(doc.category || 'General');
+                                      setDocDescription(doc.description || '');
+                                      setDocUploadDate(doc.uploadDate || new Date().toISOString().slice(0, 10));
+                                      setDocFile(null);
+                                      setDocUploadOpen(true);
+                                    }}
+                                    className="px-2 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 inline-flex items-center gap-1 text-[11px]"
+                                  >
+                                    <Pencil className="h-3 w-3 text-slate-600" /> Replace
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setDocDeleteTarget({ id: doc.id, title: doc.title })}
+                                    className="px-2 py-1 rounded border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 inline-flex items-center gap-1 text-[11px]"
+                                  >
+                                    <Trash2 className="h-3 w-3" /> Delete
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
                         ))}
+                      </div>
+                    )}
+
+                    {docDeleteTarget && (
+                      <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+                        <div className="w-full max-w-sm rounded-xl bg-white p-5 shadow-xl space-y-3">
+                          <h5 className="text-sm font-bold text-slate-900">Delete Exit Document?</h5>
+                          <p className="text-xs text-slate-600">
+                            Are you sure you want to delete <strong>{docDeleteTarget.title}</strong>? This action cannot be undone.
+                          </p>
+                          <div className="flex justify-end gap-2 pt-2">
+                            <button
+                              type="button"
+                              onClick={() => setDocDeleteTarget(null)}
+                              className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-medium"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await offboardingApi.deleteDocument(docDeleteTarget.id);
+                                  onNotify('success', 'Document deleted');
+                                  setDocDeleteTarget(null);
+                                  await refreshCaseDetail(selectedCase.id);
+                                } catch {
+                                  onNotify('error', 'Failed to delete document');
+                                }
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700"
+                            >
+                              Delete Document
+                            </button>
+                          </div>
+                        </div>
                       </div>
                     )}
                   </div>

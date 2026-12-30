@@ -86,6 +86,7 @@ class NexoraEnhancementsV2UnitTests {
     @Mock private OffboardingDocumentRepository obDocumentRepository;
     @Mock private AssetAllocationRepository assetAllocationRepository;
     @Mock private AssetRepository assetRepository;
+    @Mock private com.enterprise.platform.assets.repo.AssetDamageRepository assetDamageRepository;
     @Mock private AssetHistoryRepository assetHistoryRepository;
     @Mock private AssetService assetService;
     @Mock private com.enterprise.platform.workforce.repo.WfPayrollRecordRepository payrollRecordRepository;
@@ -116,7 +117,7 @@ class NexoraEnhancementsV2UnitTests {
                 inspectionRepository, recoveryRepository, recoveryTransactionRepository,
                 notificationRepository, notificationService,
                 resignationRepository, exitInterviewRepository, finalSettlementRepository, obDocumentRepository,
-                assetAllocationRepository, assetRepository, assetHistoryRepository,
+                assetAllocationRepository, assetRepository, assetDamageRepository, assetHistoryRepository,
                 assetService, auditService, payrollRecordRepository, payrollAdjustmentRepository
         );
 

@@ -69,7 +69,8 @@ public final class OffboardingEnums {
     public enum RecoveryMethod {
         SALARY_DEDUCTION,
         DIRECT_PAYMENT,
-        HR_ADJUSTMENT
+        HR_ADJUSTMENT,
+        FINAL_SETTLEMENT
     }
 
     public enum RecoveryChargeStatus {
@@ -129,6 +130,7 @@ public final class OffboardingEnums {
         EXIT_CLEARANCE_CERTIFICATE,
         FINAL_SETTLEMENT_STATEMENT,
         RELIEVING_LETTER,
-        EXPERIENCE_LETTER
+        EXPERIENCE_LETTER,
+        CUSTOM_UPLOAD
     }
 }

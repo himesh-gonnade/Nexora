@@ -38,6 +38,8 @@ public class WorkforceAttendanceService {
     private final WfAttendancePolicyRepository policyRepository;
     private final WfHolidayRepository holidayRepository;
     private final WfEmployeeLeaveRepository leaveRepository;
+    private final WfLeavePolicyRepository leavePolicyRepository;
+    private final WfLeaveCreditRepository leaveCreditRepository;
     private final WfAttendanceRecordRepository attendanceRepository;
     private final WfAttendanceCorrectionRepository correctionRepository;
     private final WfDailyWorkReportRepository reportRepository;
@@ -85,12 +87,15 @@ public class WorkforceAttendanceService {
         }
         if (req.getAnnualPaidLeaves() != null && req.getAnnualPaidLeaves() >= 0) {
             p.setAnnualPaidLeaves(req.getAnnualPaidLeaves());
+            syncLegacyLeavePolicy(companyId, p.getCompany(), "PAID", "Paid Leave", req.getAnnualPaidLeaves());
         }
         if (req.getAnnualSickLeaves() != null && req.getAnnualSickLeaves() >= 0) {
             p.setAnnualSickLeaves(req.getAnnualSickLeaves());
+            syncLegacyLeavePolicy(companyId, p.getCompany(), "SICK", "Sick Leave", req.getAnnualSickLeaves());
         }
         if (req.getAnnualCasualLeaves() != null && req.getAnnualCasualLeaves() >= 0) {
             p.setAnnualCasualLeaves(req.getAnnualCasualLeaves());
+            syncLegacyLeavePolicy(companyId, p.getCompany(), "CASUAL", "Casual Leave", req.getAnnualCasualLeaves());
         }
         WfAttendancePolicy saved = policyRepository.save(p);
         auditService.log(companyId, actor.getId(), actor.getEmail(),
@@ -99,11 +104,365 @@ public class WorkforceAttendanceService {
         return toPolicyDto(saved);
     }
 
-    @Transactional(readOnly = true)
+    private void syncLegacyLeavePolicy(UUID companyId, Company company, String leaveType, String displayName, int annualDays) {
+        WfLeavePolicy lp = leavePolicyRepository.findByCompanyIdAndLeaveType(companyId, leaveType)
+                .orElseGet(() -> WfLeavePolicy.builder()
+                        .company(company)
+                        .leaveType(leaveType)
+                        .displayName(displayName)
+                        .allocationPeriod("ANNUAL")
+                        .build());
+        if ("ANNUAL".equalsIgnoreCase(lp.getAllocationPeriod())) {
+            lp.setQuotaAmount(BigDecimal.valueOf(annualDays));
+            leavePolicyRepository.save(lp);
+        }
+    }
+
+    @Transactional
+    public List<WfLeavePolicy> getOrCreateLeavePolicies(UUID companyId) {
+        List<WfLeavePolicy> existing = leavePolicyRepository.findAllByCompanyIdOrderByLeaveTypeAsc(companyId);
+        if (!existing.isEmpty()) return existing;
+        WfAttendancePolicy p = getOrCreatePolicy(companyId);
+        List<WfLeavePolicy> seeded = List.of(
+                WfLeavePolicy.builder().company(p.getCompany()).leaveType("PAID").displayName("Paid Leave")
+                        .allocationPeriod("ANNUAL").quotaAmount(BigDecimal.valueOf(p.getAnnualPaidLeaves())).build(),
+                WfLeavePolicy.builder().company(p.getCompany()).leaveType("SICK").displayName("Sick Leave")
+                        .allocationPeriod("ANNUAL").quotaAmount(BigDecimal.valueOf(p.getAnnualSickLeaves())).build(),
+                WfLeavePolicy.builder().company(p.getCompany()).leaveType("CASUAL").displayName("Casual Leave")
+                        .allocationPeriod("ANNUAL").quotaAmount(BigDecimal.valueOf(p.getAnnualCasualLeaves())).build()
+        );
+        return leavePolicyRepository.saveAll(seeded);
+    }
+
+    @Transactional
+    public List<LeavePolicyDto> listLeavePolicies() {
+        UUID companyId = TenantContext.requireCompanyId();
+        return getOrCreateLeavePolicies(companyId).stream().map(this::toLeavePolicyDto).toList();
+    }
+
+    @Transactional
+    public List<LeavePolicyDto> saveLeavePolicies(SaveLeavePoliciesRequest req, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        Company company = companyRepository.findById(companyId)
+                .orElseThrow(() -> ApiException.notFound("Company not found"));
+        WfAttendancePolicy attPolicy = getOrCreatePolicy(companyId);
+        List<WfLeavePolicy> savedList = new ArrayList<>();
+
+        for (LeavePolicyDto dto : req.getPolicies()) {
+            String type = dto.getLeaveType().trim().toUpperCase(Locale.ROOT);
+            if ("UNPAID".equals(type)) continue;
+            String period = dto.getAllocationPeriod() != null ? dto.getAllocationPeriod().trim().toUpperCase(Locale.ROOT) : "ANNUAL";
+            if (!Set.of("ANNUAL", "MONTHLY", "CUSTOM").contains(period)) {
+                throw ApiException.badRequest("Invalid allocationPeriod: " + period + ". Must be ANNUAL, MONTHLY, or CUSTOM");
+            }
+            if ("CUSTOM".equals(period) && (dto.getCustomPeriodMonths() == null || dto.getCustomPeriodMonths() < 1 || dto.getCustomPeriodMonths() > 12)) {
+                throw ApiException.badRequest("customPeriodMonths must be between 1 and 12 for CUSTOM allocation period");
+            }
+            WfLeavePolicy lp = leavePolicyRepository.findByCompanyIdAndLeaveType(companyId, type)
+                    .orElseGet(() -> WfLeavePolicy.builder().company(company).leaveType(type).build());
+            lp.setDisplayName(dto.getDisplayName() != null && !dto.getDisplayName().isBlank() ? dto.getDisplayName().trim() : type);
+            lp.setAllocationPeriod(period);
+            lp.setQuotaAmount(dto.getQuotaAmount() != null ? dto.getQuotaAmount() : BigDecimal.ZERO);
+            lp.setCustomPeriodMonths("CUSTOM".equals(period) ? dto.getCustomPeriodMonths() : null);
+            lp.setProrateOnJoinExit(dto.isProrateOnJoinExit());
+            lp.setCarryForwardEnabled(dto.isCarryForwardEnabled());
+            lp.setMaxCarryForward(dto.getMaxCarryForward() != null ? dto.getMaxCarryForward() : BigDecimal.ZERO);
+            lp.setMaxAccumulation(dto.getMaxAccumulation());
+            lp.setExpiryMonths(dto.getExpiryMonths());
+            lp.setEncashmentEnabled(dto.isEncashmentEnabled());
+            lp.setMaxEncashmentDays(dto.getMaxEncashmentDays() != null ? dto.getMaxEncashmentDays() : BigDecimal.ZERO);
+            lp.setActive(dto.isActive());
+            WfLeavePolicy saved = leavePolicyRepository.save(lp);
+            savedList.add(saved);
+
+            int annualized = computeAnnualizedDays(saved);
+            if ("PAID".equals(type)) attPolicy.setAnnualPaidLeaves(annualized);
+            else if ("SICK".equals(type)) attPolicy.setAnnualSickLeaves(annualized);
+            else if ("CASUAL".equals(type)) attPolicy.setAnnualCasualLeaves(annualized);
+        }
+        policyRepository.save(attPolicy);
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "WF_LEAVE_POLICIES_UPDATED", "WF_LEAVE_POLICY", companyId.toString(),
+                "Updated " + savedList.size() + " leave policies", null);
+        return savedList.stream().map(this::toLeavePolicyDto).toList();
+    }
+
+    private int computeAnnualizedDays(WfLeavePolicy lp) {
+        if (!lp.isActive()) return 0;
+        return switch (lp.getAllocationPeriod()) {
+            case "MONTHLY" -> lp.getQuotaAmount().multiply(BigDecimal.valueOf(12)).setScale(0, RoundingMode.HALF_UP).intValue();
+            case "CUSTOM" -> {
+                int step = lp.getCustomPeriodMonths() != null && lp.getCustomPeriodMonths() > 0 ? lp.getCustomPeriodMonths() : 3;
+                int periods = Math.max(1, 12 / step);
+                yield lp.getQuotaAmount().multiply(BigDecimal.valueOf(periods)).setScale(0, RoundingMode.HALF_UP).intValue();
+            }
+            default -> lp.getQuotaAmount().setScale(0, RoundingMode.HALF_UP).intValue();
+        };
+    }
+
+    @Transactional
+    public int syncCompanyLeaveCredits(LocalDate asOfDate) {
+        UUID companyId = TenantContext.requireCompanyId();
+        LocalDate effective = asOfDate != null ? asOfDate : LocalDate.now();
+        List<CompanyMembership> members = membershipRepository.findAllByCompanyId(companyId);
+        int count = 0;
+        for (CompanyMembership m : members) {
+            if (m.getStatus() == MembershipStatus.ACTIVE && !"EXITED".equalsIgnoreCase(m.getEmploymentStatus())) {
+                count += ensureLeaveCreditsForMember(companyId, m, effective);
+            }
+        }
+        return count;
+    }
+
+    @Transactional
+    public int ensureLeaveCreditsForMember(UUID companyId, CompanyMembership member, LocalDate asOfDate) {
+        List<WfLeavePolicy> policies = getOrCreateLeavePolicies(companyId);
+        int year = asOfDate.getYear();
+        LocalDate joinDate = member.getJoiningDate() != null
+                ? member.getJoiningDate()
+                : (member.getCreatedAt() != null ? member.getCreatedAt().atZone(java.time.ZoneOffset.UTC).toLocalDate() : LocalDate.of(year, 1, 1));
+        if (joinDate.isAfter(asOfDate)) {
+            return 0;
+        }
+        int createdCount = 0;
+        List<WfLeaveCredit> yearCredits = new ArrayList<>(leaveCreditRepository.findAllByCompanyIdAndMembershipIdAndCreditYear(companyId, member.getId(), year));
+        List<WfEmployeeLeave> allLeaves = leaveRepository.findAllByCompanyIdAndMembershipIdOrderByStartDateDesc(companyId, member.getId());
+
+        for (WfLeavePolicy p : policies) {
+            if (!p.isActive() || p.getQuotaAmount().compareTo(BigDecimal.ZERO) <= 0) continue;
+            String type = p.getLeaveType();
+
+            // 1. Carry-forward from previous year (if enabled and employee joined before this year)
+            if (p.isCarryForwardEnabled() && p.getMaxCarryForward().compareTo(BigDecimal.ZERO) > 0 && joinDate.getYear() < year) {
+                String cfKey = year + "-CF";
+                if (!leaveCreditRepository.existsByCompanyIdAndMembershipIdAndLeaveTypeAndPeriodKey(companyId, member.getId(), type, cfKey)) {
+                    int prevYear = year - 1;
+                    BigDecimal prevCredited = leaveCreditRepository.findAllByCompanyIdAndMembershipIdAndCreditYear(companyId, member.getId(), prevYear).stream()
+                            .filter(c -> type.equalsIgnoreCase(c.getLeaveType()))
+                            .map(c -> c.getCreditedDays().subtract(c.getExpiredDays()).subtract(c.getEncashedDays()))
+                            .reduce(BigDecimal.ZERO, BigDecimal::add);
+                    BigDecimal prevUsed = BigDecimal.valueOf(countLeaveDaysInYear(allLeaves, type, prevYear, LeaveStatus.APPROVED));
+                    BigDecimal unused = prevCredited.subtract(prevUsed).max(BigDecimal.ZERO);
+                    BigDecimal cf = unused.min(p.getMaxCarryForward());
+                    if (cf.compareTo(BigDecimal.ZERO) > 0) {
+                        WfLeaveCredit cfCredit = leaveCreditRepository.save(WfLeaveCredit.builder()
+                                .company(member.getCompany()).membership(member).leaveType(type)
+                                .periodKey(cfKey).creditYear(year).creditedDays(cf)
+                                .expiresOn(p.getExpiryMonths() != null ? LocalDate.of(year, 1, 1).plusMonths(p.getExpiryMonths()).minusDays(1) : null)
+                                .notes("Carried forward from " + prevYear)
+                                .build());
+                        yearCredits.add(cfCredit);
+                        createdCount++;
+                    }
+                }
+            }
+
+            // 2. Period-based credits
+            if ("MONTHLY".equalsIgnoreCase(p.getAllocationPeriod())) {
+                int maxMonth = year < LocalDate.now().getYear() ? 12 : asOfDate.getMonthValue();
+                for (int m = 1; m <= maxMonth; m++) {
+                    LocalDate monthEnd = java.time.YearMonth.of(year, m).atEndOfMonth();
+                    if (joinDate.isAfter(monthEnd)) continue;
+                    String key = String.format("%04d-%02d", year, m);
+                    if (leaveCreditRepository.existsByCompanyIdAndMembershipIdAndLeaveTypeAndPeriodKey(companyId, member.getId(), type, key)) {
+                        continue;
+                    }
+                    BigDecimal amount = p.getQuotaAmount();
+                    boolean prorated = false;
+                    if (p.isProrateOnJoinExit() && joinDate.getYear() == year && joinDate.getMonthValue() == m && joinDate.getDayOfMonth() > 1) {
+                        int totalDays = java.time.YearMonth.of(year, m).lengthOfMonth();
+                        int activeDays = totalDays - joinDate.getDayOfMonth() + 1;
+                        amount = amount.multiply(BigDecimal.valueOf(activeDays))
+                                .divide(BigDecimal.valueOf(totalDays), 2, RoundingMode.HALF_UP);
+                        prorated = true;
+                    }
+                    amount = capByMaxAccumulation(p, amount, yearCredits, allLeaves, year);
+                    if (amount.compareTo(BigDecimal.ZERO) > 0) {
+                        WfLeaveCredit c = leaveCreditRepository.save(WfLeaveCredit.builder()
+                                .company(member.getCompany()).membership(member).leaveType(type)
+                                .periodKey(key).creditYear(year).creditMonth(m).creditedDays(amount).prorated(prorated)
+                                .expiresOn(p.getExpiryMonths() != null ? LocalDate.of(year, m, 1).plusMonths(p.getExpiryMonths()).minusDays(1) : null)
+                                .notes(prorated ? "Monthly prorated credit" : "Monthly credit")
+                                .build());
+                        yearCredits.add(c);
+                        createdCount++;
+                    }
+                }
+            } else if ("CUSTOM".equalsIgnoreCase(p.getAllocationPeriod())) {
+                int step = p.getCustomPeriodMonths() != null && p.getCustomPeriodMonths() > 0 ? p.getCustomPeriodMonths() : 3;
+                int maxMonth = year < LocalDate.now().getYear() ? 12 : asOfDate.getMonthValue();
+                int periodIdx = 1;
+                for (int m = 1; m <= maxMonth; m += step) {
+                    LocalDate periodEnd = LocalDate.of(year, m, 1).plusMonths(step).minusDays(1);
+                    if (joinDate.isAfter(periodEnd)) {
+                        periodIdx++;
+                        continue;
+                    }
+                    String key = String.format("%04d-P%d", year, periodIdx);
+                    periodIdx++;
+                    if (leaveCreditRepository.existsByCompanyIdAndMembershipIdAndLeaveTypeAndPeriodKey(companyId, member.getId(), type, key)) {
+                        continue;
+                    }
+                    BigDecimal amount = p.getQuotaAmount();
+                    boolean prorated = false;
+                    LocalDate periodStart = LocalDate.of(year, m, 1);
+                    if (p.isProrateOnJoinExit() && joinDate.isAfter(periodStart)) {
+                        long totalDays = java.time.temporal.ChronoUnit.DAYS.between(periodStart, periodEnd) + 1;
+                        long activeDays = java.time.temporal.ChronoUnit.DAYS.between(joinDate, periodEnd) + 1;
+                        amount = amount.multiply(BigDecimal.valueOf(activeDays))
+                                .divide(BigDecimal.valueOf(totalDays), 2, RoundingMode.HALF_UP);
+                        prorated = true;
+                    }
+                    amount = capByMaxAccumulation(p, amount, yearCredits, allLeaves, year);
+                    if (amount.compareTo(BigDecimal.ZERO) > 0) {
+                        WfLeaveCredit c = leaveCreditRepository.save(WfLeaveCredit.builder()
+                                .company(member.getCompany()).membership(member).leaveType(type)
+                                .periodKey(key).creditYear(year).creditMonth(m).creditedDays(amount).prorated(prorated)
+                                .expiresOn(p.getExpiryMonths() != null ? periodStart.plusMonths(p.getExpiryMonths()).minusDays(1) : null)
+                                .notes(prorated ? "Custom period prorated credit" : "Custom period credit")
+                                .build());
+                        yearCredits.add(c);
+                        createdCount++;
+                    }
+                }
+            } else {
+                // ANNUAL
+                String key = String.valueOf(year);
+                if (!leaveCreditRepository.existsByCompanyIdAndMembershipIdAndLeaveTypeAndPeriodKey(companyId, member.getId(), type, key)) {
+                    BigDecimal amount = p.getQuotaAmount();
+                    boolean prorated = false;
+                    if (p.isProrateOnJoinExit() && joinDate.getYear() == year && joinDate.getMonthValue() > 1) {
+                        int remainingMonths = 12 - joinDate.getMonthValue() + 1;
+                        amount = amount.multiply(BigDecimal.valueOf(remainingMonths))
+                                .divide(BigDecimal.valueOf(12), 2, RoundingMode.HALF_UP);
+                        prorated = true;
+                    }
+                    amount = capByMaxAccumulation(p, amount, yearCredits, allLeaves, year);
+                    if (amount.compareTo(BigDecimal.ZERO) > 0) {
+                        WfLeaveCredit c = leaveCreditRepository.save(WfLeaveCredit.builder()
+                                .company(member.getCompany()).membership(member).leaveType(type)
+                                .periodKey(key).creditYear(year).creditedDays(amount).prorated(prorated)
+                                .expiresOn(p.getExpiryMonths() != null ? LocalDate.of(year, 1, 1).plusMonths(p.getExpiryMonths()).minusDays(1) : null)
+                                .notes(prorated ? "Annual prorated credit" : "Annual credit")
+                                .build());
+                        yearCredits.add(c);
+                        createdCount++;
+                    }
+                }
+            }
+        }
+        return createdCount;
+    }
+
+    private BigDecimal capByMaxAccumulation(
+            WfLeavePolicy p,
+            BigDecimal newCredit,
+            List<WfLeaveCredit> yearCredits,
+            List<WfEmployeeLeave> allLeaves,
+            int year) {
+        if (p.getMaxAccumulation() == null || p.getMaxAccumulation().compareTo(BigDecimal.ZERO) <= 0) {
+            return newCredit;
+        }
+        BigDecimal currentCredited = yearCredits.stream()
+                .filter(c -> p.getLeaveType().equalsIgnoreCase(c.getLeaveType()))
+                .map(c -> c.getCreditedDays().subtract(c.getExpiredDays()).subtract(c.getEncashedDays()))
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal used = BigDecimal.valueOf(countLeaveDaysInYear(allLeaves, p.getLeaveType(), year, LeaveStatus.APPROVED));
+        BigDecimal currentAvail = currentCredited.subtract(used).max(BigDecimal.ZERO);
+        BigDecimal headroom = p.getMaxAccumulation().subtract(currentAvail).max(BigDecimal.ZERO);
+        return newCredit.min(headroom);
+    }
+
+    private long countLeaveDaysInYear(List<WfEmployeeLeave> leaves, String type, int year, LeaveStatus status) {
+        LocalDate yearStart = LocalDate.of(year, 1, 1);
+        LocalDate yearEnd = LocalDate.of(year, 12, 31);
+        return leaves.stream()
+                .filter(l -> l.getStatus() == status && type.equalsIgnoreCase(l.getLeaveType()))
+                .mapToLong(l -> {
+                    LocalDate s = l.getStartDate().isBefore(yearStart) ? yearStart : l.getStartDate();
+                    LocalDate e = l.getEndDate().isAfter(yearEnd) ? yearEnd : l.getEndDate();
+                    return e.isBefore(s) ? 0 : java.time.temporal.ChronoUnit.DAYS.between(s, e) + 1;
+                })
+                .sum();
+    }
+
+    private LeavePolicyDto toLeavePolicyDto(WfLeavePolicy p) {
+        return LeavePolicyDto.builder()
+                .id(p.getId())
+                .leaveType(p.getLeaveType())
+                .displayName(p.getDisplayName())
+                .allocationPeriod(p.getAllocationPeriod())
+                .quotaAmount(p.getQuotaAmount())
+                .customPeriodMonths(p.getCustomPeriodMonths())
+                .prorateOnJoinExit(p.isProrateOnJoinExit())
+                .carryForwardEnabled(p.isCarryForwardEnabled())
+                .maxCarryForward(p.getMaxCarryForward())
+                .maxAccumulation(p.getMaxAccumulation())
+                .expiryMonths(p.getExpiryMonths())
+                .encashmentEnabled(p.isEncashmentEnabled())
+                .maxEncashmentDays(p.getMaxEncashmentDays())
+                .active(p.isActive())
+                .build();
+    }
+
+    @Transactional
     public List<HolidayDto> listHolidays() {
-        return holidayRepository.findAllByCompanyIdOrderByHolidayDateAsc(TenantContext.requireCompanyId()).stream()
+        return listHolidays(null);
+    }
+
+    @Transactional
+    public List<HolidayDto> listHolidays(Integer year) {
+        UUID companyId = TenantContext.requireCompanyId();
+        int currentYear = LocalDate.now().getYear();
+        if (year != null) {
+            ensureRecurringHolidaysForYear(companyId, year);
+        } else {
+            ensureRecurringHolidaysForYear(companyId, currentYear);
+            ensureRecurringHolidaysForYear(companyId, currentYear + 1);
+        }
+        return holidayRepository.findAllByCompanyIdOrderByHolidayDateAsc(companyId).stream()
+                .filter(h -> year == null || h.getHolidayDate().getYear() == year)
                 .map(this::toHolidayDto)
                 .toList();
+    }
+
+    @Transactional
+    public void ensureRecurringHolidaysForYear(UUID companyId, int year) {
+        if (year < 2000 || year > 2100) return;
+        List<WfHoliday> masters = holidayRepository.findAllByCompanyIdAndRecurrenceTypeAndParentHolidayIdIsNull(companyId, "EVERY_YEAR");
+        if (masters.isEmpty()) return;
+        LocalDate yearStart = LocalDate.of(year, 1, 1);
+        LocalDate yearEnd = LocalDate.of(year, 12, 31);
+        for (WfHoliday master : masters) {
+            if ("CANCELLED".equalsIgnoreCase(master.getStatus())) continue;
+            if (master.getHolidayDate().getYear() > year) continue;
+            int month = master.getRecurrenceMonth() != null ? master.getRecurrenceMonth() : master.getHolidayDate().getMonthValue();
+            int day = master.getRecurrenceDay() != null ? master.getRecurrenceDay() : master.getHolidayDate().getDayOfMonth();
+            java.time.YearMonth ym = java.time.YearMonth.of(year, month);
+            int safeDay = Math.min(day, ym.lengthOfMonth());
+            LocalDate targetDate = LocalDate.of(year, month, safeDay);
+
+            if (targetDate.equals(master.getHolidayDate())) continue;
+            if (holidayRepository.findByCompanyIdAndHolidayDate(companyId, targetDate).isPresent()) continue;
+            if (holidayRepository.existsByCompanyIdAndParentHolidayIdAndHolidayDateBetween(companyId, master.getId(), yearStart, yearEnd)) {
+                continue;
+            }
+            holidayRepository.save(WfHoliday.builder()
+                    .company(master.getCompany())
+                    .holidayDate(targetDate)
+                    .name(master.getName())
+                    .optional(master.isOptional())
+                    .description(master.getDescription())
+                    .holidayType(master.getHolidayType())
+                    .status("ACTIVE")
+                    .applicableDepartmentIds(master.getApplicableDepartmentIds())
+                    .recurrenceType("EVERY_YEAR")
+                    .parentHolidayId(master.getId())
+                    .override(false)
+                    .recurrenceMonth(month)
+                    .recurrenceDay(day)
+                    .build());
+        }
     }
 
     @Transactional
@@ -141,6 +500,10 @@ public class WorkforceAttendanceService {
             h = existingOpt.orElseGet(() -> WfHoliday.builder().company(company).holidayDate(req.getHolidayDate()).build());
         }
 
+        String recurrenceType = req.getRecurrenceType() != null && "EVERY_YEAR".equalsIgnoreCase(req.getRecurrenceType().trim())
+                ? "EVERY_YEAR"
+                : "ONE_TIME";
+
         h.setName(cleanName);
         h.setOptional(req.isOptional());
         h.setDescription(req.getDescription() != null ? req.getDescription().trim() : null);
@@ -151,7 +514,42 @@ public class WorkforceAttendanceService {
         } else {
             h.setApplicableDepartmentIds(null);
         }
+        if (h.getParentHolidayId() != null) {
+            // Editing an individual generated occurrence marks it as an override so other years are untouched
+            h.setOverride(true);
+        } else {
+            h.setRecurrenceType(recurrenceType);
+            if ("EVERY_YEAR".equals(recurrenceType)) {
+                h.setRecurrenceMonth(h.getHolidayDate().getMonthValue());
+                h.setRecurrenceDay(h.getHolidayDate().getDayOfMonth());
+            } else {
+                h.setRecurrenceMonth(null);
+                h.setRecurrenceDay(null);
+            }
+        }
         WfHoliday saved = holidayRepository.saveAndFlush(h);
+
+        if ("EVERY_YEAR".equals(saved.getRecurrenceType()) && saved.getParentHolidayId() == null) {
+            int baseYear = saved.getHolidayDate().getYear();
+            int curYear = LocalDate.now().getYear();
+            ensureRecurringHolidaysForYear(companyId, Math.max(baseYear, curYear));
+            ensureRecurringHolidaysForYear(companyId, Math.max(baseYear, curYear) + 1);
+            if (req.isApplyToFutureOccurrences()) {
+                List<WfHoliday> children = holidayRepository.findAllByCompanyIdOrderByHolidayDateAsc(companyId).stream()
+                        .filter(ch -> saved.getId().equals(ch.getParentHolidayId())
+                                && !ch.isOverride()
+                                && ch.getHolidayDate().isAfter(LocalDate.now()))
+                        .toList();
+                for (WfHoliday ch : children) {
+                    ch.setName(saved.getName());
+                    ch.setOptional(saved.isOptional());
+                    ch.setDescription(saved.getDescription());
+                    ch.setHolidayType(saved.getHolidayType());
+                    ch.setApplicableDepartmentIds(saved.getApplicableDepartmentIds());
+                    holidayRepository.save(ch);
+                }
+            }
+        }
 
         List<CompanyMembership> members = membershipRepository.findAllByCompanyId(companyId);
         for (CompanyMembership m : members) {
@@ -168,6 +566,7 @@ public class WorkforceAttendanceService {
         WfHoliday h = holidayRepository.findByIdAndCompanyId(holidayId, companyId)
                 .orElseThrow(() -> ApiException.notFound("Holiday not found"));
         h.setStatus("CANCELLED");
+        h.setOverride(true);
         WfHoliday saved = holidayRepository.saveAndFlush(h);
         List<CompanyMembership> members = membershipRepository.findAllByCompanyId(companyId);
         for (CompanyMembership m : members) {
@@ -212,24 +611,77 @@ public class WorkforceAttendanceService {
                 .toList();
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public List<LeaveBalanceDto> getMyLeaveBalances(UserPrincipal actor, Integer year) {
         UUID companyId = TenantContext.requireCompanyId();
         CompanyMembership me = membershipRepository.findByUserIdAndCompanyIdWithRoles(actor.getId(), companyId)
                 .orElseThrow(() -> ApiException.notFound("Employee membership not found"));
         int targetYear = year != null ? year : LocalDate.now().getYear();
-        WfAttendancePolicy policy = getOrCreatePolicy(companyId);
-        List<WfEmployeeLeave> myLeaves = leaveRepository.findAllByCompanyIdAndMembershipIdOrderByStartDateDesc(companyId, me.getId())
-                .stream()
-                .filter(l -> l.getStartDate().getYear() == targetYear)
-                .toList();
+        LocalDate asOf = targetYear < LocalDate.now().getYear()
+                ? LocalDate.of(targetYear, 12, 31)
+                : (targetYear > LocalDate.now().getYear() ? LocalDate.of(targetYear, 1, 1) : LocalDate.now());
+        ensureLeaveCreditsForMember(companyId, me, asOf);
 
-        return List.of(
-                buildBalance("PAID", policy.getAnnualPaidLeaves(), myLeaves),
-                buildBalance("SICK", policy.getAnnualSickLeaves(), myLeaves),
-                buildBalance("CASUAL", policy.getAnnualCasualLeaves(), myLeaves),
-                buildBalance("UNPAID", 0, myLeaves)
-        );
+        List<WfLeavePolicy> policies = getOrCreateLeavePolicies(companyId);
+        List<WfLeaveCredit> credits = leaveCreditRepository.findAllByCompanyIdAndMembershipIdAndCreditYear(companyId, me.getId(), targetYear);
+        List<WfEmployeeLeave> myLeaves = leaveRepository.findAllByCompanyIdAndMembershipIdOrderByStartDateDesc(companyId, me.getId());
+
+        List<LeaveBalanceDto> result = new ArrayList<>();
+        for (WfLeavePolicy p : policies) {
+            if (!p.isActive()) continue;
+            result.add(buildBalanceFromPolicy(p, credits, myLeaves, targetYear));
+        }
+        result.add(buildBalance("UNPAID", 0, myLeaves.stream().filter(l -> l.getStartDate().getYear() == targetYear || l.getEndDate().getYear() == targetYear).toList()));
+        return result;
+    }
+
+    private LeaveBalanceDto buildBalanceFromPolicy(
+            WfLeavePolicy p,
+            List<WfLeaveCredit> credits,
+            List<WfEmployeeLeave> leaves,
+            int year) {
+        String type = p.getLeaveType();
+        LocalDate today = LocalDate.now();
+        BigDecimal totalCredited = BigDecimal.ZERO;
+        BigDecimal cfDays = BigDecimal.ZERO;
+        BigDecimal expired = BigDecimal.ZERO;
+        BigDecimal encashed = BigDecimal.ZERO;
+        for (WfLeaveCredit c : credits) {
+            if (!type.equalsIgnoreCase(c.getLeaveType())) continue;
+            if (c.getExpiresOn() != null && c.getExpiresOn().isBefore(today) && c.getExpiredDays().compareTo(BigDecimal.ZERO) == 0) {
+                expired = expired.add(c.getCreditedDays());
+            } else {
+                expired = expired.add(c.getExpiredDays());
+            }
+            encashed = encashed.add(c.getEncashedDays());
+            totalCredited = totalCredited.add(c.getCreditedDays());
+            if (c.getPeriodKey() != null && c.getPeriodKey().endsWith("-CF")) {
+                cfDays = cfDays.add(c.getCreditedDays());
+            }
+        }
+        long used = countLeaveDaysInYear(leaves, type, year, LeaveStatus.APPROVED);
+        long pending = countLeaveDaysInYear(leaves, type, year, LeaveStatus.PENDING);
+        BigDecimal available = totalCredited.subtract(expired).subtract(encashed)
+                .subtract(BigDecimal.valueOf(used))
+                .subtract(BigDecimal.valueOf(pending))
+                .max(BigDecimal.ZERO);
+        return LeaveBalanceDto.builder()
+                .leaveType(type)
+                .displayName(p.getDisplayName())
+                .allocationPeriod(p.getAllocationPeriod())
+                .annualAllowance(totalCredited.setScale(0, RoundingMode.HALF_UP).intValue())
+                .usedDays(used)
+                .pendingDays(pending)
+                .remainingDays(available.setScale(0, RoundingMode.FLOOR).longValue())
+                .creditedDays(totalCredited)
+                .consumedDays(BigDecimal.valueOf(used))
+                .pendingBalanceDays(BigDecimal.valueOf(pending))
+                .availableDays(available)
+                .carriedForwardDays(cfDays)
+                .expiredDays(expired)
+                .encashedDays(encashed)
+                .maxAccumulation(p.getMaxAccumulation())
+                .build();
     }
 
     @Transactional
@@ -275,12 +727,47 @@ public class WorkforceAttendanceService {
         if (!leave.getMembership().getId().equals(me.getId())) {
             throw ApiException.forbidden("You can only cancel your own leave requests");
         }
-        if (leave.getStatus() != LeaveStatus.PENDING) {
-            throw ApiException.badRequest("Only pending leave requests can be cancelled");
+        boolean wasApproved = leave.getStatus() == LeaveStatus.APPROVED;
+        if (leave.getStatus() != LeaveStatus.PENDING && !(wasApproved && !leave.getStartDate().isBefore(LocalDate.now()))) {
+            throw ApiException.badRequest("Only pending or upcoming approved leave requests can be cancelled");
         }
         leave.setStatus(LeaveStatus.CANCELLED);
         leave.setCancelledAt(Instant.now());
-        return toLeaveDto(leaveRepository.save(leave), List.of());
+        WfEmployeeLeave saved = leaveRepository.save(leave);
+        if (wasApproved) {
+            LocalDate d = saved.getStartDate();
+            while (!d.isAfter(saved.getEndDate())) {
+                recalculateForEmployeeDate(companyId, saved.getMembership(), d);
+                d = d.plusDays(1);
+            }
+        }
+        return toLeaveDto(saved, List.of());
+    }
+
+    @Transactional
+    public LeaveDto cancelLeaveByHr(UUID leaveId, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        WfEmployeeLeave leave = leaveRepository.findByIdAndCompanyId(leaveId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Leave application not found"));
+        if (leave.getStatus() == LeaveStatus.CANCELLED || leave.getStatus() == LeaveStatus.REJECTED) {
+            throw ApiException.badRequest("Leave request is already " + leave.getStatus());
+        }
+        boolean wasApproved = leave.getStatus() == LeaveStatus.APPROVED;
+        leave.setStatus(LeaveStatus.CANCELLED);
+        leave.setCancelledAt(Instant.now());
+        leave.setApprovedBy(userRepository.findById(actor.getId()).orElse(null));
+        WfEmployeeLeave saved = leaveRepository.save(leave);
+        if (wasApproved) {
+            LocalDate d = saved.getStartDate();
+            while (!d.isAfter(saved.getEndDate())) {
+                recalculateForEmployeeDate(companyId, saved.getMembership(), d);
+                d = d.plusDays(1);
+            }
+        }
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "WF_LEAVE_CANCELLED", "WF_EMPLOYEE_LEAVE", saved.getId().toString(),
+                "Cancelled leave for " + saved.getMembership().getUser().getFullName(), null);
+        return toLeaveDto(saved, List.of());
     }
 
     @Transactional
@@ -358,7 +845,8 @@ public class WorkforceAttendanceService {
             return rec;
         }
 
-        // 1. Holiday check (active and applicable to employee's department)
+        // 1. Holiday check (ensure recurring holidays exist for date's year, then check active & applicable)
+        ensureRecurringHolidaysForYear(companyId, date.getYear());
         Optional<WfHoliday> holidayOpt = holidayRepository.findByCompanyIdAndHolidayDate(companyId, date)
                 .filter(h -> !"CANCELLED".equalsIgnoreCase(h.getStatus()))
                 .filter(h -> {
@@ -729,6 +1217,9 @@ public class WorkforceAttendanceService {
                 .holidayType(h.getHolidayType())
                 .status(h.getStatus())
                 .applicableDepartmentIds(deptIds)
+                .recurrenceType(h.getRecurrenceType())
+                .parentHolidayId(h.getParentHolidayId())
+                .override(h.isOverride())
                 .build();
     }
 

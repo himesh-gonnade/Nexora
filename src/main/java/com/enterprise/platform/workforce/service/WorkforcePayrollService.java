@@ -304,8 +304,17 @@ public class WorkforcePayrollService {
                 .map(s -> s.toUpperCase(Locale.ROOT))
                 .collect(Collectors.toSet());
 
+        if (attendanceService != null) {
+            attendanceService.ensureRecurringHolidaysForYear(companyId, startDate.getYear());
+            if (endDate.getYear() != startDate.getYear()) {
+                attendanceService.ensureRecurringHolidaysForYear(companyId, endDate.getYear());
+            }
+        }
         List<WfHoliday> holidays = holidayRepository
-                .findAllByCompanyIdAndHolidayDateBetweenOrderByHolidayDateAsc(companyId, startDate, endDate);
+                .findAllByCompanyIdAndHolidayDateBetweenOrderByHolidayDateAsc(companyId, startDate, endDate)
+                .stream()
+                .filter(h -> !"CANCELLED".equalsIgnoreCase(h.getStatus()))
+                .toList();
         Set<LocalDate> holidayDates = holidays.stream()
                 .map(WfHoliday::getHolidayDate)
                 .collect(Collectors.toSet());

@@ -163,8 +163,10 @@ export const workforceApi = {
     (await apiClient.get<ApiResponse<WfAttendancePolicy>>('/api/v1/workforce/attendance/policy')).data.data,
   updatePolicy: async (payload: Partial<WfAttendancePolicy>) =>
     (await apiClient.put<ApiResponse<WfAttendancePolicy>>('/api/v1/workforce/attendance/policy', payload)).data.data,
-  listHolidays: async () =>
-    (await apiClient.get<ApiResponse<WfHoliday[]>>('/api/v1/workforce/attendance/holidays')).data.data,
+  listHolidays: async (year?: number) => {
+    const qs = year ? `?year=${year}` : '';
+    return (await apiClient.get<ApiResponse<WfHoliday[]>>(`/api/v1/workforce/attendance/holidays${qs}`)).data.data;
+  },
   saveHoliday: async (payload: {
     id?: string;
     holidayDate: string;
@@ -174,11 +176,23 @@ export const workforceApi = {
     holidayType?: string;
     status?: string;
     applicableDepartmentIds?: string[];
+    recurrenceType?: string;
+    applyToFutureOccurrences?: boolean;
   }) => (await apiClient.post<ApiResponse<WfHoliday>>('/api/v1/workforce/attendance/holidays', payload)).data.data,
   cancelHoliday: async (id: string) =>
     (await apiClient.post<ApiResponse<WfHoliday>>(`/api/v1/workforce/attendance/holidays/${id}/cancel`)).data.data,
   deleteHoliday: async (id: string) =>
     await apiClient.delete(`/api/v1/workforce/attendance/holidays/${id}`),
+  listLeavePolicies: async () =>
+    (await apiClient.get<ApiResponse<import('../types/workforce').WfLeavePolicy[]>>('/api/v1/workforce/attendance/leave-policies')).data.data,
+  saveLeavePolicies: async (policies: import('../types/workforce').WfLeavePolicy[]) =>
+    (await apiClient.put<ApiResponse<import('../types/workforce').WfLeavePolicy[]>>('/api/v1/workforce/attendance/leave-policies', { policies })).data.data,
+  syncLeaveCredits: async (asOfDate?: string) => {
+    const qs = asOfDate ? `?asOfDate=${asOfDate}` : '';
+    return (await apiClient.post<ApiResponse<{ creditsCreated: number }>>(`/api/v1/workforce/attendance/leave-policies/sync-credits${qs}`)).data.data;
+  },
+  cancelLeaveByHr: async (leaveId: string) =>
+    (await apiClient.post<ApiResponse<WfLeave>>(`/api/v1/workforce/attendance/leaves/${leaveId}/hr-cancel`)).data.data,
   listLeaves: async () =>
     (await apiClient.get<ApiResponse<WfLeave[]>>('/api/v1/workforce/attendance/leaves')).data.data,
   listMyLeaves: async () =>

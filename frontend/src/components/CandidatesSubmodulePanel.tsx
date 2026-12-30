@@ -348,8 +348,8 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
     setFormCustomFields(
       c.customFields
         ? Object.entries(c.customFields)
-            .filter(([key]) => !definedKeys.has(key))
-            .map(([key, value]) => ({ key, value }))
+          .filter(([key]) => !definedKeys.has(key))
+          .map(([key, value]) => ({ key, value }))
         : []
     );
     setShowAddModal(true);
@@ -516,21 +516,21 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
         selectedIds.length > 0
           ? { candidateIds: selectedIds.join(','), sortBy, sortDir }
           : {
-              sortBy,
-              sortDir,
-              search: search || undefined,
-              designation: fDesignation || undefined,
-              skills: fSkills || undefined,
-              currentCompany: fCompany || undefined,
-              location: fLocation || undefined,
-              education: fEducation || undefined,
-              noticePeriod: fNotice || undefined,
-              source: fSource || undefined,
-              minExperience: fMinExp ? Number(fMinExp) : undefined,
-              maxExperience: fMaxExp ? Number(fMaxExp) : undefined,
-              maxExpectedCtc: fMaxExpCtc ? Number(fMaxExpCtc) : undefined,
-              talentPoolId: fPoolId || undefined,
-            };
+            sortBy,
+            sortDir,
+            search: search || undefined,
+            designation: fDesignation || undefined,
+            skills: fSkills || undefined,
+            currentCompany: fCompany || undefined,
+            location: fLocation || undefined,
+            education: fEducation || undefined,
+            noticePeriod: fNotice || undefined,
+            source: fSource || undefined,
+            minExperience: fMinExp ? Number(fMinExp) : undefined,
+            maxExperience: fMaxExp ? Number(fMaxExp) : undefined,
+            maxExpectedCtc: fMaxExpCtc ? Number(fMaxExpCtc) : undefined,
+            talentPoolId: fPoolId || undefined,
+          };
       const blob = await platformApi.exportCandidatesCsv(params);
       const filename = selectedIds.length > 0 ? 'candidates_selected_export.csv' : 'candidates_export.csv';
       triggerBlobDownload(blob, filename);
@@ -622,11 +622,10 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
                   }
                   setSubView(t.id as typeof subView);
                 }}
-                className={`px-3.5 py-1.5 rounded-lg text-xs font-medium border ${
-                  subView === t.id && !(t.id === 'list' && fPoolId)
+                className={`px-3.5 py-1.5 rounded-lg text-xs font-medium border ${subView === t.id && !(t.id === 'list' && fPoolId)
                     ? 'bg-slate-900 text-white border-slate-900'
                     : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                }`}
+                  }`}
               >
                 {t.label}
               </button>
@@ -814,296 +813,296 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
           {(() => {
             const activeColumns = tableColumns.filter((col) => col.visible);
             return (
-          <ScrollableTableWrapper className="bg-white rounded-xl border border-slate-200">
-            <table className="w-full min-w-[1150px] text-left text-xs">
-              <thead className="bg-slate-50 border-b border-slate-200 uppercase text-[11px] font-semibold tracking-wider text-slate-500">
-                <tr>
-                  <th className="px-3 py-3 w-8">
-                    <input
-                      type="checkbox"
-                      aria-label="Select all candidates on this page"
-                      checked={candidates.length > 0 && candidates.every((c) => selectedIds.includes(c.id))}
-                      onChange={(e) => {
-                        const pageIds = candidates.map((c) => c.id);
-                        if (e.target.checked) {
-                          setSelectedIds((prev) => Array.from(new Set([...prev, ...pageIds])));
-                        } else {
-                          setSelectedIds((prev) => prev.filter((id) => !pageIds.includes(id)));
-                        }
-                      }}
-                    />
-                  </th>
-                  {activeColumns.map((col) => (
-                    <th key={col.key} className="px-3 py-3 whitespace-nowrap">
-                      {col.label}
-                    </th>
-                  ))}
-                  <th className="px-3 py-3 text-right whitespace-nowrap">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {candidates.length === 0 ? (
-                  <tr>
-                    <td colSpan={activeColumns.length + 2} className="px-4 py-8 text-center text-slate-500 text-sm">
-                      No candidates found. Add a candidate or import from Excel/CSV.
-                    </td>
-                  </tr>
-                ) : (
-                  candidates.map((c) => {
-                    const formatNotice = (np?: string, days?: number) => {
-                      if (np && np.trim()) {
-                        const lower = np.trim().toLowerCase();
-                        if (lower.includes('immediate')) return 'Immediate';
-                        return np.trim().replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
-                      }
-                      if (days != null) return days === 0 ? 'Immediate' : `${days} Days`;
-                      return '—';
-                    };
-                    const formatSource = (src?: string) => {
-                      if (!src) return 'Other';
-                      const map: Record<string, string> = {
-                        NAUKRI: 'Naukri',
-                        INDEED: 'Indeed',
-                        LINKEDIN: 'LinkedIn',
-                        REFERRAL: 'Referral',
-                        COMPANY_WEBSITE: 'Company Website',
-                        CAREER_PORTAL: 'Company Website',
-                        RESUME_UPLOAD: 'Resume Upload',
-                        MANUAL: 'Manual Entry',
-                        EXCEL_IMPORT: 'Excel Import',
-                        OTHER: 'Other',
-                      };
-                      const key = src.trim().toUpperCase();
-                      return map[key] || src;
-                    };
-                    const appDate = c.applicationDate || c.createdAt;
-                    const formattedAppDate = appDate
-                      ? new Date(appDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
-                      : '—';
-                    const recStatus = c.recruitmentStatus || 'New';
-                    const statusLower = recStatus.toLowerCase();
-                    const statusStyle =
-                      statusLower === 'hired' || statusLower === 'selected' || statusLower === 'offer accepted'
-                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                        : statusLower === 'offer released' || statusLower === 'interview scheduled' || statusLower === 'interview completed'
-                        ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
-                        : statusLower === 'screening' || statusLower === 'shortlisted' || statusLower === 'under review'
-                        ? 'bg-amber-50 text-amber-700 border-amber-200'
-                        : statusLower === 'rejected'
-                        ? 'bg-rose-50 text-rose-700 border-rose-200'
-                        : statusLower === 'on hold'
-                        ? 'bg-slate-100 text-slate-700 border-slate-300'
-                        : 'bg-sky-50 text-sky-700 border-sky-200';
-                    const remarks = c.screeningRemarks?.trim() || '';
+              <ScrollableTableWrapper className="bg-white rounded-xl border border-slate-200">
+                <table className="w-full min-w-[1150px] text-left text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200 uppercase text-[11px] font-semibold tracking-wider text-slate-500">
+                    <tr>
+                      <th className="px-3 py-3 w-8">
+                        <input
+                          type="checkbox"
+                          aria-label="Select all candidates on this page"
+                          checked={candidates.length > 0 && candidates.every((c) => selectedIds.includes(c.id))}
+                          onChange={(e) => {
+                            const pageIds = candidates.map((c) => c.id);
+                            if (e.target.checked) {
+                              setSelectedIds((prev) => Array.from(new Set([...prev, ...pageIds])));
+                            } else {
+                              setSelectedIds((prev) => prev.filter((id) => !pageIds.includes(id)));
+                            }
+                          }}
+                        />
+                      </th>
+                      {activeColumns.map((col) => (
+                        <th key={col.key} className="px-3 py-3 whitespace-nowrap">
+                          {col.label}
+                        </th>
+                      ))}
+                      <th className="px-3 py-3 text-right whitespace-nowrap">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {candidates.length === 0 ? (
+                      <tr>
+                        <td colSpan={activeColumns.length + 2} className="px-4 py-8 text-center text-slate-500 text-sm">
+                          No candidates found. Add a candidate or import from Excel/CSV.
+                        </td>
+                      </tr>
+                    ) : (
+                      candidates.map((c) => {
+                        const formatNotice = (np?: string, days?: number) => {
+                          if (np && np.trim()) {
+                            const lower = np.trim().toLowerCase();
+                            if (lower.includes('immediate')) return 'Immediate';
+                            return np.trim().replace(/_/g, ' ').replace(/\b\w/g, (ch) => ch.toUpperCase());
+                          }
+                          if (days != null) return days === 0 ? 'Immediate' : `${days} Days`;
+                          return '—';
+                        };
+                        const formatSource = (src?: string) => {
+                          if (!src) return 'Other';
+                          const map: Record<string, string> = {
+                            NAUKRI: 'Naukri',
+                            INDEED: 'Indeed',
+                            LINKEDIN: 'LinkedIn',
+                            REFERRAL: 'Referral',
+                            COMPANY_WEBSITE: 'Company Website',
+                            CAREER_PORTAL: 'Company Website',
+                            RESUME_UPLOAD: 'Resume Upload',
+                            MANUAL: 'Manual Entry',
+                            EXCEL_IMPORT: 'Excel Import',
+                            OTHER: 'Other',
+                          };
+                          const key = src.trim().toUpperCase();
+                          return map[key] || src;
+                        };
+                        const appDate = c.applicationDate || c.createdAt;
+                        const formattedAppDate = appDate
+                          ? new Date(appDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+                          : '—';
+                        const recStatus = c.recruitmentStatus || 'New';
+                        const statusLower = recStatus.toLowerCase();
+                        const statusStyle =
+                          statusLower === 'hired' || statusLower === 'selected' || statusLower === 'offer accepted'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : statusLower === 'offer released' || statusLower === 'interview scheduled' || statusLower === 'interview completed'
+                              ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                              : statusLower === 'screening' || statusLower === 'shortlisted' || statusLower === 'under review'
+                                ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                : statusLower === 'rejected'
+                                  ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                  : statusLower === 'on hold'
+                                    ? 'bg-slate-100 text-slate-700 border-slate-300'
+                                    : 'bg-sky-50 text-sky-700 border-sky-200';
+                        const remarks = c.screeningRemarks?.trim() || '';
 
-                    const renderCell = (col: CandidateTableColumnConfig) => {
-                      if (col.key === 'candidateName') {
+                        const renderCell = (col: CandidateTableColumnConfig) => {
+                          if (col.key === 'candidateName') {
+                            return (
+                              <td key={col.key} className="px-3 py-3 min-w-[165px]">
+                                <div className="font-semibold text-slate-900 text-sm">{c.fullName}</div>
+                                <div className="text-[11px] text-slate-500 mt-0.5">
+                                  {c.currentDesignation || 'Candidate'} · {c.applicationCount} app(s)
+                                </div>
+                              </td>
+                            );
+                          }
+                          if (col.key === 'contact') {
+                            return (
+                              <td key={col.key} className="px-3 py-3 text-slate-600 min-w-[200px]">
+                                <div className="truncate max-w-[220px]" title={c.email}>
+                                  <span className="text-slate-400 font-medium">Email:</span> {c.email}
+                                </div>
+                                <div className="mt-0.5 whitespace-nowrap">
+                                  <span className="text-slate-400 font-medium">Mobile:</span> {c.phone || '—'}
+                                </div>
+                              </td>
+                            );
+                          }
+                          if (col.key === 'location') {
+                            return (
+                              <td key={col.key} className="px-3 py-3 text-slate-600 min-w-[175px]">
+                                <div className="truncate max-w-[200px]" title={c.location || ''}>
+                                  <span className="text-slate-400 font-medium">Current:</span> {c.location || '—'}
+                                </div>
+                                <div className="mt-0.5 truncate max-w-[200px]" title={c.nativeLocation || ''}>
+                                  <span className="text-slate-400 font-medium">Native:</span> {c.nativeLocation || '—'}
+                                </div>
+                              </td>
+                            );
+                          }
+                          if (col.key === 'experience') {
+                            return (
+                              <td key={col.key} className="px-3 py-3 text-slate-700 whitespace-nowrap">
+                                <div>
+                                  <span className="text-slate-400 font-medium">Total:</span>{' '}
+                                  {c.totalExperienceYears != null ? `${c.totalExperienceYears} Years` : '—'}
+                                </div>
+                                <div className="mt-0.5">
+                                  <span className="text-slate-400 font-medium">Relevant:</span>{' '}
+                                  {c.relevantExperienceYears != null ? `${c.relevantExperienceYears} Years` : '—'}
+                                </div>
+                              </td>
+                            );
+                          }
+                          if (col.key === 'notice') {
+                            return (
+                              <td key={col.key} className="px-3 py-3 whitespace-nowrap font-medium text-slate-700">
+                                {formatNotice(c.noticePeriod, c.noticePeriodDays)}
+                              </td>
+                            );
+                          }
+                          if (col.key === 'applicationDate') {
+                            return (
+                              <td key={col.key} className="px-3 py-3 whitespace-nowrap text-slate-600">
+                                {formattedAppDate}
+                              </td>
+                            );
+                          }
+                          if (col.key === 'source') {
+                            return (
+                              <td key={col.key} className="px-3 py-3 whitespace-nowrap text-slate-700 font-medium">
+                                {formatSource(c.source)}
+                              </td>
+                            );
+                          }
+                          if (col.key === 'status') {
+                            return (
+                              <td key={col.key} className="px-3 py-3 whitespace-nowrap">
+                                {editingStatusRowId === c.id ? (
+                                  <form
+                                    onSubmit={(e) => {
+                                      e.preventDefault();
+                                      setSavingRowStatus(true);
+                                      void platformApi
+                                        .updateCandidateStatus(c.id, rowStatusInput.trim() || 'New')
+                                        .then(() => {
+                                          setEditingStatusRowId(null);
+                                          onNotify('success', 'Candidate status updated');
+                                          void loadCandidates();
+                                        })
+                                        .catch(() => onNotify('error', 'Failed to update status'))
+                                        .finally(() => setSavingRowStatus(false));
+                                    }}
+                                    className="inline-flex items-center gap-1"
+                                  >
+                                    <input
+                                      autoFocus
+                                      value={rowStatusInput}
+                                      onChange={(e) => setRowStatusInput(e.target.value)}
+                                      className="w-28 rounded border border-indigo-300 px-2 py-0.5 text-[11px]"
+                                    />
+                                    <button
+                                      type="submit"
+                                      disabled={savingRowStatus}
+                                      className="px-2 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-semibold"
+                                    >
+                                      Save
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingStatusRowId(null)}
+                                      className="px-1.5 py-0.5 rounded border border-slate-300 text-[10px]"
+                                    >
+                                      ×
+                                    </button>
+                                  </form>
+                                ) : (
+                                  <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${statusStyle}`}>
+                                    {recStatus}
+                                    {hasPerm('hiring.candidates.edit') && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setEditingStatusRowId(c.id);
+                                          setRowStatusInput(recStatus);
+                                        }}
+                                        title="Edit Status"
+                                        className="opacity-60 hover:opacity-100"
+                                      >
+                                        <Pencil className="h-3 w-3" />
+                                      </button>
+                                    )}
+                                  </span>
+                                )}
+                              </td>
+                            );
+                          }
+                          if (col.key === 'remark') {
+                            return (
+                              <td key={col.key} className="px-3 py-3 min-w-[170px] max-w-[220px] text-slate-600">
+                                {remarks ? (
+                                  <div className="space-y-1">
+                                    <p className="line-clamp-2" title={remarks}>{remarks}</p>
+                                    {remarks.length > 60 && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setExpandedRemarksCandidate(c)}
+                                        className="text-[11px] font-semibold text-brand-600 hover:underline"
+                                      >
+                                        View full remark
+                                      </button>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="text-slate-400">—</span>
+                                )}
+                              </td>
+                            );
+                          }
+                          if (col.key.startsWith('custom:')) {
+                            const fieldKey = col.key.slice('custom:'.length);
+                            const def = fieldDefinitions.find((d) => d.fieldName === fieldKey);
+                            const val =
+                              c.customFields?.[fieldKey] ??
+                              (def ? c.customFields?.[def.displayLabel] : undefined) ??
+                              c.customFields?.[col.label];
+                            return (
+                              <td key={col.key} className="px-3 py-3 text-slate-700 max-w-[180px] truncate" title={val || ''}>
+                                {val && val.trim() ? val : '—'}
+                              </td>
+                            );
+                          }
+                          return <td key={col.key} className="px-3 py-3 text-slate-400">—</td>;
+                        };
+
                         return (
-                          <td key={col.key} className="px-3 py-3 min-w-[165px]">
-                            <div className="font-semibold text-slate-900 text-sm">{c.fullName}</div>
-                            <div className="text-[11px] text-slate-500 mt-0.5">
-                              {c.currentDesignation || 'Candidate'} · {c.applicationCount} app(s)
-                            </div>
-                          </td>
-                        );
-                      }
-                      if (col.key === 'contact') {
-                        return (
-                          <td key={col.key} className="px-3 py-3 text-slate-600 min-w-[200px]">
-                            <div className="truncate max-w-[220px]" title={c.email}>
-                              <span className="text-slate-400 font-medium">Email:</span> {c.email}
-                            </div>
-                            <div className="mt-0.5 whitespace-nowrap">
-                              <span className="text-slate-400 font-medium">Mobile:</span> {c.phone || '—'}
-                            </div>
-                          </td>
-                        );
-                      }
-                      if (col.key === 'location') {
-                        return (
-                          <td key={col.key} className="px-3 py-3 text-slate-600 min-w-[175px]">
-                            <div className="truncate max-w-[200px]" title={c.location || ''}>
-                              <span className="text-slate-400 font-medium">Current:</span> {c.location || '—'}
-                            </div>
-                            <div className="mt-0.5 truncate max-w-[200px]" title={c.nativeLocation || ''}>
-                              <span className="text-slate-400 font-medium">Native:</span> {c.nativeLocation || '—'}
-                            </div>
-                          </td>
-                        );
-                      }
-                      if (col.key === 'experience') {
-                        return (
-                          <td key={col.key} className="px-3 py-3 text-slate-700 whitespace-nowrap">
-                            <div>
-                              <span className="text-slate-400 font-medium">Total:</span>{' '}
-                              {c.totalExperienceYears != null ? `${c.totalExperienceYears} Years` : '—'}
-                            </div>
-                            <div className="mt-0.5">
-                              <span className="text-slate-400 font-medium">Relevant:</span>{' '}
-                              {c.relevantExperienceYears != null ? `${c.relevantExperienceYears} Years` : '—'}
-                            </div>
-                          </td>
-                        );
-                      }
-                      if (col.key === 'notice') {
-                        return (
-                          <td key={col.key} className="px-3 py-3 whitespace-nowrap font-medium text-slate-700">
-                            {formatNotice(c.noticePeriod, c.noticePeriodDays)}
-                          </td>
-                        );
-                      }
-                      if (col.key === 'applicationDate') {
-                        return (
-                          <td key={col.key} className="px-3 py-3 whitespace-nowrap text-slate-600">
-                            {formattedAppDate}
-                          </td>
-                        );
-                      }
-                      if (col.key === 'source') {
-                        return (
-                          <td key={col.key} className="px-3 py-3 whitespace-nowrap text-slate-700 font-medium">
-                            {formatSource(c.source)}
-                          </td>
-                        );
-                      }
-                      if (col.key === 'status') {
-                        return (
-                          <td key={col.key} className="px-3 py-3 whitespace-nowrap">
-                            {editingStatusRowId === c.id ? (
-                              <form
-                                onSubmit={(e) => {
-                                  e.preventDefault();
-                                  setSavingRowStatus(true);
-                                  void platformApi
-                                    .updateCandidateStatus(c.id, rowStatusInput.trim() || 'New')
-                                    .then(() => {
-                                      setEditingStatusRowId(null);
-                                      onNotify('success', 'Candidate status updated');
-                                      void loadCandidates();
-                                    })
-                                    .catch(() => onNotify('error', 'Failed to update status'))
-                                    .finally(() => setSavingRowStatus(false));
-                                }}
-                                className="inline-flex items-center gap-1"
-                              >
-                                <input
-                                  autoFocus
-                                  value={rowStatusInput}
-                                  onChange={(e) => setRowStatusInput(e.target.value)}
-                                  className="w-28 rounded border border-indigo-300 px-2 py-0.5 text-[11px]"
-                                />
-                                <button
-                                  type="submit"
-                                  disabled={savingRowStatus}
-                                  className="px-2 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-semibold"
-                                >
-                                  Save
-                                </button>
+                          <tr key={c.id} className="hover:bg-slate-50/70 align-top">
+                            <td className="px-3 py-3">
+                              <input
+                                type="checkbox"
+                                checked={selectedIds.includes(c.id)}
+                                onChange={(e) => setSelectedIds((p) => (e.target.checked ? [...p, c.id] : p.filter((x) => x !== c.id)))}
+                              />
+                            </td>
+                            {activeColumns.map(renderCell)}
+                            {/* Actions */}
+                            <td className="px-3 py-3 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center justify-end gap-1.5">
                                 <button
                                   type="button"
-                                  onClick={() => setEditingStatusRowId(null)}
-                                  className="px-1.5 py-0.5 rounded border border-slate-300 text-[10px]"
+                                  onClick={() => void openDetail(c.id)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white font-medium text-slate-700 hover:bg-slate-50"
                                 >
-                                  ×
+                                  <Eye className="h-3.5 w-3.5" /> View
                                 </button>
-                              </form>
-                            ) : (
-                              <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${statusStyle}`}>
-                                {recStatus}
                                 {hasPerm('hiring.candidates.edit') && (
                                   <button
                                     type="button"
-                                    onClick={() => {
-                                      setEditingStatusRowId(c.id);
-                                      setRowStatusInput(recStatus);
-                                    }}
-                                    title="Edit Status"
-                                    className="opacity-60 hover:opacity-100"
+                                    onClick={() => void platformApi.getCandidateDetail(c.id).then(openEditModal)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white font-medium text-slate-700 hover:bg-slate-50"
                                   >
-                                    <Pencil className="h-3 w-3" />
-                                  </button>
-                                )}
-                              </span>
-                            )}
-                          </td>
-                        );
-                      }
-                      if (col.key === 'remark') {
-                        return (
-                          <td key={col.key} className="px-3 py-3 min-w-[170px] max-w-[220px] text-slate-600">
-                            {remarks ? (
-                              <div className="space-y-1">
-                                <p className="line-clamp-2" title={remarks}>{remarks}</p>
-                                {remarks.length > 60 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setExpandedRemarksCandidate(c)}
-                                    className="text-[11px] font-semibold text-brand-600 hover:underline"
-                                  >
-                                    View full remark
+                                    <Pencil className="h-3.5 w-3.5" /> Edit
                                   </button>
                                 )}
                               </div>
-                            ) : (
-                              <span className="text-slate-400">—</span>
-                            )}
-                          </td>
+                            </td>
+                          </tr>
                         );
-                      }
-                      if (col.key.startsWith('custom:')) {
-                        const fieldKey = col.key.slice('custom:'.length);
-                        const def = fieldDefinitions.find((d) => d.fieldName === fieldKey);
-                        const val =
-                          c.customFields?.[fieldKey] ??
-                          (def ? c.customFields?.[def.displayLabel] : undefined) ??
-                          c.customFields?.[col.label];
-                        return (
-                          <td key={col.key} className="px-3 py-3 text-slate-700 max-w-[180px] truncate" title={val || ''}>
-                            {val && val.trim() ? val : '—'}
-                          </td>
-                        );
-                      }
-                      return <td key={col.key} className="px-3 py-3 text-slate-400">—</td>;
-                    };
-
-                    return (
-                    <tr key={c.id} className="hover:bg-slate-50/70 align-top">
-                      <td className="px-3 py-3">
-                        <input
-                          type="checkbox"
-                          checked={selectedIds.includes(c.id)}
-                          onChange={(e) => setSelectedIds((p) => (e.target.checked ? [...p, c.id] : p.filter((x) => x !== c.id)))}
-                        />
-                      </td>
-                      {activeColumns.map(renderCell)}
-                      {/* Actions */}
-                      <td className="px-3 py-3 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => void openDetail(c.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white font-medium text-slate-700 hover:bg-slate-50"
-                          >
-                            <Eye className="h-3.5 w-3.5" /> View
-                          </button>
-                          {hasPerm('hiring.candidates.edit') && (
-                            <button
-                              type="button"
-                              onClick={() => void platformApi.getCandidateDetail(c.id).then(openEditModal)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white font-medium text-slate-700 hover:bg-slate-50"
-                            >
-                              <Pencil className="h-3.5 w-3.5" /> Edit
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                  })
-                )}
-              </tbody>
-            </table>
-          </ScrollableTableWrapper>
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </ScrollableTableWrapper>
             );
           })()}
 
@@ -1736,11 +1735,10 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-lg font-bold text-slate-900 truncate">{detail.candidate.fullName}</h3>
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase border ${
-                          detail.candidate.status === 'ARCHIVED'
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase border ${detail.candidate.status === 'ARCHIVED'
                             ? 'bg-slate-100 text-slate-600 border-slate-200'
                             : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                        }`}
+                          }`}
                       >
                         {detail.candidate.status}
                       </span>
@@ -1837,11 +1835,10 @@ export const CandidatesSubmodulePanel: React.FC<Props> = ({
                     key={t.id}
                     type="button"
                     onClick={() => setDetailTab(t.id)}
-                    className={`px-3 py-2.5 text-xs font-semibold whitespace-nowrap border-b-2 transition ${
-                      detailTab === t.id
+                    className={`px-3 py-2.5 text-xs font-semibold whitespace-nowrap border-b-2 transition ${detailTab === t.id
                         ? 'border-brand-600 text-brand-700'
                         : 'border-transparent text-slate-500 hover:text-slate-800 hover:border-slate-300'
-                    }`}
+                      }`}
                   >
                     {t.label}
                   </button>

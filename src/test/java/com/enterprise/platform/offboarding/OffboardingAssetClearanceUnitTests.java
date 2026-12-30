@@ -82,6 +82,8 @@ class OffboardingAssetClearanceUnitTests {
     @Mock private AssetHistoryRepository assetHistoryRepository;
     @Mock private AssetCategoryRepository assetCategoryRepository;
     @Mock private AssetMaintenanceRepository assetMaintenanceRepository;
+    @Mock private com.enterprise.platform.assets.repo.AssetDamageRepository assetDamageRepository;
+    @Mock private com.enterprise.platform.assets.repo.AssetMaintenanceDocumentRepository assetMaintenanceDocumentRepository;
     @Mock private AssetAllocationReferenceRepository onboardingAssetRefRepository;
     @Mock private AuditService auditService;
     @Mock private WfPayrollRecordRepository payrollRecordRepository;
@@ -104,7 +106,8 @@ class OffboardingAssetClearanceUnitTests {
     void setUp() {
         assetService = new AssetService(
                 assetRepository, assetCategoryRepository, assetAllocationRepository,
-                assetMaintenanceRepository, assetHistoryRepository, onboardingAssetRefRepository,
+                assetMaintenanceRepository, assetDamageRepository, assetMaintenanceDocumentRepository,
+                assetHistoryRepository, onboardingAssetRefRepository,
                 companyRepository, membershipRepository, userRepository, auditService
         );
         offboardingService = new OffboardingService(
@@ -113,7 +116,7 @@ class OffboardingAssetClearanceUnitTests {
                 inspectionRepository, recoveryRepository, recoveryTransactionRepository,
                 notificationRepository, notificationService,
                 resignationRepository, exitInterviewRepository, finalSettlementRepository, documentRepository,
-                assetAllocationRepository, assetRepository, assetHistoryRepository,
+                assetAllocationRepository, assetRepository, assetDamageRepository, assetHistoryRepository,
                 assetService, auditService, payrollRecordRepository, payrollAdjustmentRepository
         );
 
@@ -245,7 +248,7 @@ class OffboardingAssetClearanceUnitTests {
         dmgReq.setRecoveryAmount(new BigDecimal("12000"));
         offboardingService.processAssetReturn(ar.getId(), dmgReq, null, assetPrincipalA);
 
-        assertThat(laptop.getStatus()).isEqualTo(AssetStatus.UNDER_MAINTENANCE);
+        assertThat(laptop.getStatus()).isEqualTo(AssetStatus.DAMAGED);
 
         OffboardingAssetRecovery recovery = OffboardingAssetRecovery.builder()
                 .company(companyA).offboardingCase(obCase).assetReturn(ar).asset(laptop).allocation(alloc)

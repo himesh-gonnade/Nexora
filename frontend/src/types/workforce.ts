@@ -236,14 +236,44 @@ export interface WfHoliday {
   holidayType?: string;
   status?: string;
   applicableDepartmentIds?: string[];
+  recurrenceType?: 'ONE_TIME' | 'EVERY_YEAR' | string;
+  parentHolidayId?: string;
+  override?: boolean;
 }
 
 export interface WfLeaveBalance {
   leaveType: string;
+  displayName?: string;
+  allocationPeriod?: string;
   annualAllowance: number;
   usedDays: number;
   pendingDays: number;
   remainingDays: number;
+  creditedDays?: number;
+  consumedDays?: number;
+  pendingBalanceDays?: number;
+  availableDays?: number;
+  carriedForwardDays?: number;
+  expiredDays?: number;
+  encashedDays?: number;
+  maxAccumulation?: number;
+}
+
+export interface WfLeavePolicy {
+  id?: string;
+  leaveType: string;
+  displayName: string;
+  allocationPeriod: 'ANNUAL' | 'MONTHLY' | 'CUSTOM';
+  quotaAmount: number;
+  customPeriodMonths?: number | null;
+  prorateOnJoinExit: boolean;
+  carryForwardEnabled: boolean;
+  maxCarryForward: number;
+  maxAccumulation?: number | null;
+  expiryMonths?: number | null;
+  encashmentEnabled: boolean;
+  maxEncashmentDays: number;
+  active: boolean;
 }
 
 export interface WfLeave {

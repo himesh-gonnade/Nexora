@@ -35,9 +35,12 @@ public class OffboardingAssetRecovery extends BaseEntity {
     @JoinColumn(name = "offboarding_case_id", nullable = false)
     private OffboardingCase offboardingCase;
 
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "asset_return_id", nullable = false)
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "asset_return_id")
     private OffboardingAssetReturn assetReturn;
+
+    @Column(name = "damage_id")
+    private UUID damageId;
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "asset_id", nullable = false)

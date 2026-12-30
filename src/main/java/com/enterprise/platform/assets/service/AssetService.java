@@ -38,6 +38,8 @@ public class AssetService {
     private final AssetCategoryRepository categoryRepository;
     private final AssetAllocationRepository allocationRepository;
     private final AssetMaintenanceRepository maintenanceRepository;
+    private final AssetDamageRepository damageRepository;
+    private final AssetMaintenanceDocumentRepository maintenanceDocumentRepository;
     private final AssetHistoryRepository historyRepository;
     private final AssetAllocationReferenceRepository onboardingAssetReferenceRepository;
     private final CompanyRepository companyRepository;
@@ -471,7 +473,28 @@ public class AssetService {
         AssetAllocation saved = allocationRepository.save(alloc);
 
         asset.setCondition(returnCond);
-        if (needsMaintenance) {
+        if (returnCond == AssetCondition.DAMAGED) {
+            asset.setStatus(AssetStatus.DAMAGED);
+            String dmgCode = nextDamageCode(companyId);
+            damageRepository.save(AssetDamage.builder()
+                    .company(asset.getCompany())
+                    .damageCode(dmgCode)
+                    .asset(asset)
+                    .allocation(saved)
+                    .membership(alloc.getMembership())
+                    .damageDescription(returnNotes != null && !returnNotes.isBlank()
+                            ? returnNotes
+                            : "Damage identified during asset return inspection")
+                    .inspectionDate(returnDate)
+                    .severity(DamageSeverity.MEDIUM)
+                    .status(DamageStatus.REPORTED)
+                    .employeeLiable(false)
+                    .estimatedRecoveryAmount(BigDecimal.ZERO)
+                    .approvedRecoveryAmount(BigDecimal.ZERO)
+                    .recoveryStatus(DamageRecoveryStatus.NONE)
+                    .reportedBy(actorUser)
+                    .build());
+        } else if (needsMaintenance) {
             asset.setStatus(AssetStatus.UNDER_MAINTENANCE);
             maintenanceRepository.save(AssetMaintenance.builder()
                     .company(asset.getCompany())
@@ -479,13 +502,13 @@ public class AssetService {
                     .issueDescription(returnNotes != null && !returnNotes.isBlank()
                             ? "Flagged during return inspection: " + returnNotes
                             : "Flagged for maintenance during return inspection")
-                    .maintenanceType(returnCond == AssetCondition.DAMAGED ? MaintenanceType.DAMAGE : MaintenanceType.REPAIR)
+                    .maintenanceType(MaintenanceType.REPAIR)
                     .reportedDate(returnDate)
-                    .status(MaintenanceStatus.OPEN)
+                    .status(MaintenanceStatus.PENDING_DISPATCH)
                     .reportedBy(actorUser)
                     .build());
         } else {
-            asset.setStatus(returnCond == AssetCondition.DAMAGED ? AssetStatus.DAMAGED : AssetStatus.AVAILABLE);
+            asset.setStatus(AssetStatus.AVAILABLE);
         }
         assetRepository.save(asset);
 
@@ -635,6 +658,363 @@ public class AssetService {
         }
         return al.getOnboarding() != null && al.getOnboarding().getCandidateUser() != null
                 && userId.equals(al.getOnboarding().getCandidateUser().getId());
+    }
+
+    @Transactional(readOnly = true)
+    public List<EmployeeAssetGroupDto> getEmployeeAssetGroups(String search, UUID departmentId, UUID membershipId, String statusFilter) {
+        UUID companyId = TenantContext.requireCompanyId();
+        List<AssetAllocation> all = allocationRepository.findAllWithDetailsByCompanyId(companyId);
+        String q = search != null && !search.isBlank() ? search.trim().toLowerCase(Locale.ROOT) : null;
+        String sf = statusFilter != null && !statusFilter.isBlank() ? statusFilter.trim().toUpperCase(Locale.ROOT) : null;
+
+        Map<String, List<AssetAllocation>> byOwner = new LinkedHashMap<>();
+        for (AssetAllocation a : all) {
+            if (membershipId != null && (a.getMembership() == null || !membershipId.equals(a.getMembership().getId()))) {
+                continue;
+            }
+            if (departmentId != null && (a.getMembership() == null || a.getMembership().getDepartment() == null
+                    || !departmentId.equals(a.getMembership().getDepartment().getId()))) {
+                continue;
+            }
+            if (sf != null && !"ALL".equals(sf)) {
+                boolean matchesStatus = switch (sf) {
+                    case "ACTIVE" -> a.getStatus() == AllocationStatus.ACTIVE || a.getStatus() == AllocationStatus.RETURN_REQUESTED || a.getStatus() == AllocationStatus.RESERVED;
+                    case "RETURNED" -> a.getStatus() == AllocationStatus.RETURNED;
+                    case "DAMAGED" -> a.getAsset().getCondition() == AssetCondition.DAMAGED || a.getAsset().getStatus() == AssetStatus.DAMAGED;
+                    case "UNDER_REPAIR" -> a.getAsset().getStatus() == AssetStatus.UNDER_MAINTENANCE;
+                    case "MISSING" -> a.getAsset().getStatus() == AssetStatus.MISSING;
+                    default -> true;
+                };
+                if (!matchesStatus) continue;
+            }
+            String key = a.getMembership() != null
+                    ? "M:" + a.getMembership().getId()
+                    : (a.getOnboarding() != null ? "O:" + a.getOnboarding().getId() : "U:" + a.getId());
+            byOwner.computeIfAbsent(key, k -> new ArrayList<>()).add(a);
+        }
+
+        List<EmployeeAssetGroupDto> groups = new ArrayList<>();
+        for (List<AssetAllocation> list : byOwner.values()) {
+            AssetAllocation first = list.get(0);
+            String empName = resolveEmployeeName(first.getMembership(), first.getOnboarding());
+            String empId = resolveEmployeeId(first.getMembership(), first.getOnboarding());
+            UUID deptId = first.getMembership() != null && first.getMembership().getDepartment() != null
+                    ? first.getMembership().getDepartment().getId() : null;
+            String deptName = resolveDepartmentName(first.getMembership(), first.getOnboarding());
+
+            if (q != null) {
+                boolean empMatch = (empName != null && empName.toLowerCase(Locale.ROOT).contains(q))
+                        || (empId != null && empId.toLowerCase(Locale.ROOT).contains(q))
+                        || (deptName != null && deptName.toLowerCase(Locale.ROOT).contains(q));
+                boolean assetMatch = list.stream().anyMatch(a ->
+                        a.getAsset().getName().toLowerCase(Locale.ROOT).contains(q)
+                                || a.getAsset().getAssetCode().toLowerCase(Locale.ROOT).contains(q));
+                if (!empMatch && !assetMatch) continue;
+            }
+
+            int active = 0, returned = 0, damaged = 0, underRepair = 0, missing = 0;
+            List<EmployeeAssetItemDto> items = new ArrayList<>(list.size());
+            for (AssetAllocation a : list) {
+                if (a.getStatus() == AllocationStatus.ACTIVE || a.getStatus() == AllocationStatus.RETURN_REQUESTED || a.getStatus() == AllocationStatus.RESERVED) {
+                    active++;
+                } else if (a.getStatus() == AllocationStatus.RETURNED) {
+                    returned++;
+                }
+                if (a.getAsset().getCondition() == AssetCondition.DAMAGED || a.getAsset().getStatus() == AssetStatus.DAMAGED) {
+                    damaged++;
+                }
+                if (a.getAsset().getStatus() == AssetStatus.UNDER_MAINTENANCE) {
+                    underRepair++;
+                }
+                if (a.getAsset().getStatus() == AssetStatus.MISSING) {
+                    missing++;
+                }
+                items.add(EmployeeAssetItemDto.builder()
+                        .allocationId(a.getId())
+                        .assetId(a.getAsset().getId())
+                        .assetCode(a.getAsset().getAssetCode())
+                        .assetName(a.getAsset().getName())
+                        .category(a.getAsset().getCategory())
+                        .allocationDate(a.getAllocationDate())
+                        .actualReturnDate(a.getActualReturnDate())
+                        .conditionAtAllocation(a.getConditionAtAllocation())
+                        .assetCondition(a.getAsset().getCondition())
+                        .allocationStatus(a.getStatus())
+                        .assetStatus(a.getAsset().getStatus())
+                        .allocationNotes(a.getAllocationNotes())
+                        .returnNotes(a.getReturnNotes())
+                        .build());
+            }
+
+            groups.add(EmployeeAssetGroupDto.builder()
+                    .membershipId(first.getMembership() != null ? first.getMembership().getId() : null)
+                    .onboardingId(first.getOnboarding() != null ? first.getOnboarding().getId() : null)
+                    .employeeName(empName)
+                    .employeeId(empId)
+                    .departmentId(deptId)
+                    .departmentName(deptName)
+                    .totalAssets(items.size())
+                    .activeCount(active)
+                    .returnedCount(returned)
+                    .damagedCount(damaged)
+                    .underRepairCount(underRepair)
+                    .missingCount(missing)
+                    .assets(items)
+                    .build());
+        }
+        return groups;
+    }
+
+    // -------------------------------------------------------------------------
+    // Damage Management (Separated from Maintenance & Repairs)
+    // -------------------------------------------------------------------------
+    private String nextDamageCode(UUID companyId) {
+        long count = damageRepository.countByCompanyId(companyId) + 1;
+        return String.format("DMG-%04d", count);
+    }
+
+    @Transactional(readOnly = true)
+    public List<AssetDamageDto> listDamages(DamageStatus status, DamageSeverity severity, String search) {
+        UUID companyId = TenantContext.requireCompanyId();
+        String q = search != null && !search.isBlank() ? search.trim().toLowerCase(Locale.ROOT) : null;
+        return damageRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId).stream()
+                .filter(d -> status == null || d.getStatus() == status)
+                .filter(d -> severity == null || d.getSeverity() == severity)
+                .filter(d -> q == null
+                        || d.getDamageCode().toLowerCase(Locale.ROOT).contains(q)
+                        || d.getAsset().getAssetCode().toLowerCase(Locale.ROOT).contains(q)
+                        || d.getAsset().getName().toLowerCase(Locale.ROOT).contains(q)
+                        || (d.getMembership() != null && d.getMembership().getUser().getFullName().toLowerCase(Locale.ROOT).contains(q))
+                        || d.getDamageDescription().toLowerCase(Locale.ROOT).contains(q))
+                .map(this::toDamageDto)
+                .toList();
+    }
+
+    @Transactional
+    public AssetDamageDto reportDamage(ReportDamageRequest req, MultipartFile evidence, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        Asset asset = assetRepository.findByIdAndCompanyIdForUpdate(req.getAssetId(), companyId)
+                .orElseThrow(() -> ApiException.notFound("Asset not found"));
+        AssetAllocation alloc = req.getAllocationId() != null
+                ? allocationRepository.findByIdAndCompanyId(req.getAllocationId(), companyId).orElse(null)
+                : null;
+        CompanyMembership mem = req.getMembershipId() != null
+                ? membershipRepository.findByIdAndCompanyId(req.getMembershipId(), companyId).orElse(null)
+                : (alloc != null ? alloc.getMembership() : null);
+        User actorUser = userRepository.findById(actor.getId()).orElse(null);
+
+        boolean liable = Boolean.TRUE.equals(req.getEmployeeLiable());
+        BigDecimal estRecovery = req.getEstimatedRecoveryAmount() != null ? req.getEstimatedRecoveryAmount() : BigDecimal.ZERO;
+
+        AssetDamage dmg = AssetDamage.builder()
+                .company(asset.getCompany())
+                .damageCode(nextDamageCode(companyId))
+                .asset(asset)
+                .allocation(alloc)
+                .membership(mem)
+                .damageDescription(req.getDamageDescription().trim())
+                .inspectionDate(req.getInspectionDate() != null ? req.getInspectionDate() : LocalDate.now())
+                .severity(req.getSeverity() != null ? req.getSeverity() : DamageSeverity.MEDIUM)
+                .status(DamageStatus.REPORTED)
+                .employeeLiable(liable)
+                .estimatedRecoveryAmount(estRecovery)
+                .approvedRecoveryAmount(BigDecimal.ZERO)
+                .recoveryStatus(liable && estRecovery.compareTo(BigDecimal.ZERO) > 0 ? DamageRecoveryStatus.PENDING_APPROVAL : DamageRecoveryStatus.NONE)
+                .liabilityNotes(req.getLiabilityNotes())
+                .reportedBy(actorUser)
+                .build();
+
+        if (evidence != null && !evidence.isEmpty()) {
+            attachDamageEvidence(dmg, evidence);
+        }
+        AssetDamage saved = damageRepository.save(dmg);
+        asset.setCondition(AssetCondition.DAMAGED);
+        if (asset.getStatus() == AssetStatus.AVAILABLE || asset.getStatus() == AssetStatus.RESERVED) {
+            asset.setStatus(AssetStatus.DAMAGED);
+            assetRepository.save(asset);
+        }
+        recordHistory(asset, mem, actorUser, "DAMAGE_REPORTED",
+                "Damage " + saved.getDamageCode() + " reported (" + saved.getSeverity() + "): " + saved.getDamageDescription());
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "ASSET_DAMAGE_REPORTED", "ASSET_DAMAGE", saved.getId().toString(),
+                "Reported damage " + saved.getDamageCode() + " for " + asset.getAssetCode(), null);
+        return toDamageDto(saved);
+    }
+
+    @Transactional
+    public AssetDamageDto uploadDamageEvidence(UUID damageId, MultipartFile file, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        AssetDamage dmg = damageRepository.findByIdAndCompanyId(damageId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Damage record not found"));
+        attachDamageEvidence(dmg, file);
+        return toDamageDto(damageRepository.save(dmg));
+    }
+
+    private void attachDamageEvidence(AssetDamage dmg, MultipartFile file) {
+        if (file == null || file.isEmpty()) throw ApiException.badRequest("Evidence file is required");
+        if (file.getSize() > 10L * 1024 * 1024) throw ApiException.badRequest("File size exceeds 10MB limit");
+        try {
+            dmg.setEvidenceFilename(file.getOriginalFilename());
+            dmg.setEvidenceContentType(file.getContentType() != null ? file.getContentType() : "application/octet-stream");
+            dmg.setEvidenceData(file.getBytes());
+        } catch (IOException e) {
+            throw ApiException.badRequest("Failed to read evidence file");
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public HiringService.ResumeFilePayload downloadDamageEvidence(UUID damageId) {
+        UUID companyId = TenantContext.requireCompanyId();
+        AssetDamage dmg = damageRepository.findByIdAndCompanyId(damageId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Damage record not found"));
+        if (dmg.getEvidenceData() == null) throw ApiException.notFound("No evidence uploaded for this damage record");
+        return new HiringService.ResumeFilePayload(dmg.getEvidenceData(), dmg.getEvidenceFilename(), dmg.getEvidenceContentType());
+    }
+
+    @Transactional
+    public AssetDamageDto assessDamage(UUID damageId, AssessDamageRequest req, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        AssetDamage dmg = damageRepository.findByIdAndCompanyId(damageId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Damage record not found"));
+        User actorUser = userRepository.findById(actor.getId()).orElse(null);
+
+        dmg.setStatus(req.getStatus());
+        if (req.getEmployeeLiable() != null) dmg.setEmployeeLiable(req.getEmployeeLiable());
+        if (req.getEstimatedRecoveryAmount() != null) dmg.setEstimatedRecoveryAmount(req.getEstimatedRecoveryAmount());
+        if (req.getApprovedRecoveryAmount() != null) dmg.setApprovedRecoveryAmount(req.getApprovedRecoveryAmount());
+        if (req.getLiabilityNotes() != null) dmg.setLiabilityNotes(req.getLiabilityNotes());
+
+        if (dmg.isEmployeeLiable()) {
+            BigDecimal approvedAmt = dmg.getApprovedRecoveryAmount().compareTo(BigDecimal.ZERO) > 0
+                    ? dmg.getApprovedRecoveryAmount()
+                    : dmg.getEstimatedRecoveryAmount();
+            if (req.getStatus() == DamageStatus.APPROVED && approvedAmt.compareTo(BigDecimal.ZERO) > 0) {
+                dmg.setApprovedRecoveryAmount(approvedAmt);
+                if (dmg.getRecoveryStatus() == DamageRecoveryStatus.NONE || dmg.getRecoveryStatus() == DamageRecoveryStatus.PENDING_APPROVAL) {
+                    dmg.setRecoveryStatus(DamageRecoveryStatus.APPROVED);
+                }
+            } else if (dmg.getRecoveryStatus() == DamageRecoveryStatus.NONE && approvedAmt.compareTo(BigDecimal.ZERO) > 0) {
+                dmg.setRecoveryStatus(DamageRecoveryStatus.PENDING_APPROVAL);
+            }
+        } else {
+            dmg.setApprovedRecoveryAmount(BigDecimal.ZERO);
+            dmg.setRecoveryStatus(DamageRecoveryStatus.NONE);
+        }
+
+        if (req.getStatus() == DamageStatus.WRITTEN_OFF) {
+            Asset asset = dmg.getAsset();
+            asset.setStatus(AssetStatus.RETIRED);
+            assetRepository.save(asset);
+        }
+        dmg.setReviewedBy(actorUser);
+        dmg.setReviewedAt(Instant.now());
+        AssetDamage saved = damageRepository.save(dmg);
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "ASSET_DAMAGE_ASSESSED", "ASSET_DAMAGE", saved.getId().toString(),
+                "Assessed " + saved.getDamageCode() + " -> " + saved.getStatus() + ", recovery=" + saved.getApprovedRecoveryAmount(), null);
+        return toDamageDto(saved);
+    }
+
+    @Transactional
+    public AssetDamageDto payDamageRecovery(UUID damageId, PayDamageRecoveryRequest req, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        AssetDamage dmg = damageRepository.findByIdAndCompanyId(damageId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Damage record not found"));
+        if (!dmg.isEmployeeLiable() || dmg.getRecoveryStatus() != DamageRecoveryStatus.APPROVED) {
+            throw ApiException.badRequest("Only approved employee-liable recoveries can be marked as paid");
+        }
+        dmg.setRecoveryStatus(DamageRecoveryStatus.PAID);
+        dmg.setRecoveryPaymentMethod(req.getPaymentMethod().trim().toUpperCase(Locale.ROOT));
+        dmg.setRecoveryPaymentRef(req.getPaymentReference().trim());
+        dmg.setRecoveryPaidAt(Instant.now());
+        if (req.getNotes() != null && !req.getNotes().isBlank()) {
+            dmg.setLiabilityNotes((dmg.getLiabilityNotes() != null ? dmg.getLiabilityNotes() + " | " : "") + req.getNotes().trim());
+        }
+        AssetDamage saved = damageRepository.save(dmg);
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "ASSET_DAMAGE_RECOVERY_PAID", "ASSET_DAMAGE", saved.getId().toString(),
+                "Paid recovery " + saved.getApprovedRecoveryAmount() + " ref=" + saved.getRecoveryPaymentRef(), null);
+        return toDamageDto(saved);
+    }
+
+    @Transactional
+    public AssetMaintenanceDto sendDamageForRepair(UUID damageId, SendForRepairRequest req, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        AssetDamage dmg = damageRepository.findByIdAndCompanyId(damageId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Damage record not found"));
+        Asset asset = assetRepository.findByIdAndCompanyIdForUpdate(dmg.getAsset().getId(), companyId)
+                .orElseThrow(() -> ApiException.notFound("Asset not found"));
+        if (allocationRepository.existsByAssetIdAndStatusIn(asset.getId(), List.of(AllocationStatus.ACTIVE, AllocationStatus.RESERVED))) {
+            throw ApiException.badRequest("Return the asset from its current employee before sending for repair");
+        }
+        User actorUser = userRepository.findById(actor.getId()).orElse(null);
+
+        AssetMaintenance maint = maintenanceRepository.save(AssetMaintenance.builder()
+                .company(asset.getCompany())
+                .asset(asset)
+                .damageId(dmg.getId())
+                .issueDescription(req.getRepairDescription().trim())
+                .maintenanceType(MaintenanceType.REPAIR)
+                .vendor(req.getVendor().trim())
+                .vendorContact(req.getVendorContact() != null ? req.getVendorContact().trim() : null)
+                .cost(req.getEstimatedCost() != null ? req.getEstimatedCost() : BigDecimal.ZERO)
+                .finalCost(BigDecimal.ZERO)
+                .reportedDate(LocalDate.now())
+                .expectedCompletionDate(req.getExpectedCompletionDate())
+                .status(MaintenanceStatus.PENDING_DISPATCH)
+                .reportedBy(actorUser)
+                .build());
+
+        dmg.setStatus(DamageStatus.SENT_FOR_REPAIR);
+        damageRepository.save(dmg);
+        asset.setStatus(AssetStatus.UNDER_MAINTENANCE);
+        assetRepository.save(asset);
+
+        recordHistory(asset, dmg.getMembership(), actorUser, "SENT_FOR_REPAIR",
+                "Sent for repair to " + maint.getVendor() + " (Damage " + dmg.getDamageCode() + ")");
+        auditService.log(companyId, actor.getId(), actor.getEmail(),
+                "ASSET_SENT_FOR_REPAIR", "ASSET_MAINTENANCE", maint.getId().toString(),
+                "Sent " + asset.getAssetCode() + " to vendor " + maint.getVendor(), null);
+        return toMaintenanceDto(maint);
+    }
+
+    @Transactional
+    public MaintenanceDocumentDto uploadMaintenanceDocument(
+            UUID maintenanceId,
+            MaintenanceDocumentType docType,
+            String title,
+            MultipartFile file,
+            UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        AssetMaintenance m = maintenanceRepository.findByIdAndCompanyId(maintenanceId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Maintenance record not found"));
+        if (file == null || file.isEmpty()) throw ApiException.badRequest("File is required");
+        if (file.getSize() > 10L * 1024 * 1024) throw ApiException.badRequest("File size exceeds 10MB limit");
+        User actorUser = userRepository.findById(actor.getId()).orElse(null);
+        try {
+            AssetMaintenanceDocument doc = maintenanceDocumentRepository.save(AssetMaintenanceDocument.builder()
+                    .company(m.getCompany())
+                    .maintenance(m)
+                    .documentType(docType != null ? docType : MaintenanceDocumentType.OTHER)
+                    .title(title != null && !title.isBlank() ? title.trim() : file.getOriginalFilename())
+                    .filename(file.getOriginalFilename())
+                    .contentType(file.getContentType() != null ? file.getContentType() : "application/octet-stream")
+                    .fileSize(file.getSize())
+                    .fileData(file.getBytes())
+                    .uploadedBy(actorUser)
+                    .build());
+            return toMaintenanceDocDto(doc);
+        } catch (IOException e) {
+            throw ApiException.badRequest("Failed to read uploaded file");
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public HiringService.ResumeFilePayload downloadMaintenanceDocument(UUID docId) {
+        UUID companyId = TenantContext.requireCompanyId();
+        AssetMaintenanceDocument doc = maintenanceDocumentRepository.findByIdAndCompanyId(docId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Maintenance document not found"));
+        return new HiringService.ResumeFilePayload(doc.getFileData(), doc.getFilename(), doc.getContentType());
     }
 
     @Transactional(readOnly = true)
@@ -800,9 +1180,12 @@ public class AssetService {
                 .issueDescription(req.getIssueDescription().trim())
                 .maintenanceType(req.getMaintenanceType() != null ? req.getMaintenanceType() : MaintenanceType.REPAIR)
                 .vendor(req.getVendor())
+                .vendorContact(req.getVendorContact())
                 .cost(req.getCost() != null ? req.getCost() : BigDecimal.ZERO)
+                .finalCost(BigDecimal.ZERO)
                 .reportedDate(req.getReportedDate() != null ? req.getReportedDate() : LocalDate.now())
-                .status(MaintenanceStatus.OPEN)
+                .expectedCompletionDate(req.getExpectedCompletionDate())
+                .status(MaintenanceStatus.PENDING_DISPATCH)
                 .reportedBy(actorUser)
                 .build());
 
@@ -827,14 +1210,24 @@ public class AssetService {
         User actorUser = userRepository.findById(actor.getId()).orElse(null);
 
         m.setStatus(req.getStatus());
-        if (req.getFinalCost() != null) m.setCost(req.getFinalCost());
+        if (req.getFinalCost() != null) m.setFinalCost(req.getFinalCost());
         if (req.getResolutionNotes() != null) m.setResolutionNotes(req.getResolutionNotes());
-        if (req.getStatus() == MaintenanceStatus.COMPLETED || req.getStatus() == MaintenanceStatus.CANCELLED) {
+        boolean isTerminal = req.getStatus() == MaintenanceStatus.COMPLETED
+                || req.getStatus() == MaintenanceStatus.REPAIRED
+                || req.getStatus() == MaintenanceStatus.RETURNED
+                || req.getStatus() == MaintenanceStatus.CANCELLED;
+        if (isTerminal) {
             m.setCompletedDate(LocalDate.now());
             AssetCondition nextCond = req.getResultingCondition() != null ? req.getResultingCondition() : AssetCondition.GOOD;
             asset.setCondition(nextCond);
             asset.setStatus(nextCond == AssetCondition.DAMAGED ? AssetStatus.DAMAGED : AssetStatus.AVAILABLE);
             assetRepository.save(asset);
+            if (m.getDamageId() != null && req.getStatus() != MaintenanceStatus.CANCELLED) {
+                damageRepository.findByIdAndCompanyId(m.getDamageId(), companyId).ifPresent(dmg -> {
+                    dmg.setStatus(DamageStatus.REPAIRED);
+                    damageRepository.save(dmg);
+                });
+            }
         }
         AssetMaintenance saved = maintenanceRepository.save(m);
         recordHistory(asset, null, actorUser, "MAINTENANCE_UPDATED",
@@ -956,22 +1349,78 @@ public class AssetService {
     }
 
     private AssetMaintenanceDto toMaintenanceDto(AssetMaintenance m) {
+        List<MaintenanceDocumentDto> docs = maintenanceDocumentRepository
+                .findAllByCompanyIdAndMaintenanceIdOrderByCreatedAtDesc(m.getCompany().getId(), m.getId())
+                .stream().map(this::toMaintenanceDocDto).toList();
         return AssetMaintenanceDto.builder()
                 .id(m.getId())
                 .assetId(m.getAsset().getId())
                 .assetCode(m.getAsset().getAssetCode())
                 .assetName(m.getAsset().getName())
                 .assetCategory(m.getAsset().getCategory())
+                .damageId(m.getDamageId())
                 .issueDescription(m.getIssueDescription())
                 .maintenanceType(m.getMaintenanceType())
                 .vendor(m.getVendor())
+                .vendorContact(m.getVendorContact())
                 .cost(m.getCost())
+                .finalCost(m.getFinalCost())
                 .reportedDate(m.getReportedDate())
+                .expectedCompletionDate(m.getExpectedCompletionDate())
                 .completedDate(m.getCompletedDate())
                 .status(m.getStatus())
                 .resolutionNotes(m.getResolutionNotes())
                 .reportedByName(m.getReportedBy() != null ? m.getReportedBy().getFullName() : null)
                 .createdAt(m.getCreatedAt())
+                .documents(docs)
+                .build();
+    }
+
+    private MaintenanceDocumentDto toMaintenanceDocDto(AssetMaintenanceDocument d) {
+        return MaintenanceDocumentDto.builder()
+                .id(d.getId())
+                .maintenanceId(d.getMaintenance().getId())
+                .documentType(d.getDocumentType())
+                .title(d.getTitle())
+                .filename(d.getFilename())
+                .contentType(d.getContentType())
+                .fileSize(d.getFileSize())
+                .uploadedByName(d.getUploadedBy() != null ? d.getUploadedBy().getFullName() : null)
+                .createdAt(d.getCreatedAt())
+                .build();
+    }
+
+    private AssetDamageDto toDamageDto(AssetDamage d) {
+        return AssetDamageDto.builder()
+                .id(d.getId())
+                .damageCode(d.getDamageCode())
+                .assetId(d.getAsset().getId())
+                .assetCode(d.getAsset().getAssetCode())
+                .assetName(d.getAsset().getName())
+                .assetCategory(d.getAsset().getCategory())
+                .assetPurchaseCost(d.getAsset().getPurchaseCost())
+                .allocationId(d.getAllocation() != null ? d.getAllocation().getId() : null)
+                .membershipId(d.getMembership() != null ? d.getMembership().getId() : null)
+                .employeeName(d.getMembership() != null ? d.getMembership().getUser().getFullName() : null)
+                .employeeId(d.getMembership() != null ? d.getMembership().getEmployeeId() : null)
+                .offboardingCaseId(d.getOffboardingCaseId())
+                .damageDescription(d.getDamageDescription())
+                .inspectionDate(d.getInspectionDate())
+                .severity(d.getSeverity())
+                .status(d.getStatus())
+                .employeeLiable(d.isEmployeeLiable())
+                .estimatedRecoveryAmount(d.getEstimatedRecoveryAmount())
+                .approvedRecoveryAmount(d.getApprovedRecoveryAmount())
+                .recoveryStatus(d.getRecoveryStatus())
+                .recoveryPaymentMethod(d.getRecoveryPaymentMethod())
+                .recoveryPaymentRef(d.getRecoveryPaymentRef())
+                .recoveryPaidAt(d.getRecoveryPaidAt())
+                .liabilityNotes(d.getLiabilityNotes())
+                .evidenceFilename(d.getEvidenceFilename())
+                .reportedByName(d.getReportedBy() != null ? d.getReportedBy().getFullName() : null)
+                .reviewedByName(d.getReviewedBy() != null ? d.getReviewedBy().getFullName() : null)
+                .reviewedAt(d.getReviewedAt())
+                .createdAt(d.getCreatedAt())
                 .build();
     }
 
