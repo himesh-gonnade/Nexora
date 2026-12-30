@@ -19,7 +19,7 @@ services:
           name: nexora-db
           property: connectionString
       - key: JAVA_OPTS
-        value: -Xms128m -Xmx280m -XX:MaxMetaspaceSize=128m -XX:+UseG1GC
+        value: -Xms64m -Xmx220m -XX:MaxMetaspaceSize=200m -XX:+UseSerialGC
       - key: JWT_SECRET
         generateValue: true
       - key: BANK_ENCRYPTION_KEY
