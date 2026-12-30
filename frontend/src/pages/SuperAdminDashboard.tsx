@@ -130,8 +130,9 @@ export const SuperAdminDashboard: React.FC = () => {
       setNewIndustry('');
       setToast({ type: 'success', text: 'Company registered successfully' });
       await loadData();
-    } catch {
-      setToast({ type: 'error', text: 'Failed to create company' });
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setToast({ type: 'error', text: msg || 'Failed to create company' });
     }
   };
 
