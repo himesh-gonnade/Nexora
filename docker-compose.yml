@@ -72,6 +72,8 @@ services:
       KONG_ADMIN_LISTEN: 127.0.0.1:8001
     volumes:
       - ./kong/kong.yml:/kong/declarative/kong.yml:ro
+    tmpfs:
+      - /usr/local/kong/sockets:mode=1777
     ports:
       - "8000:8000"
     healthcheck:
@@ -88,7 +90,7 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
       args:
-        VITE_API_BASE_URL: http://localhost:8000
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000}
     container_name: nexora-frontend
     restart: unless-stopped
     depends_on:
