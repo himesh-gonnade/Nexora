@@ -34,14 +34,28 @@ public class SuperAdminBootstrap implements ApplicationRunner {
         if (!properties.isEnabled()) {
             return;
         }
+        boolean isProd = Arrays.asList(environment.getActiveProfiles()).contains("prod");
         if (userRepository.existsByUserType(UserType.SUPER_ADMIN)) {
+            if (properties.isSyncPassword() && StringUtils.hasText(properties.getPassword())) {
+                if (isProd && "SuperAdmin@123!".equals(properties.getPassword())) {
+                    throw new IllegalStateException("Default Super Admin password cannot be used in production");
+                }
+                userRepository.findFirstByUserType(UserType.SUPER_ADMIN).ifPresent(existing -> {
+                    if (StringUtils.hasText(properties.getEmail())) {
+                        existing.setEmail(properties.getEmail().trim().toLowerCase());
+                    }
+                    existing.setPasswordHash(passwordEncoder.encode(properties.getPassword()));
+                    existing.setStatus(UserStatus.ACTIVE);
+                    userRepository.save(existing);
+                    log.info("Synchronized Super Admin credentials for: {}", existing.getEmail());
+                });
+            }
             return;
         }
         if (!StringUtils.hasText(properties.getEmail()) || !StringUtils.hasText(properties.getPassword())) {
             log.warn("Super Admin bootstrap is enabled, but email or password is not configured. Skipping.");
             return;
         }
-        boolean isProd = Arrays.asList(environment.getActiveProfiles()).contains("prod");
         if (isProd && "SuperAdmin@123!".equals(properties.getPassword())) {
             throw new IllegalStateException("Default Super Admin password cannot be used in production");
         }
