@@ -977,7 +977,9 @@ export const OffboardingModuleWorkspace: React.FC<Props> = ({
                         <div className="text-right">
                           <div className="font-semibold text-slate-800">{c.completionPercentage}% Clearances</div>
                           <div className="text-[11px] text-slate-500">
-                            {c.completedTasks}/{c.totalTasks} tasks · {c.pendingAssets} pending assets
+                            {c.totalRequirements != null
+                              ? `${c.completedRequirements ?? 0}/${c.totalRequirements} requirements`
+                              : `${c.completedTasks}/${c.totalTasks} tasks`} · {c.pendingAssets} pending assets
                           </div>
                         </div>
                         <button

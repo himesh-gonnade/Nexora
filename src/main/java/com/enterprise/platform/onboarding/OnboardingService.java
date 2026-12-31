@@ -51,6 +51,7 @@ public class OnboardingService {
     private final OnboardingSettingsRepository settingsRepository;
     private final OnboardingActivityLogRepository activityLogRepository;
     private final OnboardingNotificationRepository notificationRepository;
+    private final OnboardingProgressCalculator onboardingProgressCalculator;
 
     private final JobApplicationRepository jobApplicationRepository;
     private final OfferLetterRepository offerLetterRepository;
@@ -564,6 +565,9 @@ public class OnboardingService {
         }
 
         OnboardingRecord saved = onboardingRecordRepository.save(record);
+        if (request.getStatus() == null) {
+            recalculateRecordStatus(saved, companyId);
+        }
         if (request.getStatus() == OnboardingStatus.CANCELLED) {
             assetService.releaseAllocationsOnOnboardingCancel(saved, actor);
         }
@@ -1279,11 +1283,13 @@ public class OnboardingService {
                     markTaskSynced(task, OnboardingTaskStatus.IN_PROGRESS, "Agreement(s) pending candidate signature");
                 }
             } else if (title.contains("corporate email") || title.contains("sso")) {
-                if (it != null && "PROVISIONED".equalsIgnoreCase(it.getEmailStatus()) && "PROVISIONED".equalsIgnoreCase(it.getSsoStatus())) {
+                boolean emailOk = it != null && ("PROVISIONED".equalsIgnoreCase(it.getEmailStatus()) || "ACTIVE".equalsIgnoreCase(it.getEmailStatus()) || "COMPLETED".equalsIgnoreCase(it.getEmailStatus()));
+                boolean ssoOk = it != null && ("PROVISIONED".equalsIgnoreCase(it.getSsoStatus()) || "ACTIVE".equalsIgnoreCase(it.getSsoStatus()) || "COMPLETED".equalsIgnoreCase(it.getSsoStatus()));
+                if (emailOk && ssoOk) {
                     markTaskSynced(task, OnboardingTaskStatus.COMPLETED,
                             "Provisioned: " + Optional.ofNullable(it.getCorporateEmail()).orElse("Email")
                                     + " / SSO: " + Optional.ofNullable(it.getSsoAccountId()).orElse("Active"));
-                } else if (it != null && (it.getCorporateEmail() != null || "PROVISIONED".equalsIgnoreCase(it.getEmailStatus()) || "PROVISIONED".equalsIgnoreCase(it.getSsoStatus()))) {
+                } else if (it != null && (it.getCorporateEmail() != null || emailOk || ssoOk)) {
                     markTaskSynced(task, OnboardingTaskStatus.IN_PROGRESS, "IT provisioning in progress");
                 }
             } else if (title.contains("workstation") || title.contains("hardware") || title.contains("laptop") || title.contains("asset")) {
@@ -1293,10 +1299,10 @@ public class OnboardingService {
                     markTaskSynced(task, OnboardingTaskStatus.IN_PROGRESS, "Hardware/assets allocated; awaiting candidate receipt acknowledgement");
                 }
             } else if (title.contains("bank") || title.contains("salary") || title.contains("payroll")) {
-                if (payroll != null && payroll.getStatus() == PayrollSetupStatus.APPROVED) {
-                    markTaskSynced(task, OnboardingTaskStatus.COMPLETED, "Payroll & bank details verified by Finance");
-                } else if (payroll != null && (payroll.getStatus() == PayrollSetupStatus.SUBMITTED || payroll.getStatus() == PayrollSetupStatus.VERIFIED)) {
-                    markTaskSynced(task, OnboardingTaskStatus.IN_PROGRESS, "Bank details submitted; awaiting Finance approval");
+                if (payroll != null && (payroll.getStatus() == PayrollSetupStatus.APPROVED || payroll.getStatus() == PayrollSetupStatus.VERIFIED)) {
+                    markTaskSynced(task, OnboardingTaskStatus.COMPLETED, "Payroll & bank details verified");
+                } else if (payroll != null && (payroll.getStatus() == PayrollSetupStatus.SUBMITTED || payroll.getStatus() == PayrollSetupStatus.AWAITING_REVERIFICATION)) {
+                    markTaskSynced(task, OnboardingTaskStatus.IN_PROGRESS, "Bank details submitted; awaiting HR/Finance verification");
                 }
             } else if (title.contains("orientation")) {
                 if (!sessions.isEmpty() && sessions.stream().allMatch(s ->
@@ -1665,11 +1671,8 @@ public class OnboardingService {
             List<StageProgressDto> stageProgress
     ) {
         long completed = tasks.stream().filter(t -> t.getStatus() == OnboardingTaskStatus.COMPLETED).count();
-        long approvedDocs = docs.stream().filter(d -> d.getStatus() == OnboardingDocumentStatus.APPROVED).count();
-        long totalItems = tasks.size() + docs.size();
-        long completedItems = completed + approvedDocs;
-        int pct = totalItems == 0 ? (r.getStatus() == OnboardingStatus.COMPLETED ? 100 : 0)
-                : (int) Math.round((completedItems * 100.0) / totalItems);
+        OnboardingProgressCalculator.ProgressSummary progress = onboardingProgressCalculator.calculate(r);
+        int pct = progress.getCompletionPercentage();
 
         return OnboardingRecordResponse.builder()
                 .id(r.getId())
@@ -1717,6 +1720,9 @@ public class OnboardingService {
                 .progressPercent(pct)
                 .completedTaskCount(completed)
                 .totalTaskCount(tasks.size())
+                .completedRequirementCount(progress.getCompletedRequirements())
+                .totalRequirementCount(progress.getTotalRequirements())
+                .pendingRequirements(progress.getPendingRequirements())
                 .currentStageId(r.getCurrentStage() != null ? r.getCurrentStage().getId() : null)
                 .currentStageCode(r.getCurrentStage() != null ? r.getCurrentStage().getCode() : null)
                 .currentStageName(r.getCurrentStage() != null ? r.getCurrentStage().getName() : null)

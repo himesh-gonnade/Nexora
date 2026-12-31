@@ -1255,6 +1255,23 @@ export const CandidateOnboardingPanel: React.FC<Props> = ({ onNotify, onNavigate
                         <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${getStatusBadgeClass(tr.status)}`}>
                           {formatStatusLabel(tr.status)}
                         </span>
+                        {tr.status !== 'COMPLETED' && tr.status !== 'VERIFIED' && tr.status !== 'APPROVED' && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void platformApi.completeMyTraining(tr.id)
+                                .then(() => {
+                                  onNotify('success', 'Training marked completed');
+                                  void load();
+                                })
+                                .catch(() => onNotify('error', 'Failed to complete training'));
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700"
+                          >
+                            Mark Completed
+                          </button>
+                        )}
                         {tr.materialUrl && isUrl && (
                           <a
                             href={tr.materialUrl.trim()}
@@ -1346,6 +1363,25 @@ export const CandidateOnboardingPanel: React.FC<Props> = ({ onNotify, onNavigate
                   ) : (
                     <strong>{selectedTraining.materialUrl}</strong>
                   )}
+                </div>
+              )}
+              {selectedTraining.status !== 'COMPLETED' && selectedTraining.status !== 'VERIFIED' && selectedTraining.status !== 'APPROVED' && (
+                <div className="pt-2 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void platformApi.completeMyTraining(selectedTraining.id)
+                        .then((updated) => {
+                          setSelectedTraining(updated);
+                          onNotify('success', 'Training marked completed');
+                          void load();
+                        })
+                        .catch(() => onNotify('error', 'Failed to complete training'));
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700"
+                  >
+                    Mark Completed
+                  </button>
                 </div>
               )}
             </div>

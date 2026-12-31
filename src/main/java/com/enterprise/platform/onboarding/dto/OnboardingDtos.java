@@ -202,6 +202,9 @@ public class OnboardingDtos {
         private int progressPercent;
         private long completedTaskCount;
         private long totalTaskCount;
+        private int completedRequirementCount;
+        private int totalRequirementCount;
+        private List<String> pendingRequirements;
         private UUID currentStageId;
         private String currentStageCode;
         private String currentStageName;

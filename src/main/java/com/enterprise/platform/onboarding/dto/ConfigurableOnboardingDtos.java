@@ -193,6 +193,9 @@ public class ConfigurableOnboardingDtos {
         private int completionPercentage;
         private long pendingTasksCount;
         private long completedTasksCount;
+        private int completedRequirementsCount;
+        private int totalRequirementsCount;
+        private List<String> pendingRequirements;
         private String responsiblePerson; // Employee, HR, Manager, Completed
         private String status; // NOT_STARTED, IN_PROGRESS, COMPLETED, ON_HOLD, CANCELLED
         private String activationStatus;

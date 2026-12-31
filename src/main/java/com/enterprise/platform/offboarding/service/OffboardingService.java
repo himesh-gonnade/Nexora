@@ -1688,6 +1688,7 @@ public class OffboardingService {
         }
         fs.setUpdatedBy(actor.getId());
         OffboardingFinalSettlement saved = finalSettlementRepository.save(fs);
+        refreshCaseProgressStatus(c);
         auditService.log(companyId, actor.getId(), actor.getEmail(),
                 "OFFBOARDING_FINAL_SETTLEMENT_UPDATED", "OFFBOARDING_FINAL_SETTLEMENT", saved.getId().toString(),
                 "Updated final settlement for " + c.getEmployeeName() + " (net=" + saved.getNetFinalSettlement() + ")", null);
@@ -2195,65 +2196,125 @@ public class OffboardingService {
     // -------------------------------------------------------------------------
     // Helpers & Mappers
     // -------------------------------------------------------------------------
-    private List<String> evaluateClearanceBlockers(
+    public record OffboardingProgressResult(
+            int totalRequirements,
+            int completedRequirements,
+            int completionPercentage,
+            List<String> blockingReasons
+    ) {}
+
+    public OffboardingProgressResult calculateOffboardingProgress(
             OffboardingCase c,
             List<OffboardingTask> tasks,
             List<OffboardingAssetReturn> assets,
-            List<OffboardingAssetRecovery> recoveries) {
+            List<OffboardingAssetRecovery> recoveries,
+            OffboardingResignationRequest res,
+            OffboardingFinalSettlement fs) {
         List<String> blockers = new ArrayList<>();
+        int total = 0;
+        int completed = 0;
 
         // 1. Resignation or authorized exception exit
         if (c.getExitType() == ExitType.RESIGNATION && !c.isNonResignationExit() && c.getResignationRequestId() != null) {
-            OffboardingResignationRequest res = resignationRepository.findById(c.getResignationRequestId()).orElse(null);
+            total++;
             if (res != null && res.getStatus() != ResignationStatus.ACCEPTED) {
                 blockers.add("Resignation Request (" + res.getStatus() + ")");
+            } else {
+                completed++;
             }
         }
 
         // 2. Notice period completion or waiver/early release
         LocalDate effectiveLwd = c.getApprovedLastWorkingDay() != null ? c.getApprovedLastWorkingDay() : c.getProposedLastWorkingDay();
-        if (effectiveLwd != null && LocalDate.now().isBefore(effectiveLwd) && !c.isNoticeWaived() && !c.isEarlyReleaseApproved()) {
-            blockers.add("Notice Period (active until " + effectiveLwd + "; waive or approve early release)");
+        if (effectiveLwd != null) {
+            total++;
+            if (LocalDate.now().isBefore(effectiveLwd) && !c.isNoticeWaived() && !c.isEarlyReleaseApproved()) {
+                blockers.add("Notice Period (active until " + effectiveLwd + "; waive or approve early release)");
+            } else {
+                completed++;
+            }
         }
 
-        // 3 & 4 & 5. Assets & recoveries
+        // 3. Assets return & inspection
         for (OffboardingAssetReturn ar : assets) {
+            total++;
             if (ar.getReturnStatus() == AssetReturnStatus.PENDING) {
                 blockers.add(ar.getAsset().getName() + " (pending return)");
             } else if (ar.getReturnStatus() == AssetReturnStatus.AWAITING_INSPECTION) {
                 blockers.add(ar.getAsset().getName() + " (awaiting inspection)");
+            } else {
+                completed++;
             }
         }
+
+        // 4. Asset recovery charges
         for (OffboardingAssetRecovery rec : recoveries) {
+            total++;
             if (rec.getChargeStatus() == RecoveryChargeStatus.PENDING_APPROVAL) {
                 blockers.add(rec.getAsset().getName() + " (recovery approval pending)");
             } else if (rec.getChargeStatus() == RecoveryChargeStatus.APPROVED) {
                 blockers.add(rec.getAsset().getName() + " (recovery payment pending)");
+            } else {
+                completed++;
             }
         }
-        if (!assets.isEmpty() && c.getAssetClearanceStatus() != AssetClearanceStatus.CLEARED) {
-            blockers.add("Asset Clearance (awaiting Asset Manager/HR approval)");
+
+        // 5. Overall Asset Clearance approval
+        if (!assets.isEmpty()) {
+            total++;
+            if (c.getAssetClearanceStatus() != AssetClearanceStatus.CLEARED) {
+                blockers.add("Asset Clearance (awaiting Asset Manager/HR approval)");
+            } else {
+                completed++;
+            }
         }
 
-        // 6. Mandatory department tasks
+        // 6. Mandatory department / KT / IT revocation / clearance tasks
         for (OffboardingTask t : tasks) {
             if (!t.isMandatory()) continue;
-            if (t.isApprovalRequired()) {
-                if (t.getStatus() != OffboardingTaskStatus.APPROVED) {
-                    blockers.add(t.getAssignedDepartment() + ": " + t.getTitle() + " (requires approval)");
-                }
-            } else if (!DONE_TASK_STATUSES.contains(t.getStatus())) {
+            total++;
+            boolean satisfied = t.isApprovalRequired()
+                    ? t.getStatus() == OffboardingTaskStatus.APPROVED
+                    : DONE_TASK_STATUSES.contains(t.getStatus());
+            if (satisfied) {
+                completed++;
+            } else if (t.isApprovalRequired()) {
+                blockers.add(t.getAssignedDepartment() + ": " + t.getTitle() + " (requires approval)");
+            } else {
                 blockers.add(t.getAssignedDepartment() + ": " + t.getTitle());
             }
         }
 
         // 7. Final settlement approval (if a settlement record exists)
-        OffboardingFinalSettlement fs = finalSettlementRepository.findByOffboardingCaseId(c.getId()).orElse(null);
-        if (fs != null && fs.getStatus() != FinalSettlementStatus.APPROVED && fs.getStatus() != FinalSettlementStatus.PAID) {
-            blockers.add("Finance: Final settlement awaiting approval (" + fs.getStatus() + ")");
+        if (fs != null) {
+            total++;
+            if (fs.getStatus() != FinalSettlementStatus.APPROVED && fs.getStatus() != FinalSettlementStatus.PAID) {
+                blockers.add("Finance: Final settlement awaiting approval (" + fs.getStatus() + ")");
+            } else {
+                completed++;
+            }
         }
 
-        return blockers;
+        int pct = total == 0
+                ? (c.getStatus() == OffboardingStatus.COMPLETED ? 100 : 0)
+                : (int) Math.round((completed * 100.0) / total);
+        if (c.getStatus() == OffboardingStatus.COMPLETED) {
+            pct = 100;
+            completed = total;
+        }
+        return new OffboardingProgressResult(total, completed, pct, blockers);
+    }
+
+    private List<String> evaluateClearanceBlockers(
+            OffboardingCase c,
+            List<OffboardingTask> tasks,
+            List<OffboardingAssetReturn> assets,
+            List<OffboardingAssetRecovery> recoveries) {
+        OffboardingResignationRequest res = (c.getExitType() == ExitType.RESIGNATION && !c.isNonResignationExit() && c.getResignationRequestId() != null)
+                ? resignationRepository.findById(c.getResignationRequestId()).orElse(null)
+                : null;
+        OffboardingFinalSettlement fs = finalSettlementRepository.findByOffboardingCaseId(c.getId()).orElse(null);
+        return calculateOffboardingProgress(c, tasks, assets, recoveries, res, fs).blockingReasons();
     }
 
     private void refreshCaseProgressStatus(OffboardingCase c) {
@@ -2263,11 +2324,18 @@ public class OffboardingService {
         List<OffboardingTask> tasks = taskRepository.findAllByOffboardingCaseIdOrderBySortOrderAscCreatedAtAsc(c.getId());
         List<OffboardingAssetReturn> assets = assetReturnRepository.findAllByOffboardingCaseIdOrderByCreatedAtAsc(c.getId());
         List<OffboardingAssetRecovery> recoveries = recoveryRepository.findAllByOffboardingCaseIdOrderByCreatedAtAsc(c.getId());
-        boolean anyProgress = tasks.stream().anyMatch(t -> t.getStatus() != OffboardingTaskStatus.PENDING)
-                || assets.stream().anyMatch(a -> a.getReturnStatus() != AssetReturnStatus.PENDING);
-        List<String> blockers = evaluateClearanceBlockers(c, tasks, assets, recoveries);
+        OffboardingResignationRequest res = (c.getExitType() == ExitType.RESIGNATION && !c.isNonResignationExit() && c.getResignationRequestId() != null)
+                ? resignationRepository.findById(c.getResignationRequestId()).orElse(null)
+                : null;
+        OffboardingFinalSettlement fs = finalSettlementRepository.findByOffboardingCaseId(c.getId()).orElse(null);
 
-        if (blockers.isEmpty()) {
+        OffboardingProgressResult progress = calculateOffboardingProgress(c, tasks, assets, recoveries, res, fs);
+        boolean anyProgress = progress.completedRequirements() > 0
+                || tasks.stream().anyMatch(t -> t.getStatus() != OffboardingTaskStatus.PENDING)
+                || assets.stream().anyMatch(a -> a.getReturnStatus() != AssetReturnStatus.PENDING)
+                || (fs != null && fs.getStatus() != FinalSettlementStatus.DRAFT);
+
+        if (progress.blockingReasons().isEmpty()) {
             c.setStatus(OffboardingStatus.PENDING_FINAL_APPROVAL);
         } else if (anyProgress) {
             c.setStatus(OffboardingStatus.IN_PROGRESS);
@@ -2322,7 +2390,13 @@ public class OffboardingService {
         int mandatoryTasks = (int) tasks.stream().filter(OffboardingTask::isMandatory).count();
         int completedMandatory = (int) tasks.stream().filter(OffboardingTask::isMandatory).filter(t ->
                 t.isApprovalRequired() ? t.getStatus() == OffboardingTaskStatus.APPROVED : DONE_TASK_STATUSES.contains(t.getStatus())).count();
-        int pct = totalTasks == 0 ? 100 : (int) Math.round((completedTasks * 100.0) / totalTasks);
+
+        OffboardingResignationRequest res = (c.getExitType() == ExitType.RESIGNATION && !c.isNonResignationExit() && c.getResignationRequestId() != null)
+                ? resignationRepository.findById(c.getResignationRequestId()).orElse(null)
+                : null;
+        OffboardingFinalSettlement existingFs = finalSettlementRepository.findByOffboardingCaseId(c.getId()).orElse(null);
+        OffboardingProgressResult progress = calculateOffboardingProgress(c, tasks, assets, recoveries, res, existingFs);
+        int pct = progress.completionPercentage();
 
         int pendingAssets = (int) assets.stream().filter(a -> a.getReturnStatus() == AssetReturnStatus.PENDING).count();
         int returnedAssets = (int) assets.stream().filter(a -> a.getReturnStatus() == AssetReturnStatus.RETURNED).count();
@@ -2336,7 +2410,7 @@ public class OffboardingService {
 
         List<String> blockingReasons = (c.getStatus() == OffboardingStatus.COMPLETED || c.getStatus() == OffboardingStatus.CANCELLED)
                 ? List.of()
-                : evaluateClearanceBlockers(c, tasks, assets, recoveries);
+                : progress.blockingReasons();
         boolean ready = blockingReasons.isEmpty()
                 && c.getStatus() != OffboardingStatus.COMPLETED
                 && c.getStatus() != OffboardingStatus.CANCELLED;
@@ -2354,7 +2428,6 @@ public class OffboardingService {
                 : null;
         FinalSettlementDto settlementDto = null;
         if (includeDetails) {
-            OffboardingFinalSettlement existingFs = finalSettlementRepository.findByOffboardingCaseId(c.getId()).orElse(null);
             if (existingFs != null) {
                 if (existingFs.getStatus() == FinalSettlementStatus.DRAFT || existingFs.getStatus() == FinalSettlementStatus.PENDING_APPROVAL) {
                     syncSettlementAssetRecoveries(existingFs, c.getId());
@@ -2411,6 +2484,8 @@ public class OffboardingService {
                 .completedTasks(completedTasks)
                 .mandatoryTasks(mandatoryTasks)
                 .completedMandatoryTasks(completedMandatory)
+                .completedRequirements(progress.completedRequirements())
+                .totalRequirements(progress.totalRequirements())
                 .completionPercentage(pct)
                 .totalAssets(assets.size())
                 .pendingAssets(pendingAssets)

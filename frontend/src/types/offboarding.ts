@@ -252,6 +252,8 @@ export interface OffboardingCase {
   completedTasks: number;
   mandatoryTasks: number;
   completedMandatoryTasks: number;
+  completedRequirements?: number;
+  totalRequirements?: number;
   completionPercentage: number;
   totalAssets: number;
   pendingAssets: number;

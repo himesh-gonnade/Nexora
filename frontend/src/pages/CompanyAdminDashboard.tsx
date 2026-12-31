@@ -328,7 +328,30 @@ export const CompanyAdminDashboard: React.FC = () => {
                             {u.designation && <div className="text-xs text-slate-500">{u.designation}</div>}
                           </td>
                           <td className="px-4 py-2.5 text-slate-600">{u.email}</td>
-                          <td className="px-4 py-2.5 text-slate-600">{u.departmentName || '—'}</td>
+                          <td className="px-4 py-2.5">
+                            <select
+                              value={u.departmentId || ''}
+                              onChange={(e) => {
+                                const deptId = e.target.value;
+                                if (!deptId) return;
+                                void platformApi
+                                  .updateCompanyUser(u.membershipId, { departmentId: deptId })
+                                  .then(() => {
+                                    setToast({ type: 'success', text: 'Department updated' });
+                                    void loadData();
+                                  })
+                                  .catch(() => setToast({ type: 'error', text: 'Failed to update department' }));
+                              }}
+                              className="rounded border border-slate-200 px-2 py-1 text-xs bg-white text-slate-700"
+                            >
+                              <option value="">{u.departmentName || '— Unassigned —'}</option>
+                              {departments.map((d) => (
+                                <option key={d.id} value={d.id}>
+                                  {d.name}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
                           <td className="px-4 py-2.5">
                             <select
                               value={u.reportingManagerId || ''}

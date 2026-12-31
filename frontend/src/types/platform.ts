@@ -667,6 +667,9 @@ export interface OnboardingRecord {
   progressPercent: number;
   completedTaskCount: number;
   totalTaskCount: number;
+  completedRequirementCount?: number;
+  totalRequirementCount?: number;
+  pendingRequirements?: string[];
   currentStageId?: string;
   currentStageCode?: string;
   currentStageName?: string;
@@ -816,6 +819,9 @@ export interface CentralizedOnboardingRow {
   completionPercentage: number;
   pendingTasksCount: number;
   completedTasksCount: number;
+  completedRequirementsCount?: number;
+  totalRequirementsCount?: number;
+  pendingRequirements?: string[];
   responsiblePerson: string;
   status: string;
   activationStatus: string;

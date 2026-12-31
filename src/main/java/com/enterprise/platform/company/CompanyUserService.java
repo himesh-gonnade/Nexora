@@ -3,6 +3,7 @@ package com.enterprise.platform.company;
 import com.enterprise.platform.audit.AuditService;
 import com.enterprise.platform.company.dto.CompanyAdminDtos.*;
 import com.enterprise.platform.exception.ApiException;
+import com.enterprise.platform.onboarding.ConfigurableOnboardingService;
 import com.enterprise.platform.onboarding.OnboardingRecord;
 import com.enterprise.platform.onboarding.OnboardingRecordRepository;
 import com.enterprise.platform.role.Role;
@@ -36,6 +37,7 @@ public class CompanyUserService {
     private final UserRepository userRepository;
     private final RoleRepository roleRepository;
     private final OnboardingRecordRepository onboardingRecordRepository;
+    private final ConfigurableOnboardingService configurableOnboardingService;
     private final PasswordEncoder passwordEncoder;
     private final AuditService auditService;
 
@@ -109,7 +111,15 @@ public class CompanyUserService {
                 .orElseThrow(() -> ApiException.notFound("Company user membership not found"));
 
         if (request.getDepartmentId() != null) {
-            membership.setDepartment(resolveDepartment(companyId, request.getDepartmentId()));
+            Department dept = resolveDepartment(companyId, request.getDepartmentId());
+            membership.setDepartment(dept);
+            for (OnboardingRecord rec : onboardingRecordRepository.findAllByOwnerUserIdOrderByCreatedAtDesc(membership.getUser().getId())) {
+                if (rec.getCompany().getId().equals(companyId)) {
+                    rec.setDepartment(dept);
+                    onboardingRecordRepository.save(rec);
+                    configurableOnboardingService.evaluateStageProgression(rec);
+                }
+            }
         }
         if (request.getRoleIds() != null) {
             membership.setRoles(resolveCompanyRoles(companyId, request.getRoleIds()));
@@ -135,6 +145,7 @@ public class CompanyUserService {
                 if (rec.getCompany().getId().equals(companyId)) {
                     rec.setReportingManager(mgrMembership.getUser());
                     onboardingRecordRepository.save(rec);
+                    configurableOnboardingService.evaluateStageProgression(rec);
                 }
             }
         }

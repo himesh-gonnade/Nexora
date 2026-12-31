@@ -675,6 +675,8 @@ export const platformApi = {
     materialUrl?: string;
     dueDate?: string;
   }) => (await apiClient.post<ApiResponse<TrainingAssignment>>('/api/v1/company/onboarding/training', payload)).data.data,
+  completeTraining: async (trainingId: string) =>
+    (await apiClient.put<ApiResponse<TrainingAssignment>>(`/api/v1/company/onboarding/training/${trainingId}/complete`)).data.data,
 
   // Templates & Settings
   listOnboardingTemplates: async () =>

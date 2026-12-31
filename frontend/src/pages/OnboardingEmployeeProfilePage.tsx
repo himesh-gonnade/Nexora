@@ -639,8 +639,34 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
       setShowAddSession(false);
       setSessTitle(''); setSessDesc(''); setSessAt(''); setSessMeetingLink(''); setSessMaterialsUrl(''); setSessLocation('');
       notify('success', 'Orientation session scheduled');
+      refreshRecordSummary();
     } catch {
       notify('error', 'Failed to schedule orientation session');
+    }
+  };
+
+  const handleCompleteOrientation = async (sessionId: string) => {
+    try {
+      const updated = await platformApi.updateOrientationSession(sessionId, {
+        status: 'COMPLETED',
+        attendanceStatus: 'ATTENDED',
+      });
+      setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+      notify('success', 'Orientation session marked completed');
+      refreshRecordSummary();
+    } catch {
+      notify('error', 'Failed to complete orientation session');
+    }
+  };
+
+  const handleCompleteTraining = async (trainingId: string) => {
+    try {
+      const updated = await platformApi.completeTraining(trainingId);
+      setTrainings((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+      notify('success', 'Training marked completed');
+      refreshRecordSummary();
+    } catch {
+      notify('error', 'Failed to complete training');
     }
   };
 
@@ -957,11 +983,13 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
                 />
               </div>
               <div className="flex items-center justify-between text-xs text-slate-500">
-                <span>
-                  {record.completedTaskCount} / {record.totalTaskCount} tasks
-                  {documents.length > 0
+                <span title={record.pendingRequirements?.length ? `Pending: ${record.pendingRequirements.join(', ')}` : undefined}>
+                  {record.totalRequirementCount != null
+                    ? `${record.completedRequirementCount ?? 0} / ${record.totalRequirementCount} requirements`
+                    : `${record.completedTaskCount} / ${record.totalTaskCount} tasks`}
+                  {record.totalRequirementCount == null && documents.length > 0
                     ? ` · ${documents.filter((d) => d.status === 'APPROVED').length} / ${documents.length} docs`
-                    : ' done'}
+                    : ''}
                 </span>
                 <span className="font-medium text-slate-700">{record.currentStageName || 'Pre-Joining'}</span>
               </div>
@@ -1270,14 +1298,16 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
                       Open Full Checklist
                     </button>
                   </div>
-                  {nextActions.length === 0 ? (
+                  {nextActions.length === 0 && (!record.pendingRequirements || record.pendingRequirements.length === 0) ? (
                     <div className="py-8 text-center">
                       <CheckCircle2 className="h-8 w-8 text-emerald-500 mx-auto mb-2" />
                       <div className="text-sm font-medium text-slate-800">All mandatory items are complete</div>
                       <div className="text-xs text-slate-500 mt-0.5">No immediate actions pending.</div>
                     </div>
                   ) : (
-                    <div className="divide-y divide-slate-100">
+                    <>
+                      {nextActions.length > 0 && (
+                        <div className="divide-y divide-slate-100">
                       {nextActions.map((item) => (
                         <div key={item.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                           <div className="space-y-0.5">
@@ -1311,7 +1341,21 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
                           </div>
                         </div>
                       ))}
-                    </div>
+                        </div>
+                      )}
+                      {record.pendingRequirements && record.pendingRequirements.length > 0 && (
+                        <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3 space-y-1.5">
+                          <div className="text-xs font-semibold text-amber-900">
+                            Remaining Mandatory Requirements ({record.pendingRequirements.length})
+                          </div>
+                          <ul className="list-disc pl-4 space-y-0.5 text-xs text-amber-800">
+                            {record.pendingRequirements.map((req, idx) => (
+                              <li key={idx}>{req}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
 
@@ -2320,7 +2364,18 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
                               {s.location && <span>Location: {s.location}</span>}
                             </div>
                           </div>
-                          <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${getStatusBadgeClass(s.status)}`}>{formatStatusLabel(s.status)}</span>
+                          <div className="flex items-center gap-2">
+                            <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${getStatusBadgeClass(s.status)}`}>{formatStatusLabel(s.status)}</span>
+                            {hasPerm('onboarding.orientation.edit') && s.status !== 'COMPLETED' && s.status !== 'CANCELLED' && (
+                              <button
+                                type="button"
+                                onClick={() => void handleCompleteOrientation(s.id)}
+                                className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-medium hover:bg-emerald-700"
+                              >
+                                Mark Completed
+                              </button>
+                            )}
+                          </div>
                         </div>
                       ))
                     )}
@@ -2342,7 +2397,18 @@ export const OnboardingEmployeeProfilePage: React.FC = () => {
                               </a>
                             )}
                           </div>
-                          <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${getStatusBadgeClass(tr.status)}`}>{formatStatusLabel(tr.status)}</span>
+                          <div className="flex items-center gap-2">
+                            <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${getStatusBadgeClass(tr.status)}`}>{formatStatusLabel(tr.status)}</span>
+                            {hasPerm('onboarding.orientation.edit') && tr.status !== 'COMPLETED' && tr.status !== 'VERIFIED' && tr.status !== 'APPROVED' && (
+                              <button
+                                type="button"
+                                onClick={() => void handleCompleteTraining(tr.id)}
+                                className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-medium hover:bg-emerald-700"
+                              >
+                                Mark Completed
+                              </button>
+                            )}
+                          </div>
                         </div>
                       ))
                     )}

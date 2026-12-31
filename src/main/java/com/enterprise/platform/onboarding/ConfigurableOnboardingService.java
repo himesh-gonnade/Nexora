@@ -51,6 +51,14 @@ public class ConfigurableOnboardingService {
     private final OnboardingTaskRepository taskRepository;
     private final OnboardingNotificationRepository notificationRepository;
     private final OnboardingActivityLogRepository activityLogRepository;
+    private final OnboardingProgressCalculator onboardingProgressCalculator;
+    private final AgreementSignatureRepository agreementSignatureRepository;
+    private final ITProvisioningRepository itProvisioningRepository;
+    private final AssetAllocationReferenceRepository assetAllocationRepository;
+    private final PayrollOnboardingDetailsRepository payrollRepository;
+    private final OrientationSessionRepository orientationSessionRepository;
+    private final TrainingAssignmentRepository trainingAssignmentRepository;
+    private final OnboardingSettingsRepository settingsRepository;
     private final DepartmentRepository departmentRepository;
     private final CompanyRepository companyRepository;
     private final CompanyMembershipRepository membershipRepository;
@@ -710,10 +718,23 @@ public class ConfigurableOnboardingService {
         List<OnboardingRecord> allRecords = recordRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
         List<OnboardingTask> allTasks = taskRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
         List<OnboardingDocumentRepository.StatusSummaryView> allDocs = documentRepository.findAllStatusSummariesByCompanyId(companyId);
+        List<AgreementSignature> allAgreements = agreementSignatureRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
+        List<ITProvisioning> allIt = itProvisioningRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
+        List<AssetAllocationReference> allAssets = assetAllocationRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
+        List<PayrollOnboardingDetails> allPayrolls = payrollRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
+        List<OrientationSession> allOrientations = orientationSessionRepository.findAllByCompanyIdOrderByScheduledAtAscCreatedAtDesc(companyId);
+        List<TrainingAssignment> allTrainings = trainingAssignmentRepository.findAllByCompanyIdOrderByCreatedAtDesc(companyId);
+        OnboardingSettings settings = settingsRepository.findByCompanyId(companyId).orElse(null);
 
         Map<UUID, List<OnboardingTask>> tasksByOnb = allTasks.stream().collect(Collectors.groupingBy(t -> t.getOnboarding().getId()));
         Map<UUID, List<OnboardingDocumentRepository.StatusSummaryView>> docsByOnb = allDocs.stream()
                 .collect(Collectors.groupingBy(OnboardingDocumentRepository.StatusSummaryView::getOnboardingId));
+        Map<UUID, List<AgreementSignature>> agreementsByOnb = allAgreements.stream().collect(Collectors.groupingBy(a -> a.getOnboarding().getId()));
+        Map<UUID, ITProvisioning> itByOnb = allIt.stream().collect(Collectors.toMap(i -> i.getOnboarding().getId(), i -> i, (a, b) -> a));
+        Map<UUID, List<AssetAllocationReference>> assetsByOnb = allAssets.stream().collect(Collectors.groupingBy(a -> a.getOnboarding().getId()));
+        Map<UUID, PayrollOnboardingDetails> payrollByOnb = allPayrolls.stream().collect(Collectors.toMap(p -> p.getOnboarding().getId(), p -> p, (a, b) -> a));
+        Map<UUID, List<OrientationSession>> orientationsByOnb = allOrientations.stream().collect(Collectors.groupingBy(o -> o.getOnboarding().getId()));
+        Map<UUID, List<TrainingAssignment>> trainingsByOnb = allTrainings.stream().collect(Collectors.groupingBy(t -> t.getOnboarding().getId()));
 
         long notStarted = 0, inProgress = 0, pendingEmp = 0, pendingHr = 0, completed = 0;
         List<CentralizedOnboardingRow> rows = new ArrayList<>();
@@ -722,11 +743,22 @@ public class ConfigurableOnboardingService {
             List<OnboardingTask> tasks = tasksByOnb.getOrDefault(rec.getId(), List.of());
             List<OnboardingDocumentRepository.StatusSummaryView> docs = docsByOnb.getOrDefault(rec.getId(), List.of());
 
+            OnboardingProgressCalculator.ProgressSummary progress = onboardingProgressCalculator.calculate(
+                    rec,
+                    tasks,
+                    docs,
+                    agreementsByOnb.getOrDefault(rec.getId(), List.of()),
+                    itByOnb.get(rec.getId()),
+                    assetsByOnb.getOrDefault(rec.getId(), List.of()),
+                    payrollByOnb.get(rec.getId()),
+                    orientationsByOnb.getOrDefault(rec.getId(), List.of()),
+                    trainingsByOnb.getOrDefault(rec.getId(), List.of()),
+                    settings
+            );
+
             long completedCount = tasks.stream().filter(t -> t.getStatus() == OnboardingTaskStatus.COMPLETED).count();
             long pendingCount = tasks.size() - completedCount;
-            int pct = tasks.isEmpty()
-                    ? (rec.getStatus() == OnboardingStatus.COMPLETED ? 100 : 0)
-                    : (int) Math.round((completedCount * 100.0) / tasks.size());
+            int pct = progress.getCompletionPercentage();
 
             boolean hasEmpPending = rec.getStatus() != OnboardingStatus.COMPLETED && rec.getStatus() != OnboardingStatus.CANCELLED && (
                     tasks.stream().anyMatch(t -> t.getStatus() != OnboardingTaskStatus.COMPLETED && "EMPLOYEE".equalsIgnoreCase(t.getAssignedToType()))
@@ -788,6 +820,9 @@ public class ConfigurableOnboardingService {
                     .completionPercentage(pct)
                     .pendingTasksCount(pendingCount)
                     .completedTasksCount(completedCount)
+                    .completedRequirementsCount(progress.getCompletedRequirements())
+                    .totalRequirementsCount(progress.getTotalRequirements())
+                    .pendingRequirements(progress.getPendingRequirements())
                     .responsiblePerson(responsible)
                     .status(rec.getStatus().name())
                     .activationStatus(rec.getActivationStatus().name())
@@ -1216,54 +1251,29 @@ public class ConfigurableOnboardingService {
         }
         rec.setCurrentStage(nextCurrent);
 
-        OnboardingStage firstStage = stages.get(0);
-        boolean firstStageComplete = stageProgressRepository.findByOnboardingIdAndStageId(rec.getId(), firstStage.getId())
-                .map(sp -> "COMPLETED".equals(sp.getStatus()))
-                .orElse(false);
-        boolean accountReady = "ACTIVE".equalsIgnoreCase(rec.getAccountStatus())
-                || rec.getActivationStatus() == EmployeeActivationStatus.ACTIVATED
-                || rec.isJoiningConfirmed();
-        boolean newReady = firstStageComplete && accountReady;
-        if (newReady && !rec.isReadyToStart()) {
-            rec.setReadyToStart(true);
+        OnboardingProgressCalculator.ProgressSummary summary = onboardingProgressCalculator.calculate(rec);
+        boolean newReady = summary.isPreJoiningReady();
+        if (newReady != rec.isReadyToStart()) {
+            rec.setReadyToStart(newReady);
             rec.setReadinessUpdatedAt(Instant.now());
         }
 
-        // Phase 8: Automatic Onboarding Status calculation from outstanding mandatory requirements
+        // Phase 8: Automatic Onboarding Status calculation from ALL mandatory requirements
         if (rec.getStatus() != OnboardingStatus.ON_HOLD && rec.getStatus() != OnboardingStatus.CANCELLED) {
             List<OnboardingTask> mandatoryTasks = tasks.stream().filter(OnboardingTask::isMandatory).toList();
-            boolean allMandatoryTasksSatisfied = mandatoryTasks.stream().allMatch(this::isTaskFullySatisfied);
-            boolean allMandatoryDocsSatisfied = docs.stream()
-                    .filter(this::isMandatoryDoc)
-                    .allMatch(d -> d.getStatus() == OnboardingDocumentStatus.APPROVED);
-            boolean anyRejectedDoc = docs.stream().anyMatch(d -> d.getStatus() == OnboardingDocumentStatus.REJECTED);
-
-            boolean anyActivityStarted = tasks.stream().anyMatch(t -> t.getStatus() != OnboardingTaskStatus.PENDING)
-                    || docs.stream().anyMatch(d -> d.getStatus() != OnboardingDocumentStatus.PENDING_UPLOAD);
-
-            if (!tasks.isEmpty() && allMandatoryTasksSatisfied && allMandatoryDocsSatisfied && !anyRejectedDoc) {
+            if (summary.isAllMandatoryCompleted()) {
                 rec.setStatus(OnboardingStatus.COMPLETED);
                 if (rec.getCompletedAt() == null) rec.setCompletedAt(Instant.now());
-            } else if (!anyActivityStarted) {
-                rec.setStatus(OnboardingStatus.NOT_STARTED);
             } else {
-                boolean empPending = mandatoryTasks.stream().anyMatch(t -> !isTaskFullySatisfied(t) && "EMPLOYEE".equalsIgnoreCase(t.getAssignedToType()))
-                        || docs.stream().anyMatch(d -> d.getStatus() == OnboardingDocumentStatus.PENDING_UPLOAD || d.getStatus() == OnboardingDocumentStatus.REJECTED || d.getStatus() == OnboardingDocumentStatus.REUPLOAD_REQUESTED);
-                boolean hrPending = mandatoryTasks.stream().anyMatch(t -> !isTaskFullySatisfied(t) && ("HR".equalsIgnoreCase(t.getAssignedToType()) || "IT_ADMIN".equalsIgnoreCase(t.getAssignedToType())))
-                        || docs.stream().anyMatch(d -> d.getStatus() == OnboardingDocumentStatus.UPLOADED);
-                boolean mgrPending = mandatoryTasks.stream().anyMatch(t -> !isTaskFullySatisfied(t) && "REPORTING_MANAGER".equalsIgnoreCase(t.getAssignedToType()));
-
-                int parties = (empPending ? 1 : 0) + (hrPending ? 1 : 0) + (mgrPending ? 1 : 0);
-                if (parties > 1) {
+                rec.setCompletedAt(null);
+                if (summary.isPendingApprovalOnly()) {
+                    boolean mgrPending = mandatoryTasks.stream().anyMatch(t -> !isTaskFullySatisfied(t) && "REPORTING_MANAGER".equalsIgnoreCase(t.getAssignedToType()));
+                    boolean hrPending = mandatoryTasks.stream().anyMatch(t -> !isTaskFullySatisfied(t) && ("HR".equalsIgnoreCase(t.getAssignedToType()) || "IT_ADMIN".equalsIgnoreCase(t.getAssignedToType())));
+                    rec.setStatus(mgrPending && !hrPending ? OnboardingStatus.PENDING_MANAGER : OnboardingStatus.PENDING_HR);
+                } else if (summary.isAnyActivityStarted()) {
                     rec.setStatus(OnboardingStatus.IN_PROGRESS);
-                } else if (empPending) {
-                    rec.setStatus(OnboardingStatus.PENDING_EMPLOYEE);
-                } else if (hrPending) {
-                    rec.setStatus(OnboardingStatus.PENDING_HR);
-                } else if (mgrPending) {
-                    rec.setStatus(OnboardingStatus.PENDING_MANAGER);
                 } else {
-                    rec.setStatus(OnboardingStatus.IN_PROGRESS);
+                    rec.setStatus(OnboardingStatus.NOT_STARTED);
                 }
             }
         }

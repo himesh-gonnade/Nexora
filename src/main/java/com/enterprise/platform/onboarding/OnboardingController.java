@@ -568,6 +568,15 @@ public class OnboardingController {
                 .body(ApiResponse.ok("Training assigned", opsService.createTrainingAssignment(request)));
     }
 
+    @PutMapping("/training/{trainingId}/complete")
+    @PreAuthorize("hasAuthority('onboarding.orientation.edit')")
+    public ResponseEntity<ApiResponse<TrainingAssignmentDto>> completeTraining(
+            @PathVariable UUID trainingId,
+            @AuthenticationPrincipal UserPrincipal principal
+    ) {
+        return ResponseEntity.ok(ApiResponse.ok("Training marked completed", opsService.completeTraining(trainingId, principal)));
+    }
+
     // =========================================================================
     // 9. Onboarding Settings & Templates
     // =========================================================================

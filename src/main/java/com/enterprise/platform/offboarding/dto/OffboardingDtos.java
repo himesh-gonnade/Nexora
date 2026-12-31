@@ -330,6 +330,8 @@ public final class OffboardingDtos {
         private int completedTasks;
         private int mandatoryTasks;
         private int completedMandatoryTasks;
+        private int completedRequirements;
+        private int totalRequirements;
         private int completionPercentage;
         private int totalAssets;
         private int pendingAssets;

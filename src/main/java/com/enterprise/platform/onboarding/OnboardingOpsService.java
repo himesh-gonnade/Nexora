@@ -42,6 +42,7 @@ public class OnboardingOpsService {
     private static final Set<String> ALLOWED_DOC_EXTENSIONS = Set.of(".pdf", ".png", ".jpg", ".jpeg", ".doc", ".docx");
 
     private final OnboardingService onboardingService;
+    private final OnboardingProgressCalculator onboardingProgressCalculator;
     private final OnboardingRecordRepository onboardingRecordRepository;
     private final OnboardingTaskRepository onboardingTaskRepository;
     private final OnboardingStageRepository stageRepository;
@@ -738,6 +739,7 @@ public class OnboardingOpsService {
         onboardingService.logActivity(record.getCompany(), record, actor.getId(), actor.getEmail(),
                 "PAYROLL_DETAILS_UPDATED", "PAYROLL_ONBOARDING", saved.getId().toString(),
                 "Updated payroll and bank setup");
+        onboardingService.syncWorkflowTasks(record);
         return toPayrollDto(saved);
     }
 
@@ -1012,6 +1014,22 @@ public class OnboardingOpsService {
                 .dueDate(request.getDueDate())
                 .status("ASSIGNED")
                 .build());
+        onboardingService.recalculateRecordStatus(record, companyId);
+        return toTrainingDto(saved);
+    }
+
+    @Transactional
+    public TrainingAssignmentDto completeTraining(UUID trainingId, UserPrincipal actor) {
+        UUID companyId = TenantContext.requireCompanyId();
+        TrainingAssignment tr = trainingAssignmentRepository.findByIdAndCompanyId(trainingId, companyId)
+                .orElseThrow(() -> ApiException.notFound("Training assignment not found"));
+        tr.setStatus("COMPLETED");
+        tr.setCompletedAt(Instant.now());
+        TrainingAssignment saved = trainingAssignmentRepository.save(tr);
+        onboardingService.logActivity(saved.getCompany(), saved.getOnboarding(), actor.getId(), actor.getEmail(),
+                "TRAINING_COMPLETED", "TRAINING_ASSIGNMENT", saved.getId().toString(),
+                "Marked training '" + saved.getTitle() + "' as completed");
+        onboardingService.recalculateRecordStatus(saved.getOnboarding(), companyId);
         return toTrainingDto(saved);
     }
 
@@ -1260,7 +1278,9 @@ public class OnboardingOpsService {
                 .orElseThrow(() -> ApiException.notFound("Training assignment not found"));
         tr.setStatus("COMPLETED");
         tr.setCompletedAt(Instant.now());
-        return toTrainingDto(trainingAssignmentRepository.save(tr));
+        TrainingAssignment saved = trainingAssignmentRepository.save(tr);
+        onboardingService.recalculateRecordStatus(saved.getOnboarding(), saved.getCompany().getId());
+        return toTrainingDto(saved);
     }
 
     // =========================================================================
@@ -1298,9 +1318,9 @@ public class OnboardingOpsService {
             long pendingApprovals = tasks.stream()
                     .filter(t -> (t.isRequiresManagerApproval() || t.isApprovalRequired()) && !Boolean.TRUE.equals(t.getManagerApproved()) && t.getApprovedAt() == null)
                     .count();
-            int pct = tasks.isEmpty()
-                    ? (rec != null && rec.getStatus() == OnboardingStatus.COMPLETED ? 100 : 0)
-                    : (int) Math.round((completedCount * 100.0) / tasks.size());
+            int pct = rec != null
+                    ? onboardingProgressCalculator.calculate(rec).getCompletionPercentage()
+                    : 0;
 
             result.add(ManagerTeamMemberDto.builder()
                     .membershipId(m.getId())
