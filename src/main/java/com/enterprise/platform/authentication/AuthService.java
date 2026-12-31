@@ -4,6 +4,7 @@ import com.enterprise.platform.audit.AuditService;
 import com.enterprise.platform.authentication.dto.ActivationDtos.*;
 import com.enterprise.platform.authentication.dto.AuthResponse;
 import com.enterprise.platform.authentication.dto.CandidateRegisterRequest;
+import com.enterprise.platform.authentication.dto.ChangePasswordRequest;
 import com.enterprise.platform.authentication.dto.CurrentUserResponse;
 import com.enterprise.platform.authentication.dto.LoginRequest;
 import com.enterprise.platform.authentication.dto.LogoutRequest;
@@ -431,6 +432,56 @@ public class AuthService {
                 .companyName(token.getCompany().getName())
                 .activatedAt(now)
                 .build();
+    }
+
+    @Transactional
+    public void changePassword(UserPrincipal principal, ChangePasswordRequest request, String ipAddress) {
+        if (principal == null) {
+            throw ApiException.unauthorized("Authentication required");
+        }
+        User user = userRepository.findById(principal.getId())
+                .orElseThrow(() -> ApiException.notFound("User account not found"));
+
+        if (!passwordEncoder.matches(request.getCurrentPassword(), user.getPasswordHash())) {
+            throw ApiException.badRequest("Current password is incorrect");
+        }
+        if (!request.getNewPassword().equals(request.getConfirmNewPassword())) {
+            throw ApiException.badRequest("New password and confirm password do not match");
+        }
+        if (passwordEncoder.matches(request.getNewPassword(), user.getPasswordHash())) {
+            throw ApiException.badRequest("New password must be different from your current password");
+        }
+        validatePasswordComplexity(request.getNewPassword());
+
+        user.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
+        userRepository.save(user);
+
+        // Invalidate existing refresh tokens across all sessions after password change
+        refreshTokenRepository.revokeAllForUser(user.getId());
+
+        auditService.log(
+                principal.getActiveCompanyId(),
+                user.getId(),
+                user.getEmail(),
+                "PASSWORD_CHANGED",
+                "USER",
+                user.getId().toString(),
+                "User changed account password",
+                ipAddress
+        );
+    }
+
+    private void validatePasswordComplexity(String password) {
+        if (password == null || password.length() < 8) {
+            throw ApiException.badRequest("New password must be at least 8 characters long");
+        }
+        boolean hasUpper = password.chars().anyMatch(Character::isUpperCase);
+        boolean hasLower = password.chars().anyMatch(Character::isLowerCase);
+        boolean hasDigit = password.chars().anyMatch(Character::isDigit);
+        boolean hasSpecial = password.chars().anyMatch(ch -> !Character.isLetterOrDigit(ch));
+        if (!hasUpper || !hasLower || !hasDigit || !hasSpecial) {
+            throw ApiException.badRequest("Password must contain uppercase, lowercase, a number, and a special character");
+        }
     }
 
     private String generateOpaqueToken() {

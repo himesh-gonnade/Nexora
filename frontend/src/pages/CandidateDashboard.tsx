@@ -22,8 +22,10 @@ import {
   Building2,
   Users,
   Globe,
+  KeyRound,
 } from 'lucide-react';
 import { AppShell, type ToastMessage } from '../components/AppShell';
+import { ChangePasswordCard } from '../components/common/ChangePasswordCard';
 import { NumericInput } from '../components/common/NumericInput';
 import { RichTextContent } from '../components/common/RichTextContent';
 import { DEFAULT_PIPELINE_STAGES } from '../components/PipelineBuilder';
@@ -62,6 +64,7 @@ function isResumeFormField(field: { key: string; label: string; type: string }):
 export const CandidateDashboard: React.FC = () => {
   const [activeTab, setActiveTab] = useState('jobs');
   const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [jobs, setJobs] = useState<JobOpening[]>([]);
   const [applications, setApplications] = useState<JobApplication[]>([]);
   const [interviews, setInterviews] = useState<Interview[]>([]);
@@ -1291,7 +1294,9 @@ export const CandidateDashboard: React.FC = () => {
                               : 'bg-amber-50 text-amber-700 border border-amber-200'
                         }`}
                       >
-                        {o.status}
+                        {o.status === 'ACCEPTED' && o.activeAcceptedOffer === false
+                          ? 'ACCEPTED (EXITED)'
+                          : o.status}
                       </span>
                     </div>
                   </div>
@@ -1310,20 +1315,26 @@ export const CandidateDashboard: React.FC = () => {
                   )}
 
                   {o.status === 'PENDING' && (() => {
-                    const alreadyAcceptedSameCompany = offers.some(
-                      (other) => other.companyId === o.companyId && other.status === 'ACCEPTED' && other.id !== o.id
-                    );
+                    const blockedByActiveOffer =
+                      Boolean(o.blockedByOtherActiveOffer) ||
+                      offers.some(
+                        (other) => other.status === 'ACCEPTED' && other.activeAcceptedOffer !== false && other.id !== o.id
+                      );
+                    const activeCompanyLabel =
+                      o.activeOfferCompanyName ||
+                      offers.find((other) => other.status === 'ACCEPTED' && other.activeAcceptedOffer !== false && other.id !== o.id)?.companyName ||
+                      'another company';
                     const multiplePendingSameCompany = offers.filter(
                       (other) => other.companyId === o.companyId && other.status === 'PENDING'
                     ).length > 1;
                     return (
                     <div className="border-t border-slate-100 pt-3 space-y-3">
-                      {alreadyAcceptedSameCompany && (
+                      {blockedByActiveOffer && (
                         <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-800">
-                          You have already accepted an offer from {o.companyName}. Only one offer can be accepted per company.
+                          You currently have an active accepted offer or employment with {activeCompanyLabel}. You can accept a new offer once your current offboarding is completed.
                         </div>
                       )}
-                      {!alreadyAcceptedSameCompany && multiplePendingSameCompany && (
+                      {!blockedByActiveOffer && multiplePendingSameCompany && (
                         <div className="rounded-lg border border-sky-200 bg-sky-50 p-2.5 text-xs text-sky-800">
                           You have multiple offers from {o.companyName}. Accepting this offer will automatically close your other pending offer(s) from {o.companyName}.
                         </div>
@@ -1331,7 +1342,7 @@ export const CandidateDashboard: React.FC = () => {
                       <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
-                          disabled={isBusy || alreadyAcceptedSameCompany}
+                          disabled={isBusy || blockedByActiveOffer}
                           onClick={() => void handleAcceptOffer(o)}
                           className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold disabled:opacity-50"
                         >
@@ -1437,6 +1448,14 @@ export const CandidateDashboard: React.FC = () => {
               </div>
 
               <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setChangePasswordOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold shadow-sm transition"
+                >
+                  <KeyRound className="h-3.5 w-3.5 text-indigo-600" />
+                  Change Password
+                </button>
                 {!editingProfile ? (
                   <button
                     type="button"
@@ -2332,6 +2351,39 @@ export const CandidateDashboard: React.FC = () => {
                 />
               )}
             </div>
+          </div>
+        </div>
+      )}
+      {changePasswordOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+          onClick={() => setChangePasswordOpen(false)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 shadow-xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Change Password</h3>
+                <p className="text-xs text-slate-500">{profile?.email}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setChangePasswordOpen(false)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <ChangePasswordCard
+              compact
+              onCancel={() => setChangePasswordOpen(false)}
+              onSuccess={(msg) => {
+                setChangePasswordOpen(false);
+                setToast({ type: 'success', text: msg });
+              }}
+            />
           </div>
         </div>
       )}

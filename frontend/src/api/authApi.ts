@@ -50,6 +50,15 @@ export const authApi = {
     return res.data.data;
   },
 
+  changePassword: async (payload: {
+    currentPassword: string;
+    newPassword: string;
+    confirmNewPassword: string;
+  }): Promise<string> => {
+    const res = await apiClient.post<ApiResponse<void>>('/api/v1/auth/change-password', payload);
+    return res.data.message || 'Password changed successfully';
+  },
+
   validateActivationToken: async (token: string) => {
     const res = await apiClient.get<
       ApiResponse<{

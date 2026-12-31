@@ -3,6 +3,7 @@ package com.enterprise.platform.hiring;
 import com.enterprise.platform.audit.AuditService;
 import com.enterprise.platform.common.PageResponse;
 import com.enterprise.platform.company.Company;
+import com.enterprise.platform.company.CompanyMembershipRepository;
 import com.enterprise.platform.company.CompanyRepository;
 import com.enterprise.platform.company.Department;
 import com.enterprise.platform.company.DepartmentRepository;
@@ -12,6 +13,7 @@ import com.enterprise.platform.hiring.candidates.CandidateRepository;
 import com.enterprise.platform.hiring.candidates.CandidateResume;
 import com.enterprise.platform.hiring.candidates.CandidateResumeRepository;
 import com.enterprise.platform.hiring.dto.HiringDtos.*;
+import com.enterprise.platform.onboarding.OnboardingRecordRepository;
 import com.enterprise.platform.onboarding.OnboardingService;
 import com.enterprise.platform.security.UserPrincipal;
 import com.enterprise.platform.tenant.TenantContext;
@@ -50,9 +52,11 @@ public class HiringService {
     private final InterviewRepository interviewRepository;
     private final OfferLetterRepository offerLetterRepository;
     private final CompanyRepository companyRepository;
+    private final CompanyMembershipRepository membershipRepository;
     private final DepartmentRepository departmentRepository;
     private final UserRepository userRepository;
     private final OnboardingService onboardingService;
+    private final OnboardingRecordRepository onboardingRecordRepository;
     private final CandidateRepository candidateRepository;
     private final CandidateResumeRepository candidateResumeRepository;
     private final WfAttendancePolicyRepository attendancePolicyRepository;
@@ -2095,10 +2099,43 @@ public class HiringService {
                 .toList();
     }
 
+    private boolean isOfferCurrentlyActive(OfferLetter o) {
+        if (o == null || o.getStatus() != OfferStatus.ACCEPTED) {
+            return false;
+        }
+        var membershipOpt = membershipRepository.findBySourceOfferId(o.getId());
+        if (membershipOpt.isPresent()) {
+            var m = membershipOpt.get();
+            if (m.getStatus() == com.enterprise.platform.company.MembershipStatus.INACTIVE
+                    || "EXITED".equalsIgnoreCase(m.getEmploymentStatus())
+                    || "LEFT".equalsIgnoreCase(m.getEmploymentStatus())) {
+                return false;
+            }
+            return true;
+        }
+        var onboardingOpt = onboardingRecordRepository.findByOfferId(o.getId());
+        return onboardingOpt.map(ob -> ob.getStatus() != com.enterprise.platform.onboarding.OnboardingStatus.CANCELLED)
+                .orElse(true);
+    }
+
     @Transactional(readOnly = true)
     public List<OfferResponse> listCandidateOffers(UserPrincipal principal) {
-        return offerLetterRepository.findAllByApplicationCandidateIdOrderBySentAtDesc(principal.getId()).stream()
-                .map(this::toOfferResponse)
+        List<OfferLetter> all = offerLetterRepository.findAllByApplicationCandidateIdOrderBySentAtDesc(principal.getId());
+        OfferLetter activeAccepted = all.stream()
+                .filter(this::isOfferCurrentlyActive)
+                .findFirst()
+                .orElse(null);
+        return all.stream()
+                .map(o -> {
+                    OfferResponse resp = toOfferResponse(o);
+                    boolean isActive = isOfferCurrentlyActive(o);
+                    resp.setActiveAcceptedOffer(isActive);
+                    if (o.getStatus() == OfferStatus.PENDING && activeAccepted != null && !activeAccepted.getId().equals(o.getId())) {
+                        resp.setBlockedByOtherActiveOffer(true);
+                        resp.setActiveOfferCompanyName(activeAccepted.getCompany().getName());
+                    }
+                    return resp;
+                })
                 .toList();
     }
 
@@ -2192,11 +2229,22 @@ public class HiringService {
         }
 
         OfferStatus finalStatus = isRejected ? OfferStatus.REJECTED : OfferStatus.ACCEPTED;
-        if (finalStatus == OfferStatus.ACCEPTED && offerLetterRepository
-                .existsByCompanyIdAndApplicationCandidateIdAndStatusAndIdNot(
-                        offer.getCompany().getId(), principal.getId(), OfferStatus.ACCEPTED, offer.getId())) {
-            throw ApiException.conflict("You have already accepted an offer from " + offer.getCompany().getName()
-                    + ". A candidate can accept only one offer per company.");
+        if (finalStatus == OfferStatus.ACCEPTED) {
+            // Serialize concurrent offer acceptance attempts for this candidate
+            userRepository.findByIdForUpdate(principal.getId())
+                    .orElseThrow(() -> ApiException.notFound("Candidate user not found"));
+            OfferLetter activeOther = offerLetterRepository
+                    .findAllByApplicationCandidateIdOrderBySentAtDesc(principal.getId())
+                    .stream()
+                    .filter(other -> !other.getId().equals(offer.getId()))
+                    .filter(this::isOfferCurrentlyActive)
+                    .findFirst()
+                    .orElse(null);
+            if (activeOther != null) {
+                throw ApiException.conflict("You already have an active accepted offer or employment with "
+                        + activeOther.getCompany().getName()
+                        + ". You can accept a new offer only after completing offboarding.");
+            }
         }
 
         offer.setStatus(finalStatus);

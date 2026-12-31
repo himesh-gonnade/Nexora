@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   GraduationCap,
   IdCard,
+  KeyRound,
   Lock,
   Mail,
   Pencil,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react';
 import { authApi } from '../../api/authApi';
 import { platformApi } from '../../api/platformApi';
+import { ChangePasswordCard } from '../common/ChangePasswordCard';
 import { useAuth } from '../../context/AuthContext';
 import type {
   OnboardingFormFieldResponse,
@@ -57,6 +59,7 @@ export const EmployeeProfilePanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [changePasswordOpen, setChangePasswordOpen] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
 
   const load = useCallback(async () => {
@@ -382,7 +385,7 @@ export const EmployeeProfilePanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-2 text-xs shrink-0">
+        <div className="flex flex-wrap items-center gap-2 text-xs shrink-0">
           {isHrLocked ? (
             <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/20 border border-amber-400/30 text-amber-100 font-medium">
               <Lock className="h-3.5 w-3.5" /> HR Verified · Locked
@@ -405,6 +408,13 @@ export const EmployeeProfilePanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
               <CheckCircle2 className="h-3.5 w-3.5" /> Editing Mode
             </span>
           )}
+          <button
+            type="button"
+            onClick={() => setChangePasswordOpen(true)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 text-white font-semibold shadow-sm"
+          >
+            <KeyRound className="h-3.5 w-3.5" /> Change Password
+          </button>
         </div>
       </div>
 
@@ -598,6 +608,60 @@ export const EmployeeProfilePanel: React.FC<Props> = ({ hasPerm, onNotify }) => 
           </div>
         )}
       </form>
+
+      {/* Account Security Section inside Profile */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <div className="h-10 w-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+            <ShieldCheck className="h-5 w-5" />
+          </div>
+          <div>
+            <h3 className="text-sm font-bold text-slate-900">Account Security</h3>
+            <p className="text-xs text-slate-500">Keep your Nexora account secure by updating your password regularly.</p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setChangePasswordOpen(true)}
+          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-sm shrink-0"
+        >
+          <KeyRound className="h-3.5 w-3.5" /> Change Password
+        </button>
+      </div>
+
+      {changePasswordOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+          onClick={() => setChangePasswordOpen(false)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-6 shadow-xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">Change Password</h3>
+                <p className="text-xs text-slate-500">{rec?.candidateEmail || user?.email}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setChangePasswordOpen(false)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <ChangePasswordCard
+              compact
+              onCancel={() => setChangePasswordOpen(false)}
+              onSuccess={(msg) => {
+                setChangePasswordOpen(false);
+                onNotify('success', msg);
+              }}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 };

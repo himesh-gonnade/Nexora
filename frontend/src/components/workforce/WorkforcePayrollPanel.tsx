@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Wallet, Calculator, Play, Lock, Download, Plus, CheckCircle2, CreditCard, PauseCircle, ExternalLink, FlaskConical, X, AlertCircle } from 'lucide-react';
+import { Wallet, Calculator, Plus, CheckCircle2, ExternalLink, FlaskConical, X, AlertCircle } from 'lucide-react';
 import { workforceApi } from '../../api/workforceApi';
 import { ScrollableTableWrapper } from '../common/ScrollableTableWrapper';
 import type {
@@ -13,7 +13,7 @@ import type {
   WfSalaryStructure,
   WfWorkingDaysPreview,
 } from '../../types/workforce';
-import { formatDurationHM, formatStatusLabel, getStatusBadgeClass } from '../onboarding/onboardingUtils';
+import { formatStatusLabel, getStatusBadgeClass } from '../onboarding/onboardingUtils';
 import { PayslipModal } from './PayslipModal';
 
 interface Props {
@@ -250,8 +250,16 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
   }, [loadReferenceData]);
 
   const reloadRecords = useCallback(async () => {
-    if (!selectedPeriodId) return;
-    await workforceApi.listPeriodRecords(selectedPeriodId).then(setRecords).catch(() => setRecords([]));
+    if (!selectedPeriodId) {
+      setRecords([]);
+      return;
+    }
+    try {
+      const list = await workforceApi.listPeriodRecords(selectedPeriodId);
+      setRecords(list);
+    } catch {
+      setRecords([]);
+    }
   }, [selectedPeriodId]);
 
   useEffect(() => {
@@ -353,28 +361,11 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
       });
       setPMonth(''); setPName(''); setPStart(''); setPEnd(''); setPDays(''); setDaysPreview(null);
       setPeriods((prev) => [created, ...prev]);
-      setSelectedPeriodId(created.id);
       onNotify('success', 'Payroll period created with policy-calculated working days');
+      navigate(`/dashboard/hr/workforce/payroll/periods/${created.id}`);
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
       onNotify('error', msg || 'Failed to create payroll period');
-    }
-  };
-
-  const selectedPeriod = useMemo(
-    () => periods.find((p) => p.id === selectedPeriodId) || null,
-    [periods, selectedPeriodId]
-  );
-
-  const handleRecordAction = async (action: () => Promise<unknown>, successMsg: string) => {
-    try {
-      await action();
-      onNotify('success', successMsg);
-      await reloadRecords();
-      workforceApi.listPeriods().then(setPeriods).catch(() => {});
-    } catch (err: unknown) {
-      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
-      onNotify('error', msg || 'Action failed');
     }
   };
 
@@ -465,149 +456,49 @@ export const WorkforcePayrollPanel: React.FC<Props> = ({ hasPerm, onNotify }) =>
             </form>
           )}
 
-          <div className="flex flex-wrap gap-2">
-            {periods.map((p) => (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => setSelectedPeriodId(p.id)}
-                className={`rounded-xl border px-4 py-2.5 text-left text-xs transition ${selectedPeriodId === p.id ? 'border-indigo-500 bg-indigo-50/50' : 'border-slate-200 bg-white'}`}
-              >
-                <div className="font-semibold text-slate-900">{p.name}</div>
-                <div className="text-slate-500">{formatStatusLabel(p.status)} · {p.scheduledWorkingDays} working days · ₹{p.totalNetSalary.toLocaleString()}</div>
-              </button>
-            ))}
+          {/* 3. Created Payroll Period Cards (Click to open separate Payroll Period Details page) */}
+          <div className="bg-white rounded-xl border border-slate-200 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">Payroll Periods ({periods.length})</h3>
+                <p className="text-[11px] text-slate-500">Click any payroll period card to open its dedicated details, employee payroll table, and processing actions.</p>
+              </div>
+            </div>
+            {periods.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-slate-200 p-6 text-center text-xs text-slate-400">
+                No payroll periods created yet. Create a payroll period above to get started.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {periods.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => navigate(`/dashboard/hr/workforce/payroll/periods/${p.id}`)}
+                    className="rounded-xl border border-slate-200 bg-white hover:border-indigo-400 hover:bg-indigo-50/40 p-3.5 text-left text-xs transition flex flex-col justify-between gap-2 shadow-sm"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="font-semibold text-slate-900 truncate">{p.name}</div>
+                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 ${getStatusBadgeClass(p.status)}`}>
+                        {formatStatusLabel(p.status)}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      {p.startDate} → {p.endDate}
+                    </div>
+                    <div className="flex items-center justify-between pt-1 border-t border-slate-100 text-[11px]">
+                      <span className="text-slate-600">
+                        <strong className="text-slate-900">{p.scheduledWorkingDays}</strong> working days
+                      </span>
+                      <span className="font-semibold text-indigo-700 tabular-nums">
+                        ₹{(p.totalNetSalary ?? 0).toLocaleString()}
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
-
-          {selectedPeriod && (
-            <div className="bg-white rounded-xl border border-slate-200 p-4 grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 text-xs">
-              <div>
-                <div className="text-[11px] text-slate-500">Payroll Period</div>
-                <div className="font-bold text-slate-900 mt-0.5">{selectedPeriod.name}</div>
-              </div>
-              <div>
-                <div className="text-[11px] text-slate-500">Period Start Date</div>
-                <div className="font-semibold text-slate-800 mt-0.5">{selectedPeriod.startDate}</div>
-              </div>
-              <div>
-                <div className="text-[11px] text-slate-500">Period End Date</div>
-                <div className="font-semibold text-slate-800 mt-0.5">{selectedPeriod.endDate}</div>
-              </div>
-              <div>
-                <div className="text-[11px] text-slate-500">Total Calendar Days</div>
-                <div className="font-bold text-slate-900 mt-0.5">{selectedPeriod.totalCalendarDays}</div>
-              </div>
-              <div>
-                <div className="text-[11px] text-slate-500">
-                  Weekly Off Days {selectedPeriod.weeklyOffPolicy ? `(${selectedPeriod.weeklyOffPolicy})` : ''}
-                </div>
-                <div className="font-bold text-amber-700 mt-0.5">{selectedPeriod.weeklyOffDays}</div>
-              </div>
-              <div>
-                <div className="text-[11px] text-slate-500">Company Holidays</div>
-                <div className="font-bold text-sky-700 mt-0.5">{selectedPeriod.companyHolidays}</div>
-              </div>
-              <div>
-                <div className="text-[11px] text-slate-500">Scheduled Working Days</div>
-                <div className="font-bold text-indigo-700 text-sm mt-0.5">{selectedPeriod.scheduledWorkingDays}</div>
-              </div>
-            </div>
-          )}
-
-          {selectedPeriodId && (
-            <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-              <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
-                <span className="font-semibold text-slate-900">Employee Payroll Records ({records.length})</span>
-                {canManage && (
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void handleRecordAction(() => workforceApi.processPeriod(selectedPeriodId), 'Payroll calculated from approved attendance & compensation')}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 text-white font-medium hover:bg-indigo-700"
-                    >
-                      <Play className="h-3.5 w-3.5" /> Process Payroll
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleRecordAction(() => workforceApi.finalizePeriod(selectedPeriodId), 'Payroll period finalized & locked')}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 text-white font-medium hover:bg-slate-800"
-                    >
-                      <Lock className="h-3.5 w-3.5" /> Finalize All
-                    </button>
-                  </div>
-                )}
-              </div>
-              <ScrollableTableWrapper>
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 border-b border-slate-200 uppercase text-slate-500">
-                    <tr>
-                      <th className="px-4 py-2.5">Employee</th>
-                      <th className="px-4 py-2.5">Model</th>
-                      <th className="px-4 py-2.5">Days / Hours</th>
-                      <th className="px-4 py-2.5">Gross</th>
-                      <th className="px-4 py-2.5">Deductions</th>
-                      <th className="px-4 py-2.5">Net Pay</th>
-                      <th className="px-4 py-2.5">Bank</th>
-                      <th className="px-4 py-2.5">Status</th>
-                      <th className="px-4 py-2.5 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {records.length === 0 ? (
-                      <tr><td colSpan={9} className="px-4 py-8 text-center text-slate-400">No records yet. Click &ldquo;Process Payroll&rdquo; to compute salaries.</td></tr>
-                    ) : (
-                      records.map((r) => (
-                        <tr key={r.id} className="hover:bg-slate-50/70">
-                          <td className="px-4 py-2.5">
-                            <button
-                              type="button"
-                              onClick={() => navigate(`/dashboard/hr/workforce/compensation/${r.membershipId}`)}
-                              className="font-medium text-indigo-700 hover:underline text-left"
-                            >
-                              {r.employeeName}
-                            </button>
-                          </td>
-                          <td className="px-4 py-2.5">{formatStatusLabel(r.compensationModel)}</td>
-                          <td className="px-4 py-2.5">{r.payableDays}d · {formatDurationHM(Math.round(r.approvedHours * 60))}</td>
-                          <td className="px-4 py-2.5">₹{(r.grossSalary ?? r.basicSalary).toLocaleString()}</td>
-                          <td className="px-4 py-2.5 text-rose-700">₹{(r.deductions + r.leaveDeductions).toLocaleString()}</td>
-                          <td className="px-4 py-2.5 font-semibold text-slate-900">₹{r.netSalary.toLocaleString()}</td>
-                          <td className="px-4 py-2.5">
-                            {r.bankVerified ? (
-                              <span className="font-mono text-emerald-700">{r.bankAccountMasked || 'Verified'}</span>
-                            ) : (
-                              <span className="text-amber-700">Unverified</span>
-                            )}
-                          </td>
-                          <td className="px-4 py-2.5"><span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${getStatusBadgeClass(r.status)}`}>{formatStatusLabel(r.status)}</span></td>
-                          <td className="px-4 py-2.5 text-right space-x-2 whitespace-nowrap">
-                            {canManage && ['ESTIMATED', 'DRAFT', 'PENDING_REVIEW', 'PENDING_APPROVAL', 'ON_HOLD'].includes(r.status) && (
-                              <button type="button" onClick={() => void handleRecordAction(() => workforceApi.approveRecord(r.id), 'Payroll approved')} className="inline-flex items-center gap-0.5 text-emerald-700 hover:underline font-medium">
-                                <CheckCircle2 className="h-3.5 w-3.5" /> Approve
-                              </button>
-                            )}
-                            {canManage && ['APPROVED', 'FINALIZED'].includes(r.status) && (
-                              <button type="button" onClick={() => void handleRecordAction(() => workforceApi.markRecordPaid(r.id), 'Payment recorded as Paid')} className="inline-flex items-center gap-0.5 text-indigo-700 hover:underline font-medium">
-                                <CreditCard className="h-3.5 w-3.5" /> Mark Paid
-                              </button>
-                            )}
-                            {canManage && ['PENDING_APPROVAL', 'PENDING_REVIEW', 'APPROVED'].includes(r.status) && (
-                              <button type="button" onClick={() => void handleRecordAction(() => workforceApi.holdRecord(r.id), 'Payroll placed On Hold')} className="inline-flex items-center gap-0.5 text-amber-700 hover:underline font-medium">
-                                <PauseCircle className="h-3.5 w-3.5" /> Hold
-                              </button>
-                            )}
-                            <button type="button" onClick={() => setPayslipRecord(r)} className="inline-flex items-center gap-0.5 text-slate-700 hover:text-indigo-700 font-medium">
-                              <Download className="h-3.5 w-3.5" /> Payslip
-                            </button>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </ScrollableTableWrapper>
-            </div>
-          )}
         </div>
       )}
 

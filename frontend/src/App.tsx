@@ -43,6 +43,9 @@ const OnboardingEmployeeProfilePage = lazy(() =>
 const EmployeeCompensationProfilePage = lazy(() =>
   import('./pages/EmployeeCompensationProfilePage').then((m) => ({ default: m.EmployeeCompensationProfilePage }))
 );
+const PayrollPeriodDetailsPage = lazy(() =>
+  import('./pages/PayrollPeriodDetailsPage').then((m) => ({ default: m.PayrollPeriodDetailsPage }))
+);
 const ProjectDetailsPage = lazy(() =>
   import('./pages/ProjectDetailsPage').then((m) => ({ default: m.ProjectDetailsPage }))
 );
@@ -203,6 +206,15 @@ export const App: React.FC = () => {
             element={
               <ProtectedRoute allowedUserTypes={['COMPANY_USER']}>
                 <EmployeeCompensationProfilePage />
+              </ProtectedRoute>
+            }
+          />
+
+          <Route
+            path="/dashboard/hr/workforce/payroll/periods/:periodId"
+            element={
+              <ProtectedRoute allowedUserTypes={['COMPANY_USER']}>
+                <PayrollPeriodDetailsPage />
               </ProtectedRoute>
             }
           />

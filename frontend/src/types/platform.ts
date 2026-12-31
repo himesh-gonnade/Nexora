@@ -580,6 +580,9 @@ export interface OfferLetter {
   hasUploadedFile?: boolean;
   versionNumber?: number;
   viewedAt?: string;
+  activeAcceptedOffer?: boolean;
+  blockedByOtherActiveOffer?: boolean;
+  activeOfferCompanyName?: string;
 }
 
 export interface OnboardingTask {

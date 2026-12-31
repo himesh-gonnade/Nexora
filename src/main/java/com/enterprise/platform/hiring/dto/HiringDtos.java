@@ -456,6 +456,9 @@ public class HiringDtos {
         private boolean hasUploadedFile;
         private Integer versionNumber;
         private Instant viewedAt;
+        private boolean activeAcceptedOffer;
+        private boolean blockedByOtherActiveOffer;
+        private String activeOfferCompanyName;
     }
 
     @Data
